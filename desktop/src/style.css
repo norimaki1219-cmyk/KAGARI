@@ -128,3 +128,12 @@ header{background:#262c36;align-items:center;gap:6px;padding:14px 5px;overflow-y
 .detail>.details:has(.inspector:not([open]))>.diagram{flex:1 1 0;align-self:stretch;min-height:0;overflow:auto}
 .detail>.details .phase-lane{max-height:none}
 .detail>.composer :is(.thumbnails,small):empty{display:none}
+/* @ai の新着の数。数は色だけでなく数字と文で出す */
+button[data-ai]{position:relative}
+.ai-badge{min-width:18px;padding:0 5px;border-radius:9px;background:#b3261e;color:white;font-size:12px;font-weight:700;line-height:18px;text-align:center}
+.ai-badge[hidden],.ai-notice[hidden]{display:none}
+header>button .ai-badge{position:absolute;top:4px;right:10px}
+.ai-notice{margin:0 0 10px;border-color:#b3261e;font-weight:700}
+.ai-news{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+.ai-note{border:1px solid var(--line);border-radius:5px;padding:8px 10px;margin:8px 0}.ai-note p{margin:2px 0 6px}
+.ai-error{color:#8c1d18;font-weight:700}

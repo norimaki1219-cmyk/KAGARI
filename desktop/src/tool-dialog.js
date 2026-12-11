@@ -1,6 +1,6 @@
 import {jobsView} from './jobs-view.js';
 import {aiView} from './ai-view.js';
-export async function toolDialog(route,{host,space,project,current,doc,btn,selector,invoke,projName,taskName,overview,refresh,openTask,phaseId,phases,tools}){
+export async function toolDialog(route,{host,space,project,current,doc,btn,selector,invoke,projName,taskName,overview,refresh,openTask,phaseId,phases,tools,ai}){
  document.querySelector('.feature-dialog')?.close();
  const dialog=host||doc('dialog','feature-dialog'),top=doc('div','bar'),body=doc('section','feature-body'),status=doc('p','feature-status');
  const name=tools.find(t=>t[0]===route)?.[2]||'タスクの関連付け';
@@ -57,7 +57,7 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
     }catch(e){if(n===generation)status.textContent=String(e)}
    }await load();return
   }
-  if(route==='ai'){await aiView({body,status,doc,activity,invoke});return}
+  if(route==='ai'){await aiView({body,status,doc,btn,activity,invoke,ai});return}
   if(route==='jobs'){await jobsView({dialog,body,status,doc,btn,selector,activity,field,scope,create,invoke});return}
   if(route==='culture'){
    const records=await invoke('tool_records',{kind:'culture'});

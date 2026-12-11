@@ -1,5 +1,6 @@
 import {modulePage} from './modules.js';
 import {toolDialog} from './tool-dialog.js';
+import {aiLabel} from './ai-view.js';
 import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
@@ -51,7 +52,27 @@ function openTool(route){
  mountTool(route);
 }
 function mountTool(route,host){
- toolDialog(route,{host,space,project,current,doc,btn,selector,invoke,projName,taskName,overview,refresh,openTask:t=>openRecord(t,'','request'),phaseId,phases,tools});
+ toolDialog(route,{host,space,project,current,doc,btn,selector,invoke,projName,taskName,overview,refresh,openTask:t=>openRecord(t,'','request'),phaseId,phases,tools,ai:{get:()=>aiState,reload:()=>loadAi(true)}});
+}
+// @ai の新着の数（読むだけ）。取得に失敗しても前回の数は残す。続けて呼ばれても1分に1回まで（「新着を更新」は必ず取りに行く）。
+let aiState={counts:null,error:'',time:0},aiTried=0,aiBusy=null;
+function loadAi(force){
+ if(aiBusy)return aiBusy;
+ if(!force&&Date.now()-aiTried<60000)return Promise.resolve();
+ aiTried=Date.now();
+ aiBusy=invoke('ai_counts').then(counts=>{aiState={counts,error:'',time:Date.now()}},e=>{aiState={...aiState,error:String(e)}}).finally(()=>{aiBusy=null;paintAi()});
+ return aiBusy;
+}
+function paintAi(){
+ const label=aiLabel(aiState.counts),total=aiState.counts?aiState.counts.toMe+aiState.counts.proposals:0;
+ for(const b of document.querySelectorAll('button[data-ai]')){
+  const name=label?'@ai　'+label:'@ai';b.title=label?name:(b.dataset.ai||name);b.setAttribute('aria-label',name);
+  let badge=b.querySelector('.ai-badge');if(!badge){badge=doc('small','ai-badge');b.append(badge)}
+  badge.textContent=total?String(total):'';badge.hidden=!total;
+ }
+ for(const b of document.querySelectorAll('.ai-notice')){
+  b.hidden=!label;b.title='@ai：'+label;b.setAttribute('aria-label',b.title);b.querySelector('span').textContent=b.title;
+ }
 }
 function toolButton(label,route,glyph){return btn(label,()=>openTool(route),glyph)}
 function toolsWidget(){
@@ -59,7 +80,7 @@ function toolsWidget(){
  for(const [heading,routes] of [['作業管理',['work','plan','check','act','review','analytics','ai']],['情報収集',['news','jobs']],['環境・設定',['terminal','guard','culture','skills']]]){
   const group=doc('div','legacy-group');const label=doc('h3','tool-root');label.append(icon(heading==='作業管理'?'tasks':heading==='情報収集'?'news':'skills'),doc('span','',heading));group.append(label);const branches=doc('div','tool-branches');group.append(branches);
   for(const [route,glyph,title,hint] of tools.filter(t=>routes.includes(t[0]))){
-   const b=toolButton(title,route,glyph);b.title=hint;branches.append(b);
+   const b=toolButton(title,route,glyph);b.title=hint;if(route==='ai')b.dataset.ai=hint;branches.append(b);
   }tree.append(group);
  }
  return page;
@@ -520,6 +541,7 @@ function nextWork(tasks){
 }
 function overview(){
  const view=doc('main','overview');const top=doc('div','bar');top.append(doc('h2','','作業ホーム'),selector('作業プロジェクト',[['','全プロジェクト'],...space.projects.map(p=>[p,projName(p)])],project,p=>{project=p;render()}));view.append(top);
+ const notice=btn('@ai',()=>openTool('ai'),'ai','ai-notice');notice.replaceChildren(icon('ai'),doc('span',''));notice.hidden=true;view.append(notice);
  const tasks=space.tasks.filter(t=>!project||t.project===project);
  const dashboard=doc('div','cycle-dashboard');view.append(dashboard);
  const cycle=doc('section','home-cycle');const cycleHead=doc('div','bar');cycleHead.append(doc('h3','','PDCAサイクル'),toolButton('週の計画','plan','plan'));cycle.append(cycleHead,phaseBar(tasks));dashboard.append(cycle,nextWork(tasks));view.append(toolsWidget());
@@ -719,7 +741,7 @@ function render(){
    const b=btn(title,()=>id==='modules'?showModules():navigate(id),k,mode===id?'active':'',true);b.setAttribute('aria-current',mode===id?'page':'false');header.append(b);
  }
  
- for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan','ai'].includes(item[0]))){const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');header.append(b)}
+ for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan','ai'].includes(item[0]))){const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');if(route==='ai')b.dataset.ai='';header.append(b)}
  const reload=btn('更新',()=>refresh(),'retry','',true);reload.classList.add('reload');header.append(reload);app.append(header);
  if(mode.startsWith('tool/')){const host=doc('main','tools feature-page');app.append(host);mountTool(mode.slice(5),host)}
  else if(mode==='modules'){app.append(modulePage({space,view:moduleView,doc,btn,icon,selector,invoke,projName,taskName,markdown,openTask:t=>openRecord(t,'','request')}))}
@@ -765,8 +787,10 @@ function render(){
  }
  app.append(crumbs);
  const status=doc('footer');status.id='status';status.setAttribute('role','status');app.append(status);
+ paintAi();
 }
 async function refresh(){try{
+ loadAi();
  space=await invoke('workspace');reasons.clear();await Promise.all(space.tasks.filter(t=>t.state===2).map(async t=>{try{const h=await invoke('history',{key:t.key});reasons.set(t.key,outcome(h.at(-1)))}catch{reasons.set(t.key,'履歴を確認できません')}}));records=[];kpiIssue='';
  try{for(const raw of await invoke('kpi_records')){
   try{const r=JSON.parse(raw.replace(/^\uFEFF/,''));const date=/^\/Date\((-?\d+)(?:[+-]\d{4})?\)\/$/.exec(r.Received);
@@ -780,5 +804,6 @@ async function start(){const result=await fetch(wasmUrl);if(!result.ok)throw Err
   const task=space.tasks.find(t=>t.key===key||t.folders?.includes(key));if(task)openRecord(task,'','request');
  }
  await window.__TAURI__.event.listen('activate-task',activate);await activate();
+ setInterval(()=>loadAi(),5*60*1000);
 }
 start().catch(e=>{app.textContent=String(e)});
