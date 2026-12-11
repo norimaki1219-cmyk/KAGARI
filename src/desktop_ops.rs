@@ -36,6 +36,22 @@ pub fn reply(key:&str,expected:&str,seen:&str,body:&str,images:Vec<PathBuf>)->Re
     })
 }
 
+// 検知の調査タスク（旧版の「作業キューで調査」＝ bridge の 764 と同じ決まり）。SHIRANUI のプロジェクトに下書きのタスクを作る（送らない）。
+// タスクの id は検知の番号から決まるので、同じ検知は作り直さずにそのタスクを返す。SHIRANUI の記録・設定には書かない。
+pub fn investigate(alert:u64,name:&str,evidence:&str)->Result<(String,bool)>{
+    change(|app|{
+        if alert==0{return Err("検知IDを取得できません".into())}
+        let project=app.projects.iter().find(|p|Path::new(p).file_name().is_some_and(|n|n.eq_ignore_ascii_case("SHIRANUI"))).cloned()
+            .ok_or("SHIRANUIプロジェクトが登録されていません")?;
+        let id=TaskId((u64::from_be_bytes(*b"SHIRANUI") as u128)<<64|alert as u128);
+        let key=id.to_string();
+        if app.tasks.iter().any(|t|t.id==id){return Ok((key,false))}
+        app.tasks.push(Task{id,project,title:format!("検知 #{alert}　{}",name.trim()),
+            next_action:format!("SHIRANUIの検知 #{alert} を調査してください。以下は検知記録です。\n\n{evidence}"),..Default::default()});
+        app.save()?;Ok((key,true))
+    })
+}
+
 // ── 改善提案（旧版の ui/ImprovementProposals.cs・sessions::improve_with と同じ決まり） ──
 // KAGARI 自身のソースの場所。改善提案のタスクはここに作る。
 fn own_root()->Result<String>{

@@ -30,6 +30,8 @@ const group=n=>'.proposals .proposal-group:nth-of-type('+n+')';
 async function openPage(){await click('ホーム');await until("!!document.querySelector('.home-tools')",'ホーム');await click('改善提案');await until("!!document.querySelector('[aria-label=提案の対象プロジェクト]')",'改善提案のページ');
  await ev("(()=>{const s=document.querySelector('[aria-label=提案の対象プロジェクト]');s.value="+JSON.stringify(project)+";s.dispatchEvent(new Event('change'))})()");
  await until("document.querySelectorAll('.proposals .proposal').length>=5",'改善提案')}
+// 返信欄の下書きを読む。詳細は履歴を読んだあとで描き直すので、入っている値を同じ1回の読み取りで返す
+async function draftText(){for(let i=0;i<80;i++){const v=await ev("document.querySelector('.composer textarea')?.value||''");if(v)return v;await wait(100)}assert.fail('下書きが入りません')}
 const press=(n,i)=>ev("document.querySelectorAll("+JSON.stringify(group(n)+' .proposal')+")["+i+"].querySelector('button').click()");
 
 // 1. 記録からの提案：件数・7日前との比較・共有KPIの2時点（条件と文面は旧版と同じ）
@@ -51,8 +53,7 @@ assert.equal(await text(group(2)+' .proposal:nth-of-type(2) button'),'登録済�
 const title='確認待ちを続けてレビューできる画面を追加する',name='KAGARI改修　'+title;
 await press(1,1);
 await until("document.querySelector('.heading h2')?.textContent.includes("+JSON.stringify(title)+")",'下書きのタスク');
-await until("!!document.querySelector('.composer textarea')?.value",'下書き');
-const body=await ev("document.querySelector('.composer textarea').value");
+const body=await draftText();
 assert(body.startsWith('project　絞り込み前 6件　確認 '));
 assert(body.endsWith('\n根拠　選択プロジェクトで3件が確認待ちです。\n実装する変更　成果物と完了条件を並べ、判断を保存すると次の確認対象を開く。\n検証・効果測定　同じプロジェクトで、レビュー前後の確認待ち件数を比較する。'));
 assert.equal(await text('.composer h3'),'この内容で AI に依頼（まだ送っていません）');
@@ -70,8 +71,7 @@ await press(1,1);
 await until("document.querySelector('.heading h2')?.textContent.includes("+JSON.stringify(title)+")",'同じタスク');
 assert.equal(await text('#status'),'登録済みのタスクを開きました（下書きは書き換えていません）');
 made=tasks().filter(t=>t[2]===name);assert.equal(made.length,1);assert.equal(made[0][20],key);
-await until("!!document.querySelector('.composer textarea')?.value",'下書き');
-assert.equal(await ev("document.querySelector('.composer textarea').value"),body);
+assert.equal(await draftText(),body);
 await openPage();await press(2,1);
 await until("document.querySelector('.heading h2')?.textContent.includes('プロジェクトをまたぐ確認依頼')",'前からあるタスク');
 assert.equal(tasks().filter(t=>t[2]===legacy).length,1);assert.equal(tasks().length,8);
@@ -85,7 +85,7 @@ assert.equal(await refuse({draft:'ちがう下書き'}),'保存済みの下書�
 assert.equal(tasks().find(t=>t[20]===id('f'))[16],kept);assert(!fs.existsSync(path.join(rootDir,'local/calls')));
 await openPage();await press(1,1);
 await until("document.querySelector('.heading h2')?.textContent.includes("+JSON.stringify(title)+")",'下書きのタスク');
-await until("!!document.querySelector('.composer textarea')?.value",'下書き');
+assert.equal(await draftText(),body);await wait(300);
 await ev("(()=>{const t=document.querySelector('.composer textarea');t.value+='\\n追記：検証';t.dispatchEvent(new Event('input'))})()");await wait(200);
 await ev("document.querySelector('.composer textarea').dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'Enter',bubbles:true,cancelable:true}))");
 const replies=path.join(store,'desktop-replies');let result;

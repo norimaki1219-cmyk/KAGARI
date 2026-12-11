@@ -592,7 +592,7 @@ fn main() {
             run_review::inspect_run,
             run_review::save_review,
             run_review::move_conversation,
-            model_pane::model_bounds,tools_view::feed_action,tools_view::take_activation,tools_view::tool_records,tools_view::create_task,tools_view::attach_task,
+            model_pane::model_bounds,tools_view::feed_action,tools_view::take_activation,tools_view::tool_records,tools_view::guard_task,tools_view::create_task,tools_view::attach_task,
             proposals::proposal_facts,proposals::propose_task,
             ai_place::open_ai,ai_place::ai_counts,ai_place::ai_threads,ai_place::ai_messages,ai_place::ai_links,ai_place::ai_link,ai_place::ai_unlink,ai_place::ai_check,ai_place::ai_post,
             document_map::document_map,tools_view::save_period,tools_view::task_files,tools_view::start_shell,tools_view::project_graph,tools_view::project_document,tools_view::save_graph,

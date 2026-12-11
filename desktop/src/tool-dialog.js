@@ -122,6 +122,19 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
      const verdict={benign:'問題なし',suspicious:'要確認'};
      reader.append(doc('p','', '検知スコア '+(v.score??'—')+'　発生 '+(v.occurrences??'—')+' 回　'+(verdict[v.verdict]||'未判断')),doc('h4','','検知理由'),doc('p','prose',v.reason||'未記録'));
      for(const [label,value] of [['最終検知',stamp(v.last_utc)],['ルール',v.rule],['ファイル',v.image],['対象',v.target]])if(value)reader.append(doc('small','muted',label),doc('p','prose',value));
+     // 検知の調査タスク（旧版の「作業キューで調査」）。タスクの id は検知の番号から決まるので、同じ検知は作り直さない
+     const alert=/^[1-9]\d{0,18}$/.test(String(v.id??''))?String(v.id):'';
+     if(alert){
+      const made=space.tasks.find(t=>t.key==='53484952414e5549'+BigInt(alert).toString(16).padStart(16,'0')),box=doc('div','guard-task');
+      box.append(doc('small','muted',made?'この検知の調査タスクがあります（'+['未着手','作業中','確認待ち','完了'][made.state]+'）。':'検知記録を下書きにした調査タスクを、SHIRANUI のプロジェクトに作ります（登録だけでは AI に送りません。SHIRANUI の記録・設定は変えません）。'),
+       activity(made?'調査タスクを開く':'作業キューで調査',async()=>{
+        const result=await invoke('guard_task',{alert});const data=await invoke('workspace');await refresh();
+        const t=data.tasks.find(x=>x.key===result.key);if(!t)throw Error('調査タスクが見つかりません。更新してください');
+        if(!host)dialog.close();openTask(t);
+        const line=document.querySelector('#status');if(line)line.textContent=result.created?'調査タスクを作りました（まだ AI には送っていません）':'登録済みの調査タスクを開きました';
+       },'tasks'));
+      reader.append(box);
+     }
     }
    }
    function paint(){

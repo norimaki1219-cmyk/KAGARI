@@ -35,24 +35,47 @@ fn read_json(path:PathBuf)->Result<Value,String>{
         Err(e)=>Err(e.to_string())
     }
 }
+// SHIRANUI の検知記録（読むだけ）。監視フィードがなければ保存履歴。
+fn guard_records()->Result<Value,String>{
+    let shared=std::env::var_os("ProgramData").map(PathBuf::from);
+    if let Some(feed)=shared.and_then(|p|read_json(p.join("LocalGuardAI/alert-feed.json")).ok()) {
+        if feed["alerts"].is_array(){return Ok(json!({"source":"監視フィード","time":feed["generatedUtc"],"alerts":feed["alerts"]}))}
+    }
+    let dir=std::env::var_os("LOCALAPPDATA").ok_or("ユーザーの履歴フォルダーが見つかりません")?;
+    let html=fs::read_to_string(PathBuf::from(dir).join("LocalGuardAI/alerts.html")).map_err(|_|"監視フィードと保存履歴を読み込めません。SHIRANUIの履歴同期を確認してください。")?;
+    let payload=html.split_once("<script id=\"alert-data\" type=\"application/json\">").and_then(|(_,s)|s.split_once("</script>")).ok_or("保存履歴のデータが見つかりません")?.0;
+    let data:Value=serde_json::from_str(payload).map_err(|_|"保存履歴を解析できません")?;
+    if !data["alerts"].is_array(){return Err("保存履歴のアラート一覧を読み込めません".into())}
+    Ok(json!({"source":"保存履歴","time":data["generatedUtc"],"alerts":data["alerts"]}))
+}
+// 検知1件から、調査タスクの（番号・名前・検知記録）を作る。並びは旧版と同じ：最終検知　重要度　ルール／理由／ファイル。
+pub fn guard_note(v:&Value)->Option<(u64,String,String)>{
+    let id=v["id"].as_u64().or_else(||v["id"].as_str().and_then(|s|s.parse().ok())).filter(|n|*n>0)?;
+    let text=|k:&str,max:usize|v[k].as_str().map(str::trim).filter(|s|!s.is_empty()).map_or("未取得".to_string(),|s|s.chars().take(max).collect());
+    let level=match v["severity"].as_str(){Some("critical")=>"緊急",Some("high")=>"高",Some("medium")=>"注意",Some("low")=>"低",_=>"未取得"};
+    let name=v["image"].as_str().and_then(|s|s.rsplit(['\\','/']).next()).map(str::trim).filter(|s|!s.is_empty())
+        .or_else(||v["rule"].as_str().map(str::trim).filter(|s|!s.is_empty())).unwrap_or("検知項目");
+    let name:String=name.chars().map(|c|if c.is_control(){' '}else{c}).take(120).collect();
+    Some((id,name,format!("{}　{}　{}\n{}\n{}",text("last_utc",40),level,text("rule",200),text("reason",2000),text("image",600))))
+}
+// 検知の調査タスクを作る（旧版の「作業キューで調査」）。検知記録はここで読み直す。登録だけでは AI に送らない。
+#[tauri::command]
+pub fn guard_task(window:tauri::WebviewWindow,alert:String)->Result<Value,String>{
+    if window.label()!="main"{return Err("メイン画面から操作してください".into())}
+    let wanted:u64=alert.parse().ok().filter(|n|*n>0).ok_or("検知IDを取得できません")?;
+    let records=guard_records()?;
+    let (id,name,evidence)=records["alerts"].as_array().into_iter().flatten().filter_map(guard_note).find(|(n,_,_)|*n==wanted)
+        .ok_or("この検知は現在の履歴にありません。表示を更新してください")?;
+    let (key,created)=kagari_core::desktop_ops::investigate(id,&name,&evidence)?;
+    Ok(json!({"key":key,"created":created}))
+}
 #[tauri::command]
 pub fn tool_records(kind:String)->Result<Value,String>{
     let root=home()?;
     match kind.as_str(){
         "news"|"jobs"=>Ok(read_json(root.join(format!("{kind}.json")))?["articles"].clone()),
         "skills"=>read_json(root.join("skills/catalog.json")),
-        "guard"=>{
-            let shared=std::env::var_os("ProgramData").map(PathBuf::from);
-            if let Some(feed)=shared.and_then(|p|read_json(p.join("LocalGuardAI/alert-feed.json")).ok()) {
-                if feed["alerts"].is_array(){return Ok(json!({"source":"監視フィード","time":feed["generatedUtc"],"alerts":feed["alerts"]}))}
-            }
-            let dir=std::env::var_os("LOCALAPPDATA").ok_or("ユーザーの履歴フォルダーが見つかりません")?;
-            let html=fs::read_to_string(PathBuf::from(dir).join("LocalGuardAI/alerts.html")).map_err(|_|"監視フィードと保存履歴を読み込めません。SHIRANUIの履歴同期を確認してください。")?;
-            let payload=html.split_once("<script id=\"alert-data\" type=\"application/json\">").and_then(|(_,s)|s.split_once("</script>")).ok_or("保存履歴のデータが見つかりません")?.0;
-            let data:Value=serde_json::from_str(payload).map_err(|_|"保存履歴を解析できません")?;
-            if !data["alerts"].is_array(){return Err("保存履歴のアラート一覧を読み込めません".into())}
-            Ok(json!({"source":"保存履歴","time":data["generatedUtc"],"alerts":data["alerts"]}))
-        }
+        "guard"=>guard_records(),
         "culture"=>Ok(super::culture::rows(&root)?.into()),
         _=>Err("対応する記録がありません".into())
     }
@@ -130,4 +153,19 @@ pub async fn feed_action(window:tauri::WebviewWindow,request:Value)->Result<Valu
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn guard_note_keeps_the_alert_record_in_the_old_order() {
+        let v=json!({"id":41,"severity":"high","rule":"encoded-command","image":"C:\\Windows\\System32\\powershell.exe","reason":"エンコードされたコマンド","last_utc":"2026-12-11T12:00:00Z"});
+        assert_eq!(guard_note(&v).unwrap(),(41,"powershell.exe".to_string(),"2026-12-11T12:00:00Z　高　encoded-command\nエンコードされたコマンド\nC:\\Windows\\System32\\powershell.exe".to_string()));
+        // 番号は文字でもよい。足りない所は「未取得」、名前はルール → 「検知項目」の順
+        assert_eq!(guard_note(&json!({"id":"7","rule":"r1"})).unwrap(),(7,"r1".to_string(),"未取得　未取得　r1\n未取得\n未取得".to_string()));
+        assert_eq!(guard_note(&json!({"id":8,"image":"a\\b\\x\ty.exe"})).unwrap().1,"x y.exe");
+        assert_eq!(guard_note(&json!({"id":9})).unwrap().1,"検知項目");
+        for bad in [json!({}),json!({"id":0}),json!({"id":-3}),json!({"id":"x"}),json!({"id":1.5})]{assert!(guard_note(&bad).is_none(),"{bad}")}
+    }
 }
