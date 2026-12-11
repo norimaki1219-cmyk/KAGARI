@@ -1,0 +1,93 @@
+import {markdown} from './markdown.js';
+
+export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply}){
+ const panel=doc('section','run-panel');
+ panel.dataset.view=tab;
+ const bar=doc('div','bar'),content=doc('div','run-content');
+ if(tab==='request'){
+  if(turn){
+   const plan=doc('details','run-plan');plan.append(doc('summary','','実行時の計画'),content);
+   plan.ontoggle=()=>{if(plan.open&&!content.childElementCount)load()};panel.append(plan);
+  }
+ }else{
+  bar.append(doc('h3','',tab==='progress'?'作業の途中経過':'結果の確認'));
+  panel.append(bar,content);
+ }
+ if(!turn){if(tab!=='request')content.append(doc('p','muted','このタスクには依頼履歴がありません。'));return panel}
+ const run=turn.key;
+ let generation=0;
+ const text=(label,value)=>content.append(doc('h3','',label),doc('p','prose',value));
+ async function load(){
+  const id=++generation;content.textContent='読み込み中…';
+  let data;try{data=await invoke('inspect_run',{key:task.key,run})}catch(e){if(id===generation)content.textContent=String(e);return}
+  if(id!==generation||!panel.isConnected)return;
+  content.replaceChildren();
+  if(tab==='request'){
+   if(data.plan)content.append(markdown(data.plan,task.key,null,invoke));
+   else content.append(doc('p','muted','この依頼に保存された計画はありません。'));
+   text('受入条件',task.condition||'未設定');return;
+  }
+  if(tab==='progress'){
+   const limited=/^(?:you.ve hit your .*limit|usage limit reached|rate limit exceeded)/i.test(data.output.trim());
+   const interrupted=turn.failed||limited,received=!!data.revision&&!interrupted;
+   const report=doc('section','execution-brief');
+   report.append(doc('small','muted',when+' · '+task.agent));
+   const heading=interrupted?'中断の理由':received?'AIが報告した結果':'回答待ち';
+   report.append(doc('h3','',heading));
+   const conclusion=received||interrupted?summary[1]:'この実行の回答はまだ届いていません。';
+   report.append(doc('p','brief-conclusion',conclusion));
+   if(received)report.append(btn('成果をチェックする',()=>onTab('quality'),'check','primary'));
+   content.append(report);
+   const lastReport=data.operations.filter(([label,body])=>label==='AIの報告'&&body.trim()).at(-1)?.[1];
+   const work=turn.work_note.trim()||(summary[0]==='具体的な作業の記録なし'?lastReport:null)||summary[0];
+   const facts=doc('dl','run-facts');
+   facts.append(doc('dt','','作業'),doc('dd','',work));
+   content.append(facts);
+   const evidence=doc('details','operation-details');evidence.append(doc('summary','','依頼・成果の内訳'));
+   evidence.append(doc('h4','','依頼'),markdown(turn.request||'依頼本文なし',task.key,run,invoke));
+   if(turn.result_note.trim())evidence.append(doc('h4','','記録された成果'),doc('p','prose',turn.result_note.trim()));
+   content.append(evidence);
+   if(data.operations.length){
+    const details=doc('details','operation-details'),list=doc('ol','operation-list');
+    details.append(doc('summary','','処理履歴 '+data.operations.length+'件'),list);
+    for(const [label,detail] of data.operations){
+     const row=doc('li');if(detail){const step=doc('details');step.append(doc('summary','',label),doc('p','',detail));row.append(step)}else row.append(doc('strong','',label));
+     list.append(row);
+    }
+    content.append(details);
+   }
+   if(data.log.trim()||data.stage.trim()){
+    const details=doc('details','technical-log');details.append(doc('summary','','技術ログ'),doc('pre','live-log',data.log.trim()||data.stage.trim()));content.append(details);
+   }
+   return;
+  }
+  const review=data.review;
+  const compare=doc('section','review-compare');
+  const expected=doc('div','expected'),actual=doc('div','actual');
+  expected.append(doc('h3','','依頼したこと'),markdown(turn.request||'依頼本文なし',task.key,run,invoke));
+  expected.append(doc('h4','','タスクの受入条件'),doc('p','prose',task.condition||'未設定'));
+  compare.append(expected,actual);content.append(compare);
+  const hasOutput=!!data.revision && !/^(?:you.ve hit your .*limit|usage limit reached|rate limit exceeded)/i.test(data.output.trim());
+  actual.append(doc('h3','','この依頼の結果'));
+  if(data.output)actual.append(markdown(data.output,task.key,run,invoke));
+  else actual.append(doc('p','muted',turn.failed?'実行エラーのため成果はありません。':'成果はまだ届いていません。'));
+  text('この成果に対するAIチェック',data.check?.body||(data.check?'結果待ち':'記録なし'));
+  if(!hasOutput)return;
+  const field=doc('textarea');field.placeholder='修正点・判定メモ';field.setAttribute('aria-label',field.placeholder);field.value=review?.note||'';
+  const status=doc('p','review-status',review?'保存済み：'+review.verdict:'未判定');
+  const actions=doc('div','actions');
+  let savedNote=review?.note||'';
+  const draft=btn('修正点を返信の下書きに追加',()=>onReply(savedNote),'reply','primary');
+  draft.hidden=review?.verdict!=='要修正';
+  async function save(verdict){
+   if(verdict==='要修正'&&!field.value.trim()){status.textContent='修正点を入力してください';field.focus();return}
+   for(const b of actions.children)b.disabled=true;
+   try{await invoke('save_review',{key:task.key,run,expected:data.revision,verdict,note:field.value});status.textContent='保存済み：'+verdict;savedNote=field.value;draft.hidden=verdict!=='要修正'}
+   catch(e){status.textContent=String(e)}finally{for(const b of actions.children)b.disabled=false}
+  }
+  actions.append(btn('合格を記録',()=>save('合格'),'done'),btn('要修正を記録',()=>save('要修正'),'improve'));
+  content.append(doc('h3','','利用者の品質判定'),status,field,actions,draft);
+ }
+ if(tab==='progress')bar.append(btn('経過を更新',load,'retry'));
+ if(tab!=='request')load();return panel;
+}

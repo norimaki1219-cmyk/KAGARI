@@ -1,0 +1,596 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use serde::Serialize;
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    process::Command,
+};
+#[derive(Serialize)]
+struct Task {
+    docs: Vec<String>,
+    key: String,
+    project: String,
+    title: String,
+    parent: String,
+    state: u32,
+    agent: String,
+    note: String,
+    pinned: bool,
+    due: String,
+    submitted: String,
+    condition: String,
+    improvement: bool,
+    named: i32,
+    linked: u32,
+    folders: Vec<String>,
+}
+#[derive(Serialize)]
+struct Link {
+    source: String,
+    target: String,
+    direction: String,
+    label: String,
+    phase: String,
+}
+#[derive(Serialize, Default)]
+struct Space {
+    projects: Vec<String>,
+    tasks: Vec<Task>,
+    links: Vec<Link>,
+}
+fn home() -> Result<PathBuf, String> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|v| PathBuf::from(v).join("RustAIWorkspace"))
+        .ok_or("作業フォルダーが見つかりません".into())
+}
+fn phase(s: &str) -> i32 {
+    ["Plan", "Do", "Check", "Act"]
+        .iter()
+        .position(|p| *p == s)
+        .map_or(-1, |v| v as i32)
+}
+fn named(s: &str) -> i32 {
+    s.split_once(['｜', '|'])
+        .and_then(|(p, _)| {
+            ["計画", "実行", "チェック", "改善"]
+                .iter()
+                .position(|n| *n == p.trim())
+        })
+        .map_or(-1, |v| v as i32)
+}
+fn decode(s: &str) -> String {
+    s.replace("%09", "\t")
+        .replace("%0A", "\n")
+        .replace("%0D", "\r")
+        .replace("%25", "%")
+}
+fn segment(s: &str) -> bool {
+    !s.is_empty() && s.len() < 65 && s.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+}
+fn parse(text: &str) -> Result<Space, String> {
+    let mut s = Space::default();
+    let mut membership = HashMap::<String, u32>::new();
+    for (i, line) in text.lines().enumerate() {
+        let f: Vec<_> = line
+            .trim_start_matches('\u{feff}')
+            .split('\t')
+            .map(decode)
+            .collect();
+        let val = |n: usize| f.get(n).cloned().unwrap_or_default();
+        match f[0].as_str() {
+            "P" => s.projects.push(val(1)),
+            "T" => {
+                if f.len() < 11 {
+                    return Err(format!("{}行目のタスクを読み取れません", i + 1));
+                }
+                let title = val(2);
+                let tag = named(&title);
+                let mut key = val(20);
+                if key.is_empty() {
+                    key = format!("old-{i}");
+                }
+                s.tasks.push(Task {
+                    docs: vec![val(8), val(9), val(10)],
+                    key,
+                    project: val(1),
+                    title,
+                    parent: val(21),
+                    state: val(4).parse().map_err(|_| "作業状態が不明です")?,
+                    agent: if val(3) == "1" {
+                        "Claude Code"
+                    } else {
+                        "Codex"
+                    }
+                    .into(),
+                    note: val(16),
+                    pinned: val(11) == "1",
+                    due: val(5),
+                    submitted: val(19),
+                    folders: vec![val(12)],
+                    condition: String::new(),
+                    improvement: false,
+                    named: tag,
+                    linked: 0,
+                });
+            }
+            "S" => {
+                let key = val(8);
+                if let Some(t) = s
+                    .tasks
+                    .iter_mut()
+                    .rev()
+                    .find(|t| key.is_empty() || t.key == key)
+                {
+                    t.folders.push(val(5));
+                }
+            }
+            "KG" | "CC" => {
+                if let Some(t) = s.tasks.last_mut() {
+                    if f[0] == "CC" {
+                        t.condition = val(1)
+                    } else {
+                        t.improvement = !val(1).is_empty()
+                    }
+                }
+            }
+            "PL" => {
+                let target = val(1);
+                let source = val(2);
+                let dst = phase(&val(8));
+                let view = val(3);
+                let src = if view.starts_with("do/") {
+                    1
+                } else {
+                    phase(view.rsplit('/').next().unwrap_or(""))
+                };
+                for (k, p) in [(&source, src), (&target, dst)] {
+                    if !k.is_empty() && p >= 0 {
+                        *membership.entry(k.clone()).or_default() |= 1 << p;
+                    }
+                }
+                s.links.push(Link {
+                    source,
+                    target,
+                    direction: val(7),
+                    label: val(6),
+                    phase: val(8),
+                });
+            }
+            _ => {}
+        }
+    }
+    for t in &mut s.tasks {
+        t.linked = membership.get(&t.key).copied().unwrap_or(0);
+    }
+    Ok(s)
+}
+#[tauri::command]
+fn kpi_records() -> Result<Vec<String>, String> {
+    let mut records = Vec::new();
+    let entries = match fs::read_dir(home()?.join("kpi-history")) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(records),
+        Err(e) => return Err(e.to_string()),
+    };
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.extension().and_then(|s| s.to_str()) == Some("json") {
+            records.push(fs::read_to_string(path).map_err(|e| e.to_string())?);
+        }
+    }
+    Ok(records)
+}
+#[tauri::command]
+fn week_plan(project: String, monday: String) -> Result<Option<String>, String> {
+    let file=week_file(&project,&monday)?;
+    match fs::read_to_string(file) {
+        Ok(xml)=>Ok(Some(xml)),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.to_string())
+    }
+}
+fn week_file(project:&str,monday:&str)->Result<PathBuf,String>{
+    use sha2::{Digest, Sha256};
+    let bytes = monday.as_bytes();
+    if bytes.len() != 10
+        || !bytes.iter().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                *b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+    {
+        return Err("日付を確認してください".into());
+    }
+    let scope = if project.is_empty() {
+        "portfolio".to_string()
+    } else {
+        let path = if let Some(unc) = project.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            project.strip_prefix(r"\\?\").unwrap_or(&project).to_owned()
+        };
+        format!(
+            "{:X}",
+            Sha256::digest(path.trim_end_matches('\\').to_uppercase().as_bytes())
+        )
+    };
+    let file = home()?
+        .join("cycle-plans")
+        .join(scope)
+        .join(format!("week-{monday}.xml"));
+    Ok(file)
+}
+#[tauri::command]
+fn workspace() -> Result<Space, String> {
+    match fs::read_to_string(home()?.join("workspace.tsv")) {
+        Ok(v) => {
+            let space=parse(&v)?;
+            if space.tasks.iter().any(|t|t.key.starts_with("old-")){
+                kagari_core::desktop_ops::migrate_task_ids()?;
+                return parse(&fs::read_to_string(home()?.join("workspace.tsv")).map_err(|e|e.to_string())?)
+            }
+            Ok(space)
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Space::default()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+#[tauri::command]
+fn move_task(child:String,parent:Option<String>,expected:String)->Result<(),String>{
+    kagari_core::desktop_ops::move_task(&child,parent.as_deref(),&expected)
+}
+fn read(dir: &Path, name: &str, limit: u64) -> String {
+    let mut b = vec![];
+    if let Ok(f) = fs::File::open(dir.join(name)) {
+        if f.take(limit).read_to_end(&mut b).is_ok() {
+            return String::from_utf8_lossy(&b).into_owned();
+        }
+    }
+    String::new()
+}
+fn message(dir: &Path, stem: &str) -> String {
+    let n = format!("{stem}.md");
+    if dir.join(&n).exists() {
+        read(dir, &n, 1024 * 1024)
+    } else {
+        read(dir, &format!("{stem}.txt"), 1024 * 1024)
+    }
+}
+#[derive(Serialize)]
+struct Turn {
+    work_note: String,
+    result_note: String,
+    outputs: Vec<String>,
+    session: String,
+    key: String,
+    group: String,
+    stamp: String,
+    request: String,
+    reply: String,
+    failed: bool,
+}
+#[derive(Serialize)]
+struct CheckReport {
+    agent: String,
+    body: String,
+    has_error: bool,
+    source: String,
+}
+#[tauri::command]
+fn latest_check(key: String, source: Option<String>) -> Result<Option<CheckReport>, String> {
+    if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(None);
+    }
+    let entries = match fs::read_dir(home()?.join("checks").join(key)) {
+        Ok(v) => v,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut latest = None;
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(segment)
+            && path.join("meta.txt").is_file()
+            && source
+                .as_ref()
+                .is_none_or(|v| read(&path, "source-run.txt", 180).trim() == v)
+            && latest.as_ref().is_none_or(|old| &path > old)
+        {
+            latest = Some(path)
+        }
+    }
+    Ok(latest.map(|dir| {
+        let error = read(&dir, "error.txt", 65536);
+        CheckReport {
+            agent: read(&dir, "meta.txt", 120).trim().to_owned(),
+            has_error: !error.is_empty(),
+            body: if error.is_empty() {
+                message(&dir, "reply")
+            } else {
+                error
+            },
+            source: read(&dir, "source-run.txt", 180).trim().to_owned(),
+        }
+    }))
+}
+#[tauri::command]
+fn history(key: String) -> Result<Vec<Turn>, String> {
+    let task = workspace()?
+        .tasks
+        .into_iter()
+        .find(|t| t.key == key)
+        .ok_or("タスクが見つかりません")?;
+    task_history(task, true)
+}
+#[derive(Serialize)]
+struct SearchHit { source: String, task: String, run: String, kind: String, snippet: String }
+#[tauri::command]
+async fn search_records(query: String) -> Result<Vec<SearchHit>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let q=query.trim().to_lowercase(); let mut hits=Vec::new();
+        if q.is_empty(){return Ok(hits)}
+        let space=workspace()?;
+        let files=global_files::catalog(&space)?;
+        for task in space.tasks {
+            let key=task.key.clone();
+            let project=Path::new(&task.project).file_name().and_then(|s|s.to_str()).unwrap_or("");
+            for (kind,value) in [("プロジェクト",project),("タスク",task.title.as_str()),("受入条件",task.condition.as_str()),("次の作業",task.note.as_str()),("担当",task.agent.as_str()),("期限",task.due.as_str()),("状態",["未着手","作業中","確認待ち","完了"].get(task.state as usize).copied().unwrap_or(""))] {
+                if value.to_lowercase().contains(&q){hits.push(SearchHit{source:String::new(),task:key.clone(),run:String::new(),kind:kind.into(),snippet:value.into()})}
+            }
+            for turn in task_history(task, false)? {
+                for(kind,value) in [("リクエスト",turn.request.as_str()),("セッション",turn.session.as_str()),("結果",turn.reply.as_str())]{
+                    if value.to_lowercase().contains(&q){
+                        let line=value.lines().find(|l|l.to_lowercase().contains(&q)).unwrap_or(value);
+                        hits.push(SearchHit{source:String::new(),task:key.clone(),run:turn.key.clone(),kind:kind.into(),snippet:line.chars().take(150).collect()});
+                    }
+                }
+            }
+        }
+        global_files::search(files,&q,&mut hits);
+        Ok(hits)
+    }).await.map_err(|e|e.to_string())?
+}
+fn task_history(task: Task, summaries: bool) -> Result<Vec<Turn>, String> {
+    let base = home()?.join("history");
+    let mut turns = vec![];
+    let mut folders = HashSet::new();
+    for folder in task.folders.into_iter().filter(|s| segment(s)) {
+        if !folders.insert(folder.clone()) {
+            continue;
+        }
+        let dir = base.join(&folder);
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut runs: Vec<_> = fs::read_dir(&dir)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .filter(|e| {
+                segment(&e.file_name().to_string_lossy()) && e.path().join("meta.txt").is_file()
+            })
+            .collect();
+        runs.sort_by_key(|p| p.file_name());
+        let mut roots = HashMap::<String, String>::new();
+        let mut threads = HashMap::<String, String>::new();
+        for run in runs {
+            let dir = run.path();
+            let stamp = run.file_name().to_string_lossy().into_owned();
+            let key = format!("{folder}/{stamp}");
+            let explicit = read(&dir, "request-group.id", 200);
+            let retry = read(&dir, "request.id", 200);
+            let parent = if explicit.trim().is_empty() && retry.trim() != key {
+                retry.trim()
+            } else {
+                explicit.trim()
+            };
+            let sid = ["session-id.txt", "codex-child.txt", "codex-target.txt"]
+                .iter()
+                .map(|n| read(&dir, n, 200))
+                .find(|s| !s.trim().is_empty())
+                .unwrap_or_default();
+            let group = if parent.is_empty() {
+                threads
+                    .get(sid.trim())
+                    .cloned()
+                    .unwrap_or_else(|| key.clone())
+            } else {
+                roots
+                    .get(parent)
+                    .cloned()
+                    .unwrap_or_else(|| parent.to_string())
+            };
+            roots.insert(key.clone(), group.clone());
+            if !sid.trim().is_empty() {
+                threads.insert(sid.trim().into(), group.clone());
+            }
+            let reply = message(&dir, "reply");
+            let materials:serde_json::Value=if summaries {serde_json::from_str(read(&dir,"task-materials.json",262144).trim_start_matches('\u{feff}')).unwrap_or_default()}else{serde_json::Value::Null};
+            turns.push(Turn {
+                outputs: materials["outputs"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned).collect(),
+                work_note:materials["log"].as_str().unwrap_or_default().chars().take(1200).collect(),
+                result_note:materials["result"].as_str().unwrap_or_default().chars().take(1200).collect(),
+                group: { let assigned=read(&dir,"conversation-group.id",512); if assigned.trim().is_empty(){group}else{assigned.trim().to_owned()} },
+                key,
+                stamp,
+                session: sid.trim().to_string(),
+                request: message(&dir, "request"),
+                failed: reply.is_empty() && dir.join("error.txt").is_file(),
+                reply: if reply.is_empty() {
+                    read(&dir, "error.txt", 65536)
+                } else {
+                    reply
+                },
+            });
+        }
+    }
+    turns.sort_by(|a, b| a.stamp.cmp(&b.stamp));
+    Ok(turns)
+}
+mod tools_view;
+mod culture;
+mod run_review;
+
+#[tauri::command]
+fn attachment(key: String, run: String, file: String) -> Result<tauri::ipc::Response, String> {
+    let (folder, stamp) = run
+        .split_once('/')
+        .filter(|(f, r)| segment(f) && segment(r))
+        .ok_or("履歴IDが不正です")?;
+    let (number, ext) = file.rsplit_once('.').ok_or("添付名が不正です")?;
+    if number.is_empty()
+        || !number.bytes().all(|v| v.is_ascii_digit())
+        || !matches!(ext, "png" | "jpg" | "webp" | "gif")
+    {
+        return Err("添付名が不正です".into());
+    }
+    let owns = workspace()?
+        .tasks
+        .into_iter()
+        .any(|t| t.key == key && t.folders.iter().any(|v| v == folder));
+    if !owns {
+        return Err("対象の履歴がありません".into());
+    }
+    let root = home()?
+        .join("history")
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let expected = root.join(folder).join(stamp).join("images").join(file);
+    let path = expected.canonicalize().map_err(|e| e.to_string())?;
+    if path != expected {
+        return Err("添付の場所を確認してください".into());
+    }
+    let mut bytes = vec![];
+    fs::File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(48 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > 48 * 1024 * 1024 {
+        return Err("添付は大きすぎます".into());
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+fn reply_dir(token: &str) -> Result<PathBuf, String> {
+    if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("返信IDが不正です".into());
+    }
+    Ok(home()?.join("desktop-replies").join(token))
+}
+#[derive(serde::Deserialize)]
+struct Picture {
+    ext: String,
+    data: String,
+}
+#[tauri::command]
+fn submit_reply(
+    token: String,
+    key: String,
+    expected: String,
+    body: String,
+    pictures: Vec<Picture>,
+) -> Result<(), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let task = workspace()?
+        .tasks
+        .into_iter()
+        .find(|t| t.key == key && !key.starts_with("old-"))
+        .ok_or("対象がありません")?;
+    if task.submitted != expected {
+        return Err("タスクが更新されています。更新してください".into());
+    }
+    if body.trim().is_empty() && pictures.is_empty() {
+        return Err("返信が空です".into());
+    }
+    let dir = reply_dir(&token)?;
+    let io = |e: std::io::Error| e.to_string();
+    fs::create_dir_all(dir.parent().unwrap()).map_err(io)?;
+    fs::create_dir(&dir).map_err(io)?;
+    let prepare = || -> Result<(), String> {
+        fs::write(dir.join("task"), &key).map_err(io)?;
+        fs::write(dir.join("expected"), &expected).map_err(io)?;
+        fs::write(dir.join("body"), &body).map_err(io)?;
+        for (i, p) in pictures.iter().enumerate() {
+            if !matches!(p.ext.as_str(), "png" | "jpg" | "gif" | "webp") {
+                return Err("画像形式を確認してください".into());
+            }
+            fs::write(
+                dir.join(format!("image-{i:05}.{}", p.ext)),
+                STANDARD.decode(&p.data).map_err(|e| e.to_string())?,
+            )
+            .map_err(io)?;
+        }
+        let mut images=Vec::new();
+        for i in 0..pictures.len(){ images.push(dir.join(format!("image-{i:05}.{}",pictures[i].ext))); }
+        kagari_core::desktop_ops::reply(&key,&expected,&body,images)?;
+        fs::write(dir.join("result"),"ok").map_err(io)?;
+        Ok(())
+    };
+    let result = prepare();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(dir);
+    }
+    result
+}
+#[tauri::command]
+fn reply_receipt(token: String) -> Result<String, String> {
+    match fs::read_to_string(reply_dir(&token)?.join("result")) {
+        Ok(s) => Ok(s),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+fn companion() -> Result<PathBuf, String> {
+    Ok(std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("KAGARI.Feeds.exe"))
+}
+fn main() {
+    // Scheduled jobs, notifications and existing command-line integrations keep their entry point.
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if matches!(args.first().and_then(|v| v.to_str()),Some("--jobs-patrol"|"--news-patrol"|"--news-receive")) {
+        // Existing scheduled collection jobs have no interactive window.
+        let code=companion().ok().and_then(|p|Command::new(p).args(&args).status().ok()).and_then(|s|s.code()).unwrap_or(1);
+        std::process::exit(code);
+    }
+    tools_view::put_activation(args.iter().filter_map(|v|v.to_str()).collect());
+    use tauri::Manager;
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
+            tools_view::put_activation(argv.iter().skip(1).map(String::as_str).collect());
+            use tauri::Emitter; let _=app.emit("activate-task",());
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release()}})
+        .invoke_handler(tauri::generate_handler![
+            workspace,move_task,
+            week_plan,
+            kpi_records,
+            submit_reply,
+            reply_receipt,
+            history,
+            search_records,
+            global_files::locate_source,
+            latest_check,
+            run_review::inspect_run,
+            run_review::save_review,
+            run_review::move_conversation,
+            model_pane::model_bounds,tools_view::feed_action,tools_view::take_activation,tools_view::tool_records,tools_view::create_task,tools_view::attach_task,
+            document_map::document_map,tools_view::save_period,tools_view::task_files,tools_view::start_shell,tools_view::project_graph,tools_view::project_document,tools_view::save_graph,
+            attachment
+        ])
+        .run(tauri::generate_context!())
+        .expect("KAGARI startup");
+}
+
+mod global_files;
+mod document_map;
+mod model_pane;

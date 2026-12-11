@@ -1,0 +1,84 @@
+const {spawn}=require("node:child_process"),path=require("node:path"),assert=require("node:assert/strict");
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{
+const rootDir=path.resolve(process.argv[2]),exe=path.join(rootDir,'bin','KAGARI.exe'),port=19081;
+const child=spawn(exe,[],{cwd:path.dirname(exe),env:{...process.env,KAGARI_REPLY_FIXTURE:"1",LOCALAPPDATA:path.join(rootDir,"local"),PATH:path.join(rootDir,"bin")+";"+process.env.SystemRoot+"\\System32"+";"+process.env.SystemRoot+"\\System32\\WindowsPowerShell\\v1.0",WEBVIEW2_USER_DATA_FOLDER:path.join(rootDir,"webview"),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port="+port},stdio:"ignore"});
+let ws;try{
+let tabs;
+for(let n=0;n<160;n++){try{tabs=await(await fetch("http://127.0.0.1:"+port+"/json/list")).json();if(tabs.some(t=>t.url.includes("tauri.localhost")))break}catch{} await wait(150)}
+ws=new WebSocket(tabs.find(t=>t.url.includes("tauri.localhost")).webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j});
+let id=0;const pending=new Map();ws.onmessage=e=>{const m=JSON.parse(e.data);if(pending.has(m.id)){pending.get(m.id)(m);pending.delete(m.id)}};
+const ev=expression=>new Promise((r,j)=>{pending.set(++id,m=>m.result.exceptionDetails?j(Error(JSON.stringify(m.result.exceptionDetails))):r(m.result.result.value));ws.send(JSON.stringify({id,method:"Runtime.evaluate",params:{expression,returnByValue:true,awaitPromise:true}}))});
+for(let n=0;n<100&&!await ev("!!document.querySelector('header')");n++)await wait(100);
+assert(await ev("!!document.querySelector('header')"),await ev("document.body.innerText"));
+const click=label=>ev('document.querySelector('+JSON.stringify('[aria-label="'+label+'"]')+').click()');
+assert.equal(await ev("document.querySelectorAll('.cycle button').length"),4);
+await ev("(()=>{const f=document.querySelector('.global-find');f.querySelector('input').value='資料横断テスト';f.requestSubmit()})()");
+for(let i=0;i<100&&!await ev("!!document.querySelector('.file-hit')");i++)await wait(80);
+const sources=await ev("Array.from(document.querySelectorAll('.file-hit summary small'),x=>x.textContent)");
+assert(sources.includes('仕様書')&&sources.includes('期間計画'));
+await ev("(()=>{const f=document.querySelector('[aria-label=検索結果の種類]');f.value='仕様書';f.dispatchEvent(new Event('change'))})()");
+assert.equal(await ev("document.querySelectorAll('.file-hit').length"),1);
+await ev("(()=>{const form=document.querySelector('.global-find');form.querySelector('input').value='session-fixture';form.requestSubmit()})()");
+for(let i=0;i<80&&!await ev("!!document.querySelector('.hit')");i++)await wait(80);
+await ev("document.querySelector('.hit').click()");await wait(300);
+assert(await ev("document.querySelector('.timeline-tools').textContent.includes('セッション 2件')"));
+async function selectSession(value){await ev("(()=>{const f=document.querySelector('[aria-label=セッションで絞り込み]');f.value="+JSON.stringify(value)+";f.dispatchEvent(new Event('change'))})()");await wait(200)}
+await selectSession('previous-session');assert.equal(await ev("document.querySelectorAll('.run-marker').length"),1);
+assert(await ev("document.querySelector('.graph').textContent.includes('設計案を点検')"));
+await selectSession('session-fixture');await selectSession('*');
+assert.equal(await ev("document.querySelectorAll('.operation-list li').length"),2);
+assert(await ev("!document.querySelector('.record-path')&&document.querySelector('.graph .history-session code').textContent==='session-fixture'"));
+assert(await ev("!!document.querySelector('.task-forest')&&!document.querySelector('.list-switch,.request-tree')"));
+await click("ホーム");
+await click("ツール");
+assert.equal(await ev("document.querySelectorAll('.legacy-group button').length"),13);
+await click("ホーム");
+assert(await ev("!!document.querySelector('.shared-kpi button')"));
+await click("計画");
+assert.equal(await ev("document.querySelectorAll('.task-children .task').length"),1);
+assert(await ev("document.querySelector('.task-row').innerText.includes('子タスク完了 1 / 2')"));
+assert(await ev("!!document.querySelector('[aria-label^=週の計画]')"));
+await ev("(()=>{const s=document.querySelector('[aria-label=状態]');s.value='2';s.dispatchEvent(new Event('change'))})()");
+assert.equal(await ev("document.querySelectorAll('.task').length"),1);
+await click("前の表示に戻る");
+await click("検証の子タスクを折りたたむ");
+assert(await ev("document.querySelector('.task-children').hidden"));
+await click("検証の子タスクを展開");
+assert.equal(await ev("document.querySelector('.task-children').hidden"),false);
+assert(await ev("(()=>{const el=document.querySelector('.tasklist input');el.dispatchEvent(new CompositionEvent('compositionstart'));el.value='がぞ';el.dispatchEvent(new InputEvent('input',{isComposing:true}));return el.isConnected&&document.querySelectorAll('.task').length===2})()"));
+await ev("(()=>{const el=document.querySelector('.tasklist input');el.value='画像';el.dispatchEvent(new CompositionEvent('compositionend'))})()");
+assert.equal(await ev("document.querySelectorAll('.task').length"),1);
+assert(await ev("document.querySelector('.heading h2').textContent.includes('画像確認')"));
+async function hasReviewText(value){
+ for(let i=0;i<50;i++){if(await ev("document.querySelector('.run-content')?.innerText.includes("+JSON.stringify(value)+")"))return;await wait(100)}
+ assert.fail('表示待ち '+value);
+}
+await ev("document.querySelector('.run-plan').open=true");await hasReviewText('寸法を照合');
+await ev("document.querySelector('.turn-flow .node:nth-child(3)').click()");await hasReviewText('出力結果');assert(await ev("!!document.querySelector('.operation-details:not([open])')"));await ev("document.querySelector('.operation-details').open=true");await hasReviewText('画像を出力しました');
+await click('成果をチェックする');await hasReviewText('余白に差があります');
+await ev("document.querySelector('.run-content textarea').value='余白を修正'");
+await click('要修正を記録');await hasReviewText('保存済み：要修正');
+assert(await ev("!document.querySelector('[aria-label=修正点を返信の下書きに追加]').hidden"));
+await click('修正点を返信の下書きに追加');await wait(250);
+assert(await ev("document.querySelector('.composer textarea').value.includes('余白を修正')"));
+await click("ホーム");
+await click("確認待ち 1件を開く");await wait(500);
+assert.equal(await ev("document.querySelectorAll('.task').length"),1);
+const type=()=>ev("(()=>{const t=document.querySelector('.composer textarea');t.value='fixture reply';t.dispatchEvent(new Event('input'))})()");
+await type();await wait(200);await click("ホーム");await click("確認待ち 1件を開く");await wait(400);
+assert.equal(await ev("document.querySelector('.composer textarea').value"),"fixture reply");
+const imageData='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aFz8AAAAASUVORK5CYII=';
+await ev("(()=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(atob('"+imageData+"'),c=>c.charCodeAt(0))],'example.png',{type:'image/png'}));document.querySelector('.composer').dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}))})()");await wait(250);
+assert.equal(await ev("document.querySelectorAll('.thumbnails img').length"),1);
+await ev("document.querySelector('.composer textarea').dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'Enter',bubbles:true,cancelable:true}))");
+const fs=require('node:fs'),root=path.join(rootDir,'local/RustAIWorkspace/desktop-replies');
+let result;for(let i=0;i<100;i++){await wait(200);if(fs.existsSync(root))for(const d of fs.readdirSync(root)){const f=path.join(root,d,'result');if(fs.existsSync(f))result=fs.readFileSync(f,'utf8')}if(result)break}
+assert.equal(result,'ok',String(await ev("document.querySelector('.composer small')?.textContent")));for(let i=0;i<50&&(!fs.existsSync(path.join(rootDir,'local/calls'))||!fs.statSync(path.join(rootDir,'local/calls')).size);i++)await wait(100);
+assert.equal(fs.readFileSync(path.join(rootDir,'local/calls'),'utf8').trim(),'fixture');
+const task=fs.readFileSync(path.join(rootDir,'local/RustAIWorkspace/workspace.tsv'),'utf8').split(/\r?\n/).find(l=>l.startsWith('T\t')).split('\t');
+const run=path.join(rootDir,'local/RustAIWorkspace/history',task[19]);assert.match(fs.readFileSync(path.join(run,'request.md'),'utf8'),/fixture reply/);assert.equal(fs.readFileSync(path.join(run,'images/0001.png')).toString('base64'),imageData);
+console.log('PASS inbox, restored draft, image drop, Ctrl+Enter, receipt');}finally{ws?.close();child.kill()}
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+

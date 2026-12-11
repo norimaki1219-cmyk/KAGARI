@@ -1,0 +1,194 @@
+{
+  "home": {
+    "label": "ホーム",
+    "path": "M3,11 L12,3 L21,11 M5,10 V21 H10 V15 H14 V21 H19 V10"
+  },
+  "folder": {
+    "label": "プロジェクト",
+    "path": "M3,6 H9 L11,8 H21 V20 H3 Z M3,6 V4 H9 L11,6 H19 V8"
+  },
+  "tasks": {
+    "label": "タスク一覧",
+    "path": "M3,5 H6 V8 H3 Z M9,6 H21 M3,11 H6 V14 H3 Z M9,12 H21 M3,17 H6 V20 H3 Z M9,18 H21"
+  },
+  "plan": {
+    "label": "計画",
+    "path": "M5,20 L6,15 L17,4 L21,8 L10,19 Z M14,7 L18,11 M4,21 H20"
+  },
+  "execute": {
+    "label": "実行",
+    "path": "M7,4 L20,12 L7,20 Z"
+  },
+  "check": {
+    "label": "チェック",
+    "path": "M10,3 A7,7 0 1 1 9.99,3 M15,15 L21,21 M6.5,10 L9,12.5 L13.5,7.5"
+  },
+  "improve": {
+    "label": "改善",
+    "path": "M3,18 L9,12 L13,15 L21,6 M15,6 H21 V12"
+  },
+  "history": {
+    "label": "履歴",
+    "path": "M4,11 A8,8 0 1 1 6,18 M2,6 L4,11 L9,9 M12,7 V12 L16,14"
+  },
+  "document": {
+    "label": "資料",
+    "path": "M5,3 H14 L19,8 V21 H5 Z M14,3 V8 H19 M8,12 H16 M8,16 H15"
+  },
+  "graph": {
+    "label": "関連図",
+    "path": "M3,9 H8 V14 H3 Z M16,3 H21 V8 H16 Z M16,16 H21 V21 H16 Z M8,11.5 H12 V5.5 H16 M12,11.5 V18.5 H16"
+  },
+  "link": {
+    "label": "関連付け",
+    "path": "M9,15 L15,9 M7,14 L5,16 A3,3 0 0 0 9,20 L13,16 A3,3 0 0 0 13,12 M17,10 L19,8 A3,3 0 0 0 15,4 L11,8 A3,3 0 0 0 11,12"
+  },
+  "parent": {
+    "label": "親子関係",
+    "path": "M4,3 V16 H18 M12,10 L18,16 L12,22"
+  },
+  "splitV": {
+    "label": "左右分割",
+    "path": "M3,4 H21 V20 H3 Z M12,4 V20"
+  },
+  "splitH": {
+    "label": "上下分割",
+    "path": "M3,4 H21 V20 H3 Z M3,12 H21"
+  },
+  "paneLeft": {
+    "label": "エクスプローラー表示",
+    "path": "M3,4 H21 V20 H3 Z M9,4 V20"
+  },
+  "paneList": {
+    "label": "タスク一覧表示",
+    "path": "M3,4 H21 V20 H3 Z M9,4 V20 M12,8 H18 M12,12 H18 M12,16 H18"
+  },
+  "back": {
+    "label": "戻る",
+    "path": "M20,12 H4 M10,6 L4,12 L10,18"
+  },
+  "next": {
+    "label": "次へ",
+    "path": "M4,12 H20 M14,6 L20,12 L14,18"
+  },
+  "expand": {
+    "label": "開く",
+    "path": "M8,4 L16,12 L8,20"
+  },
+  "down": {
+    "label": "展開",
+    "path": "M5,9 L12,16 L19,9"
+  },
+  "plus": {
+    "label": "追加",
+    "path": "M12,4 V20 M4,12 H20"
+  },
+  "close": {
+    "label": "閉じる",
+    "path": "M5,5 L19,19 M19,5 L5,19"
+  },
+  "search": {
+    "label": "検索",
+    "path": "M10,3 A7,7 0 1 1 9.99,3 M15,15 L21,21"
+  },
+  "filter": {
+    "label": "絞り込み",
+    "path": "M3,6 H21 M6,12 H18 M9,18 H15"
+  },
+  "send": {
+    "label": "送信",
+    "path": "M3,3 L22,12 L3,21 L6,13 L16,12 L6,11 Z"
+  },
+  "image": {
+    "label": "画像",
+    "path": "M3,4 H21 V20 H3 Z M4,17 L10,11 L14,15 L17,12 L21,16 M15,8 A1.3,1.3 0 1 1 14.99,8"
+  },
+  "attach": {
+    "label": "添付",
+    "path": "M8,14 L15,7 A2,2 0 0 1 18,10 L9,19 A4,4 0 0 1 3,13 L14,2"
+  },
+  "person": {
+    "label": "利用者",
+    "path": "M12,3 A3.8,3.8 0 1 1 11.99,3 M4,21 V19 A8,7 0 0 1 20,19 V21"
+  },
+  "agent": {
+    "label": "AI",
+    "path": "M4,7 H20 V19 H4 Z M12,3 V7 M8,11 V13 M16,11 V13 M9,16 H15"
+  },
+  "reply": {
+    "label": "回答",
+    "path": "M3,4 H21 V17 H10 L5,21 V17 H3 Z M7,9 H17 M7,12 H14"
+  },
+  "pending": {
+    "label": "未着手",
+    "path": "M12,3 A9,9 0 1 1 11.99,3"
+  },
+  "working": {
+    "label": "作業中",
+    "path": "M12,3 A9,9 0 1 1 11.99,3 M12,7 V12 L16,14"
+  },
+  "review": {
+    "label": "確認待ち",
+    "path": "M12,3 L22,20 H2 Z M12,9 V14 M12,16.7 V17"
+  },
+  "done": {
+    "label": "完了",
+    "path": "M12,3 A9,9 0 1 1 11.99,3 M6.5,12 L10.2,15.6 L17.5,8"
+  },
+  "error": {
+    "label": "エラー",
+    "path": "M7,3 H17 L21,7 V17 L17,21 H7 L3,17 V7 Z M8,8 L16,16 M16,8 L8,16"
+  },
+  "chart": {
+    "label": "実績",
+    "path": "M3,3 V21 H22 M7,17 V12 M12,17 V6 M17,17 V9"
+  },
+  "news": {
+    "label": "ニュース",
+    "path": "M3,4 H18 V20 H3 Z M18,8 H21 V18 A2,2 0 0 1 19,20 M6,8 H15 M6,12 H10 V16 H6 Z M12,12 H15 M12,16 H15"
+  },
+  "jobs": {
+    "label": "案件",
+    "path": "M3,7 H21 V20 H3 Z M8,7 V4 H16 V7 M3,12 H21 M10,12 V14 H14 V12"
+  },
+  "guard": {
+    "label": "監視",
+    "path": "M12,2 L20,5 V11 Q20,18 12,22 Q4,18 4,11 V5 Z M8,12 L11,15 L16,9"
+  },
+  "culture": {
+    "label": "モデル",
+    "path": "M12,21 V10 M12,15 Q4,15 4,7 Q12,7 12,15 M12,11 Q12,3 20,3 Q20,11 12,11"
+  },
+  "terminal": {
+    "label": "ターミナル",
+    "path": "M3,4 H21 V20 H3 Z M6,8 L10,12 L6,16 M12,16 H18"
+  },
+  "skills": {
+    "label": "スキル",
+    "path": "M4,5 H20 V20 H4 Z M8,3 V7 M16,3 V7 M8,11 H16 M8,15 H14"
+  },
+  "settings": {
+    "label": "設定",
+    "path": "M3,6 H9 M13,6 H21 M9,3 V9 M3,12 H15 M18,12 H21 M15,9 V15 M3,18 H6 M10,18 H21 M7,15 V21"
+  },
+  "lock": {
+    "label": "権限",
+    "path": "M5,10 H19 V21 H5 Z M8,10 V7 A4,4 0 0 1 16,7 V10 M12,14 V17"
+  },
+  "external": {
+    "label": "外部を開く",
+    "path": "M13,3 H21 V11 M21,3 L11,13 M9,5 H4 V20 H19 V15"
+  },
+  "copy": {
+    "label": "コピー",
+    "path": "M8,8 H20 V21 H8 Z M16,5 V3 H3 V16 H5"
+  },
+  "retry": {
+    "label": "再試行",
+    "path": "M4,10 A8,8 0 1 1 5,17 M3,4 V10 H9"
+  },
+  "more": {
+    "label": "その他",
+    "path": "M4,12 A1,1 0 1 1 3.99,12 M12,12 A1,1 0 1 1 11.99,12 M20,12 A1,1 0 1 1 19.99,12"
+  }
+}

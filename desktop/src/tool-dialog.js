@@ -1,0 +1,145 @@
+import {jobsView} from './jobs-view.js';
+export async function toolDialog(route,{host,space,project,current,doc,btn,selector,invoke,projName,taskName,overview,refresh,openTask,phaseId,phases,tools}){
+ document.querySelector('.feature-dialog')?.close();
+ const dialog=host||doc('dialog','feature-dialog'),top=doc('div','bar'),body=doc('section','feature-body'),status=doc('p','feature-status');
+ const name=tools.find(t=>t[0]===route)?.[2]||'タスクの関連付け';
+ top.append(doc('h2','',name));if(!host)top.append(btn('閉じる',()=>dialog.close(),'back'));
+ dialog.append(top,body,status);if(!host){document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal()}
+ function activity(label,action,glyph,cls=''){
+  const b=btn(label,async()=>{b.disabled=true;status.textContent='';try{await action()}catch(e){status.textContent=String(e)}finally{b.disabled=false}},glyph,cls);
+  return b;
+ }
+ const scope=selector('対象プロジェクト',space.projects.map(p=>[p,projName(p)]),project||current?.project||space.projects[0],()=>{});
+ function field(label,el){const row=doc('label','feature-field',label);row.append(el);return row}
+ async function create(project,title,note){
+  const key=await invoke('create_task',{project,title,note});if(!host)dialog.close();const data=await invoke('workspace');await refresh();const t=data.tasks.find(v=>v.key===key);if(t)openTask(t)
+ }
+ try{
+  if(route==='analytics'){const dash=overview(),kpi=dash.querySelector('.shared-kpi');body.append(dash.querySelector('.status-chart'),kpi);kpi.querySelector('button')?.remove();
+   const kScope=kpi.querySelector('select');if(kScope)kScope.onchange=()=>{const source=document.querySelector('.overview .shared-kpi select');if(source){source.value=kScope.value;source.dispatchEvent(new Event('change'));dialog.close()}else dialog.close()};return}
+  if(route==='terminal'){body.append(field('作業フォルダー',scope),activity('PowerShellを起動',()=>invoke('start_shell',{project:scope.value}),'terminal'));return}
+  if(route==='work'){
+   const title=doc('input'),note=doc('textarea');body.append(field('対象プロジェクト',scope),field('タスク名',title),field('依頼本文',note),activity('タスクを登録',()=>create(scope.value,title.value,note.value),'tasks','primary'));return
+  }
+  if(route.startsWith('task-')){
+   const [,key,pid,dir]=route.split('-'),source=space.tasks.find(t=>t.key===key);if(!source)throw Error('タスクが見つかりません');
+   const direction=selector('関連先',[['prev','前フェーズ'],['next','次フェーズ']],dir||'next',()=>populate());
+   const projectChoice=scope;scope.value=source.project;const candidates=doc('div','candidate-list'),filter=doc('input');filter.placeholder='関連先を検索';
+   function populate(){candidates.replaceChildren();const i=phaseId.indexOf(pid),neighbor=(i+(direction.value==='prev'?3:1))%4;
+    candidates.append(doc('h3','',phases[neighbor]));const rows=space.tasks.filter(t=>t.key!==key&&t.project===scope.value&&taskName(t).toLowerCase().includes(filter.value.toLowerCase()));
+    for(const t of rows){const b=activity(taskName(t),async()=>{await invoke('attach_task',{source:key,target:t.key,phase:pid||'Do',direction:direction.value});dialog.close();await refresh()},'link');candidates.append(b)}
+    if(!rows.length)candidates.append(doc('p','muted','該当するタスクがありません'));
+   }
+   scope.onchange=populate;filter.oninput=populate;body.append(doc('strong','',taskName(source)),direction,projectChoice,filter,candidates);populate();return
+  }
+  if(route==='plan'){
+   const today=new Date(),localDate=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+   const date=doc('input');date.type='date';date.value=localDate(today);
+   const select=selector('計画の対象',[['','全プロジェクト'],...space.projects.map(p=>[p,projName(p)])],project,()=>load());
+   const edit=doc('div','plan-editor');body.append(field('対象',select),field('週を選択',date),edit);date.onchange=load;let generation=0;
+   async function load(){
+    const n=++generation;edit.replaceChildren();if(!date.value)return;const start=new Date(date.value+'T12:00:00');start.setDate(start.getDate()-(start.getDay()+6)%7);const monday=localDate(start),end=new Date(start);end.setDate(end.getDate()+6);
+    const scope=select.value;try{const original=await invoke('week_plan',{project:scope,monday});if(n!==generation)return;
+    const xml=new DOMParser().parseFromString(original||'<plan/>','application/xml'),plan=xml.documentElement;if(plan.tagName!=='plan')throw Error('計画の形式を確認してください');
+    const goal=doc('input'),criterion=doc('textarea'),review=doc('input');review.type='date';review.value=plan.getAttribute('review')||localDate(end);
+    goal.value=plan.querySelector('goal')?.textContent||'';criterion.value=plan.querySelector('criterion')?.textContent||'';
+    const steps=[...plan.querySelectorAll('step')].map(v=>[v.getAttribute('key'),v.textContent]),queue=doc('ol','plan-steps');
+    function draw(){queue.replaceChildren();steps.forEach(([key,title],i)=>{const li=doc('li');li.append(doc('span','',title),btn('外す',()=>{steps.splice(i,1);draw()}));queue.append(li)})}
+    const eligible=space.tasks.filter(t=>!scope||t.project===scope),pick=selector('計画に加えるタスク',eligible.map(t=>[t.key,taskName(t)]),eligible[0]?.key||'',()=>{});
+    const save=activity('週の計画を保存',async()=>{
+     for(const [k,v] of Object.entries({unit:'1',start:monday,end:localDate(end),review:review.value}))plan.setAttribute(k,v);
+     for(const [k,v] of [['goal',goal.value],['criterion',criterion.value]]){let el=plan.querySelector(k);if(!el){el=xml.createElement(k);plan.append(el)}el.textContent=v}
+     plan.querySelectorAll('step').forEach(v=>v.remove());for(const [key,title] of steps){const el=xml.createElement('step');el.setAttribute('key',key);el.textContent=title;plan.append(el)}
+     await invoke('save_period',{project:scope,monday,original,xml:new XMLSerializer().serializeToString(xml)});await load();status.textContent='保存しました';
+    },'plan','primary');
+    edit.append(doc('h3','',monday+' ～ '+localDate(end)),field('目標',goal),field('達成条件',criterion),field('確認日',review),queue,pick,btn('工程に追加',()=>{if(pick.value&&!steps.some(v=>v[0]===pick.value)){steps.push([pick.value,pick.selectedOptions[0].textContent]);draw()}},'tasks'),save);draw();
+    }catch(e){if(n===generation)status.textContent=String(e)}
+   }await load();return
+  }
+  if(route==='jobs'){await jobsView({dialog,body,status,doc,btn,selector,activity,field,scope,create,invoke});return}
+  if(route==='culture'){
+   const records=await invoke('tool_records',{kind:'culture'});
+   dialog.classList.add('culture-dialog');const tabs=doc('div','map-controls'),info=doc('p','muted'),area=doc('div','model-surface');body.append(tabs,info,area);
+   let generation=0,connected=false,chosen=0,queue=Promise.resolve();
+   function bounds(){if(!connected||!dialog.isConnected)return;const r=area.getBoundingClientRect(),d=devicePixelRatio;invoke('model_bounds',{rect:[r.x,r.y,r.width,r.height].map(n=>Math.round(n*d))}).catch(e=>status.textContent=String(e))}
+   const observer=new ResizeObserver(bounds);observer.observe(area);window.addEventListener('resize',bounds);dialog.addEventListener('scroll',bounds);
+   async function select(i){chosen=i;const gen=++generation;connected=false;
+    const rec=records[i],v=rec.record||{};info.textContent=i===0?(rec.summary||'—'):['復元検証 '+(v.restored_experiments_visible??'—')+' 実験','バックアップ '+(v.backup_integrity||'未記録')].join('　');
+    [...tabs.children].forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));area.textContent='管理画面を開いています…';
+    queue=queue.catch(()=>{}).then(async()=>{await invoke('model_bounds',{rect:null});if(gen!==generation||!dialog.isConnected)return;
+     try{const result=await invoke('feed_action',{request:{action:'model',key:String(i)}});if(gen!==generation||!dialog.isConnected){await invoke('model_bounds',{rect:null});return}
+      connected=!!result.opened;area.textContent=connected?'':'観測室を開きました';bounds()
+     }catch(e){if(gen===generation)area.textContent=String(e)}});
+   }
+   records.forEach((v,i)=>tabs.append(btn(v.name,()=>select(i),'culture')));tabs.append(btn('再接続',()=>select(chosen),'retry'));
+   dialog.addEventListener('close',()=>{generation++;connected=false;observer.disconnect();window.removeEventListener('resize',bounds);invoke('model_bounds',{rect:null}).catch(()=>{})},{once:true});
+   select(0);
+   return;
+  }
+  const records=await invoke('tool_records',{kind:route});if(!dialog.isConnected)return;
+  if(route==='news'||route==='guard'){
+   dialog.classList.add('feed-dialog');
+   const news=route==='news',rows=news?(records||[]):records.alerts;
+   const api=(action,extra={})=>invoke('feed_action',{request:{action,...extra}});
+   const newsState=news?await api('news-state'):null,seen=new Set(newsState?.readNewsUrls||[]),readKey=v=>v.sharedSource?v.url+'\n'+v.title:v.url;
+   const unread=doc('input');unread.type='checkbox';unread.onchange=()=>paint();
+   const search=doc('input');search.type='search';search.placeholder=news?'記事を検索':'アラートを検索';search.setAttribute('aria-label',search.placeholder);
+   const severity={critical:'緊急',high:'高',medium:'注意',low:'低'};
+   const kind=v=>news?(v.category||'未分類'):(severity[v.severity]||'未分類');
+   const name=v=>news?v.title:(v.image?.split(/[\\/]/).pop()||v.rule||'検知項目');
+   const stamp=t=>{const d=new Date(t);return t&&!isNaN(d)?d.toLocaleString('ja-JP'):''};
+   const count=doc('span','muted'),layout=doc('div','feed-layout'),list=doc('div','feed-list'),reader=doc('section','feed-reader');
+   const filter=selector(news?'記事の分類':'重要度',[['','すべて'],...[...new Set(rows.map(kind))].map(k=>[k,k])],'',paint);
+   const filters=doc('div','feed-filters');filters.append(filter,search,count);body.append(filters);
+   if(news){
+    const controls=doc('div','map-controls'),check=doc('label');check.append(unread,document.createTextNode('未読のみ'));
+    controls.append(check,activity('この分類を既読にする',async()=>{const keys=rows.filter(v=>!filter.value||kind(v)===filter.value).map(readKey);await api('news-read',{sources:keys});keys.forEach(k=>seen.add(k));paint()},'check'));
+    const settings=doc('details','tool-record'),sources=doc('textarea'),paste=doc('textarea'),agent=selector('収集担当',[['dots','Dots'],['muse','Muse']],'dots',()=>{});sources.value=newsState.sources.join('\n');
+    const config=doc('div','plan-editor');config.append(field('収集担当',agent),field('登録ソース（1行1件）',sources),activity('ソースを保存',async()=>{await api('news-sources',{sources:sources.value.split(/\r?\n/)});status.textContent='保存しました'},'plan'),activity('収集依頼をコピー',async()=>{await navigator.clipboard.writeText(await api('news-request',{key:agent.value}));status.textContent='コピーしました'},'document'),field('収集結果JSON',paste),activity('取り込む',async()=>{status.textContent=await api('news-import',{key:agent.value,text:paste.value});rows.splice(0,rows.length,...await invoke('tool_records',{kind:'news'}));paint()},'news'));settings.append(doc('summary','','収集設定・手動取り込み'),config);
+    const history=doc('details','tool-record');history.append(doc('summary','','巡回履歴'));for(const h of newsState.history)history.append(doc('p','',[h.Key,h.status,h.count+'件',h.error].filter(Boolean).join('　')));
+    body.append(controls,settings,history)
+   }else{const services=await api('guard-services');body.append(doc('small','muted',[...services,records.source,stamp(records.time)].filter(Boolean).join('　')))}
+   layout.append(list,reader);body.append(layout);
+   function show(v,button,manual=false){
+    for(const b of list.children)b.setAttribute('aria-pressed',String(b===button));reader.replaceChildren();
+    reader.append(doc('small','muted',kind(v)),doc('h3','',name(v)));
+    if(news){
+     if(manual&&!seen.has(readKey(v)))api('news-read',{sources:[readKey(v)]}).then(()=>seen.add(readKey(v))).catch(e=>status.textContent=String(e));
+     reader.append(doc('small','muted',[v.Byline||v.source,v.collected].filter(Boolean).join(' · ')));
+     for(const [title,value] of [['要点',v.summary],['注目する理由',v.significance]])if(value)reader.append(doc('h4','',title),doc('p','prose',value));
+     if(v.url){const u=doc('input');u.readOnly=true;u.value=v.url;u.setAttribute('aria-label','出典URL');u.onclick=()=>u.select();reader.append(field('出典URL',u))}
+     const add=doc('details','tool-record');add.append(doc('summary','','タスクにする'),field('登録先プロジェクト',scope),activity('登録',()=>create(scope.value,v.title,[v.summary,v.url].filter(Boolean).join('\n')),'tasks'));reader.append(add);
+    }else{
+     if(v.path?.nodes?.length){
+      const graph=doc('details','tool-record');graph.append(doc('summary','','プロセス起動経路　'+v.path.nodes.length+'件'));const chain=doc('div','guard-chain');
+      for(const [i,n] of v.path.nodes.entries()){const d=doc('details','guard-step');d.append(doc('summary','',(i+1)+'　'+(n.image?.split(/[\\/]/).pop()||'未取得')),doc('p','prose',[n.image,stamp(n.start||n.observed)].filter(Boolean).join('\n')));chain.append(d)}
+      for(const e of v.path.events||[])chain.append(doc('small','prose',[e.kind,e.target,stamp(e.ts)].filter(Boolean).join('　')));graph.append(chain);reader.append(graph)
+     }
+     const verdict={benign:'問題なし',suspicious:'要確認'};
+     reader.append(doc('p','', '検知スコア '+(v.score??'—')+'　発生 '+(v.occurrences??'—')+' 回　'+(verdict[v.verdict]||'未判断')),doc('h4','','検知理由'),doc('p','prose',v.reason||'未記録'));
+     for(const [label,value] of [['最終検知',stamp(v.last_utc)],['ルール',v.rule],['ファイル',v.image],['対象',v.target]])if(value)reader.append(doc('small','muted',label),doc('p','prose',value));
+    }
+   }
+   function paint(){
+    list.replaceChildren();reader.replaceChildren();
+    const q=search.value.trim().toLowerCase(),items=rows.filter(v=>(!news||!unread.checked||!seen.has(readKey(v)))&&(!filter.value||kind(v)===filter.value)&&[name(v),v.summary,v.significance,v.reason,v.rule,v.image,v.Byline].some(s=>s&&s.toLowerCase().includes(q)));
+    count.textContent=items.length+'件';for(const v of items){const b=btn(name(v),()=>show(v,b,true),news?'news':'guard');list.append(b)}
+    if(items.length)show(items[0],list.firstChild);else reader.append(doc('p','','該当する記録はありません'));
+   }
+   search.oninput=paint;paint();return;
+  }
+  const input=doc('input');input.type='search';input.placeholder='記録を検索';const list=doc('div','record-list');
+  if(['news','jobs'].includes(route))body.append(field('タスクの登録先',scope));body.append(input,list);
+  function paint(){
+   list.replaceChildren();const rows=(records||[]).filter(v=>JSON.stringify(v).toLowerCase().includes(input.value.toLowerCase()));
+   if(!rows.length)list.append(doc('p','muted','該当する記録はありません'));
+   let i=0;function next(){for(const v of rows.slice(i,i+40)){
+    const item=doc('details','tool-record'),summary=doc('summary','',v.title||v.name||v.rule||v.id||'記録');item.append(summary);list.append(item);
+    item.ontoggle=()=>{if(!item.open||item.children.length>1)return;
+     if(route==='news'||route==='jobs'){item.append(doc('small','muted',[v.collected,v.source].filter(Boolean).join(' · ')),doc('p','prose',v.summary||v.jobBody||''),doc('p','prose',v.significance||''),activity('タスクにする',()=>create(scope.value,v.title,[v.summary||v.jobBody,v.url].filter(Boolean).join('\n')),'tasks'))}
+     else{const table=doc('table','record-table');for(const [k,val] of Object.entries(v.record||v)){if(k==='name'||val==null)continue;const tr=doc('tr');tr.append(doc('th','',k),doc('td','',typeof val==='object'?JSON.stringify(val,null,2):String(val)));table.append(tr)}item.append(table)}
+    };
+   }i+=40;if(i<rows.length){const b=btn('続きを表示',()=>{b.remove();next()});list.append(b)}}next();
+  }input.oninput=paint;paint();
+ }catch(error){status.textContent=String(error)}
+}

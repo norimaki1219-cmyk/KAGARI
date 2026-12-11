@@ -1,0 +1,8 @@
+/node_modules/
+/dist/
+/src/generated/
+/src-tauri/target/
+/src-tauri/gen/
+/wasm/target/
+/KAGARI.exe
+/compile.log

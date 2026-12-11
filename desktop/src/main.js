@@ -1,0 +1,784 @@
+import {modulePage} from './modules.js';
+import {toolDialog} from './tool-dialog.js';
+import wasmUrl from './generated/view.wasm?url';
+import './style.css';
+import {runPanel} from './run-panel.js';
+import {composer} from './composer.js';
+import { markdown } from './markdown.js';
+import glyphs from './icons.json';
+const invoke = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
+const phases = ['計画', '実行', 'チェック', '改善'];
+const phaseId = ['Plan', 'Do', 'Check', 'Act'];
+const states = ['未着手', '作業中', '確認待ち', '完了'];
+const tools = [
+  ['home','home','ホーム','PDCA・使用状況'],['work','tasks','作業管理','登録・一括変更・承認'],
+  ['plan','plan','期間計画','目標・工程・提案'],['check','check','チェック','評価・フェーズ間の関連'],
+  ['act','improve','改善','変更案・採用・起票'],['review','review','確認待ち','回答と成果物を確認'],
+  ['analytics','chart','実績とKPI','推移・共有目標'],['terminal','terminal','ターミナル','PowerShell'],
+  ['news','news','AIニュース','記事・収集・タスク化'],['jobs','jobs','生成AI案件','募集・巡回'],
+  ['guard','guard','SHIRANUI','監視・判断・調査'],['culture','culture','モデル培養','モデル・観測室'],
+  ['skills','skills','スキル','定義・取り込み・設定']
+];
+const app = document.querySelector('#app');
+let space, matchesPhase, current, turns = [], pickedGroup = '', pickedTurn = '', loadId = 0, historyError = '';
+let expandedTurns=null;
+let runTab='request', conversation=false, inspectorOpen=false;
+let stateFilter=-1,sessionFilter='*',detailFocus=false;
+let mode = 'work', phase = 0, query = '', project = '', orientation = 'stack', projectPane = true, listPane = true;
+const doc = (tag, cls, value) => {const e=document.createElement(tag);if(cls)e.className=cls;if(value!=null)e.textContent=value;return e;};
+function icon(key){
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+  const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',glyphs[key].path);svg.append(p);return svg;
+}
+function btn(label, action, glyph, cls='', short=false){
+  const b=doc('button',cls);b.type='button';if(glyph)b.append(icon(glyph));
+  if(!short)b.append(document.createTextNode(label));b.title=label;b.setAttribute('aria-label',label);
+  b.onclick=action;return b;
+}
+function msg(text){const e=document.querySelector('#status');if(e)e.textContent=text;}
+let moduleView={project:'',id:'',task:''};
+function showModules(t){
+ remember();moduleView={project:t?.project||project||moduleView.project||space.projects[0]||'',task:t?.key||'',id:''};
+ ++loadId;mode='modules';render();
+}
+function openTool(route){
+ if(route==='home'){navigate('overview');return}
+ if(route==='analytics'){navigate('overview');const panel=app.querySelector('.shared-kpi');panel?.scrollIntoView({block:'center'});panel?.focus();return}
+ if(route==='check'||route==='act'){setPhase(route==='check'?2:3);return}
+ if(route==='review'){remember();mode='work';phase=-1;stateFilter=2;query='';reconcile();return}
+ if(!route.startsWith('task-')){navigate('tool/'+route);return}
+ mountTool(route);
+}
+function mountTool(route,host){
+ toolDialog(route,{host,space,project,current,doc,btn,selector,invoke,projName,taskName,overview,refresh,openTask:t=>openRecord(t,'','request'),phaseId,phases,tools});
+}
+function toolButton(label,route,glyph){return btn(label,()=>openTool(route),glyph)}
+function toolsWidget(){
+ const page=doc('section','card home-tools');page.setAttribute('aria-label','ツール');page.append(doc('h3','','ツール'));const tree=doc('div','tool-tree');page.append(tree);
+ for(const [heading,routes] of [['作業管理',['work','plan','check','act','review','analytics']],['情報収集',['news','jobs']],['環境・設定',['terminal','guard','culture','skills']]]){
+  const group=doc('div','legacy-group');const label=doc('h3','tool-root');label.append(icon(heading==='作業管理'?'tasks':heading==='情報収集'?'news':'skills'),doc('span','',heading));group.append(label);const branches=doc('div','tool-branches');group.append(branches);
+  for(const [route,glyph,title,hint] of tools.filter(t=>routes.includes(t[0]))){
+   const b=toolButton(title,route,glyph);b.title=hint;branches.append(b);
+  }tree.append(group);
+ }
+ return page;
+}
+function taskRoute(t){const i=mode==='work'&&phase>=0&&matchesPhase(phase,t.named,t.linked,t.state,+t.improvement)?phase:t.named;return t.key.startsWith('old-')?'work':'task-'+t.key+(phaseId[i]?'-'+phaseId[i]:'')}
+function projName(p){return p.split(/[\\/]/).filter(Boolean).pop()||p}
+function taskName(t){return t.title.replace(/^(計画|実行|チェック|改善)\s*[｜|]\s*/,'')||t.title}
+function inView(t){
+ return (stateFilter<0||t.state===stateFilter)&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement));
+}
+function emptyResults(host){
+ const rows=space.tasks.filter(t=>!project||t.project===project);
+ const count=rows.filter(inView).length;
+ const scope=project?projName(project):'全プロジェクト';
+ const category=[phases[phase],states[stateFilter]].filter(Boolean).join('・')||'すべてのタスク';
+ const title=!rows.length?scope+'の登録タスクは0件です':count?'「'+query+'」に一致するタスクはありません':scope+'の'+category+'は0件です';
+ host.append(doc('h2','empty',title));
+ if(rows.length){
+  const counts=states.map((label,i)=>[label,rows.filter(t=>t.state===i).length]).filter(([,n])=>n);
+  host.append(doc('p','muted',scope+'の登録タスク '+rows.length+'件（'+counts.map(([label,n])=>label+' '+n+'件').join('・')+'）'));
+ }
+ const actions=doc('div','empty-actions');
+ if(query&&count)actions.append(btn('検索を解除',()=>{remember();query='';reconcile()},'search'));
+ if(rows.length&&(stateFilter>=0||phase>=0))actions.append(btn(scope+'の全タスクを表示',()=>{remember();stateFilter=-1;setPhase(-1,false)},'tasks','primary'));
+ if(project&&stateFilter===2&&space.tasks.some(t=>t.state===2&&t.project!==project))actions.append(btn('全プロジェクトの確認待ちを表示',()=>{remember();project='';phase=-1;query='';reconcile()},'review'));
+ host.append(actions);
+}
+function visibleTasks(){
+  return space.tasks.filter(t=>(!project||t.project===project) && (!query||t.title.toLowerCase().includes(query.toLowerCase())) &&
+    (inView(t)));
+}
+let checkReport=null, checkError='', loading=false;
+const trail=[];
+const scrollAreas=['.projects','.tasklist','#detail','.map-viewport','.reader','.diagram','.overview','.tools'];
+function remember(){
+ const scroll=Object.fromEntries(scrollAreas.map(selector=>[selector,document.querySelector(selector)?.scrollTop||0]));
+ trail.push({mode,moduleView:{...moduleView},phase,stateFilter,query,project,orientation,projectPane,listPane,key:current?.key,sessionFilter,pickedGroup,pickedTurn,runTab,conversation,expandedKeys:expandedTurns?[...expandedTurns]:null,inspectorOpen,scroll});
+ if(trail.length>64)trail.shift();
+}
+async function goBack(){
+ const saved=trail.pop();if(!saved)return;moduleView=saved.moduleView||moduleView;
+ ({mode,phase,stateFilter,query,project,orientation,projectPane,listPane}=saved);
+ if(mode!=='work'){++loadId;render()}else{
+  const task=space.tasks.find(t=>t.key===saved.key)||visibleTasks()[0];
+  await choose(task,saved);
+ }
+ for(const [selector,top] of Object.entries(saved.scroll)){const el=document.querySelector(selector);if(el)el.scrollTop=top}
+}
+async function choose(task,saved){
+ expandedTurns=saved?.expandedKeys?new Set(saved.expandedKeys):null;
+ const token=++loadId;conversation=saved?.conversation??(!!saved?.pickedTurn||!!saved?.runTab&&saved.runTab!=='request');inspectorOpen=saved?.inspectorOpen??conversation;sessionFilter=saved?.sessionFilter??'*';runTab=saved?.runTab||'request';current=task;turns=[];pickedGroup=saved?.pickedGroup||'';pickedTurn=saved?.pickedTurn||'';historyError='';checkError='';checkReport=null;loading=!!task;
+ render();if(!task)return;
+ const needCheck=mode==='work' && (phase===2||phase===3);
+ const [history,check]=await Promise.allSettled([invoke('history',{key:task.key}),needCheck?invoke('latest_check',{key:task.key}):null]);
+ if(token!==loadId)return;
+ loading=false;if(history.status==='fulfilled')turns=history.value;else historyError=String(history.reason);
+ if(check.status==='fulfilled')checkReport=check.value;else checkError=String(check.reason);
+ if(!turns.some(t=>t.group===pickedGroup))pickedGroup='';
+ if(!turns.some(t=>t.key===pickedTurn))pickedTurn='';
+ drawDetail();
+}
+function reconcile(){const rows=visibleTasks();return choose(rows.find(t=>t.key===current?.key)||rows[0])}
+function setPhase(i,save=true){if(save&&(mode!=='work'||phase!==i||stateFilter>=0||query))remember();stateFilter=-1;phase=i;mode='work';query='';reconcile()}
+function nodeLabel(t){const first=t.request.trim().split('\n')[0]||'依頼';return first.startsWith('![添付画像')?'画像付きの依頼':first}
+function graphButton(name,role,action,active=false){
+  const b=btn(name,action,role,'node'+(active?' selected':''));
+  b.title=name;return b;
+}
+function followTask(target){
+ remember();stateFilter=-1;query='';if(project)project=target.project;
+ const fits=i=>matchesPhase(i,target.named,target.linked,target.state,+target.improvement);
+ if(mode!=='work'||!fits(phase)){
+  const eligible=[target.named,1,2,3,0].find(i=>i>=0&&fits(i));mode='work';phase=eligible??Math.max(0,target.named);
+ }
+ choose(target);
+}
+function showPhase(reader,t){
+ const intro=doc('section','phase-brief'),bar=doc('div','bar');
+ const title=['計画の受入条件','実行状況','チェック結果','改善の根拠'][phase];
+ bar.append(doc('h3','',title),doc('small','muted',states[t.state]||''));intro.append(bar);
+ if(phase===0)intro.append(doc('p','prose',t.condition||'受入条件は未設定です。'));
+ if(phase===1)intro.append(doc('p','',t.agent+'　·　'+(loading?'履歴を読み込み中':historyError?'履歴を確認できません':turns.length?outcome(turns.at(-1)):'依頼前')));
+ if(phase>=2){
+  const report=checkReport;
+  if(report){intro.append(doc('small','muted','直近のチェック　'+report.agent));
+   if(report.has_error)intro.append(doc('strong','','チェック中にエラーが発生しました'));
+   if(report.body)intro.append(markdown(report.body,t.key,null,invoke));else intro.append(doc('p','','結果はまだ届いていません。'));
+   const source=turns.find(v=>v.key===report.source);
+   if(source)intro.append(btn('チェック対象の依頼を読む',()=>{conversation=true;runTab='request';pickedTurn=source.key;pickedGroup=source.group;drawDetail();document.querySelector('.request-title')?.scrollIntoView({block:'start'})},'document'));
+  }else intro.append(doc('p','muted',loading?'読み込み中…':checkError||'このタスクのチェック記録はありません。'));
+  if(t.condition)intro.append(doc('h4','','受入条件'),doc('p','prose',t.condition));
+ }
+ reader.append(intro);
+ if(phase===3){
+  const next=space.links.flatMap(l=>l.source===t.key&&l.direction==='next'?[l.target]:l.target===t.key&&l.direction==='prev'?[l.source]:[]);
+  const unique=[...new Set(next)].map(k=>space.tasks.find(v=>v.key===k)).filter(Boolean);
+  const section=doc('section','next-work');section.append(doc('h3','','次フェーズへの引き継ぎ'));
+  for(const dest of unique)section.append(btn(taskName(dest),()=>followTask(dest),'next'));
+  if(!unique.length)section.append(doc('p','muted','関連付けたタスクはありません。'));
+  section.append(toolButton('関連付け・編集','task-'+t.key+'-Act-next','link'));reader.append(section);
+ }
+}
+function returnToRequests(){
+ expandedTurns=null;conversation=false;inspectorOpen=false;runTab='request';drawDetail();
+ const parent=document.querySelector('#detail .request-group[aria-pressed="true"]');
+ if(parent){parent.focus({preventScroll:true});parent.scrollIntoView({block:'nearest',inline:'nearest'})}
+}
+function requestMap(task,turn,phaseIndex,groups){
+ const map=doc('div','request-map');
+ const active=groups.get(turn?.group)||[];
+ const groupTitle=items=>listCaption(nodeLabel(items.find(v=>v.key===items[0].group)||items[0]));
+ function selectTurn(v,tab,inspect=true){
+  const offset=inspect&&conversation?map.querySelector(".self").scrollTop:0;inspectorOpen=inspect;
+  if(!conversation)expandedTurns=new Set();
+  expandedTurns?.add(v.key);
+  pickedTurn=v.key;pickedGroup=v.group;runTab=tab;conversation=true;drawDetail();
+  const lane=document.querySelector('.request-map .self');if(lane){
+   lane.scrollTop=offset;
+   if(!inspect)lane.scrollTop=lane.scrollHeight;
+  }
+ }
+ for(const [direction,i] of [['prev',(phaseIndex+3)%4],['self',phaseIndex],['next',(phaseIndex+1)%4]]){
+  const lane=doc('section','phase-lane '+direction);
+  lane.append(doc('h3','',phases[i]||'フェーズ未設定'));map.append(lane);
+  if(direction==='self'){
+   if(!turn){lane.append(doc('p','muted',loading?'履歴を読み込み中…':historyError||'依頼履歴はありません'));continue}
+   const list=doc('div','request-level');lane.append(list);
+   if(!conversation){
+    list.classList.add('branch-tree');
+    const rootNode=doc('div','tree-origin');rootNode.append(icon('tasks'),doc('strong','',taskName(task)));list.append(rootNode);
+    for(const items of [...groups.values()].sort((a,b)=>b.at(-1).stamp.localeCompare(a.at(-1).stamp))){
+     const root=items.find(v=>v.key===items[0].group)||items[0],title=groupTitle(items);
+     const b=btn(title,()=>selectTurn(items.at(-1),'request',false),null,'request-group',true);b.append(icon('person'),doc('span','node-name',title));
+     const count=doc('small','',items.length+'会話　›');b.append(count);
+     b.setAttribute('aria-pressed',String(root.group===turn.group));list.append(b);
+    }
+   }else{
+    list.classList.add('time-tree');
+    const origin=btn('依頼一覧に戻る',returnToRequests,'back','tree-origin parent-navigation',true);
+    origin.append(doc('span','','依頼一覧'),doc('span','separator','›'),doc('strong','',groupTitle(active)));
+    list.append(origin);
+    map.addEventListener('keydown',event=>{
+     if(event.key==='Escape'&&!event.isComposing){event.preventDefault();returnToRequests()}
+    });
+    const legend=doc('div','flow-legend');for(const label of ['依頼','AIの処理','成果'])legend.append(doc('span','',label));list.append(legend);
+    const sessions=[...new Set(active.map(v=>v.session).filter(Boolean))];
+    expandedTurns??=new Set([turn.key]);
+    active.forEach((v,index)=>{
+     const record=doc('div','conversation-record'+(v.key===turn.key?' selected':''));
+     record.dataset.run=v.key;
+     const meta=doc('small','',startTime(v.stamp)+(v.session?'　S'+(1+sessions.indexOf(v.session)):''));
+     meta.title=v.session||'セッションID未記録';
+     const row=doc('div','phase-flow');row.id='turn-steps-'+index;
+     const toggle=btn(String(index+1),()=>{
+      if(expandedTurns.has(v.key))expandedTurns.delete(v.key);else expandedTurns.add(v.key);
+      updateToggle();
+     },null,'turn-number');
+     function updateToggle(){
+      row.hidden=!expandedTurns.has(v.key);
+      toggle.setAttribute('aria-expanded',String(!row.hidden));
+      toggle.title='会話 '+(index+1)+' を'+(row.hidden?'展開':'折りたたむ');
+      toggle.setAttribute('aria-label',toggle.title);
+     }
+     toggle.setAttribute('aria-controls',row.id);updateToggle();record.append(toggle,meta,row);list.append(record);
+     function node(tab,label,glyph){
+      const b=btn(label,()=>selectTurn(v,tab),null,'phase-node',true),dot=doc('span','phase-dot');
+      dot.append(icon(glyph));b.append(dot,doc('span','phase-caption',label));
+      b.setAttribute('aria-pressed',String(v.key===turn.key&&(runTab===tab||(tab==='answer'&&runTab==='quality'))));row.append(b);
+     }
+     node('request',listCaption(nodeLabel(v)),'person');node('progress',v.work_note?listCaption(v.work_note):'作業記録','agent');
+     const output=outputInfo(v);node('answer',output.caption,output.glyph);row.lastChild.classList.add('output-node');
+    });
+   }
+   continue;
+  }
+  if(phaseIndex<0){lane.hidden=true;continue}
+  const links=space.links.filter(l=>(l.source===task.key&&l.direction===direction)||(l.target===task.key&&l.direction!==direction));
+  for(const l of links){
+   const target=space.tasks.find(t=>t.key===(l.source===task.key?l.target:l.source));
+   if(target)lane.append(btn(taskName(target),()=>followTask(target),'tasks','lane-link'));
+   else if(l.label)lane.append(doc('span','lane-link',l.label));
+  }
+  if(!task.key.startsWith('old-')){
+   const label=phases[i]+'タスクを関連付け';
+   const b=btn('関連付け',()=>openTool('task-'+task.key+'-'+phaseId[phaseIndex]+'-'+direction),'link','map-link');
+   b.title=label;b.setAttribute('aria-label',label);lane.append(b);
+  }
+ }
+ const pan=doc('div','phase-pan');pan.append(map);return pan;
+}
+const runDate=new Intl.DateTimeFormat('ja-JP',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+function startTime(stamp){
+ const m=/^(\d{18,20})-\d+$/.exec(stamp);if(!m)return '開始時刻未記録';
+ return runDate.format(new Date(Number(BigInt(m[1])/1000000n)));
+}
+function reportLines(value){
+ return value.split(/\r?\n/).map(v=>v.trim()).filter(v=>v&&!/^(?:#|\||```|固定ID[： :])/.test(v)).map(v=>v.replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/\*\*|`/g,'').replace(/^[-*]\s+/,'')).flatMap(v=>v.match(/[^。！？]+[。！？]?/g)||[]).map(v=>v.trim()).filter(Boolean);
+}
+function outputInfo(turn){
+ if(!turn)return {caption:loading?'読み込み中':historyError?'履歴の読み込みエラー':'依頼前',glyph:'pending'};
+ if(turn.failed||outcome(turn)==='AIの利用上限で中断')return {caption:turn.failed?'実行エラー':'利用上限で中断',glyph:'error'};
+ const files=[...new Set(turn.outputs||[])];
+ const summary=reportLines(turn.result_note)[0]||reportLines(turn.reply)[0];
+ const caption=files.length?files[0].split(/[\\/]/).pop()+(files.length>1?' ほか'+(files.length-1)+'件':''):summary||(turn.reply?'回答本文':'回答待ち');
+ return {files,summary,caption,glyph:files.length?'document':turn.reply||summary?'reply':'pending'};
+}
+function rowSummary(turn){
+ const lines=reportLines(turn.reply);
+ const action=reportLines(turn.work_note)[0]||(!turn.failed&&lines.find(v=>/(照会|集計|検索|照合|更新|整理|修正|実装|確認|作成|検証|調査)(しました|した)[。！]?$/.test(v)));
+ const result=turn.failed?'エラー · '+(lines[0]||'原因の記録なし'):outcome(turn)==='AIの利用上限で中断'?'利用上限で中断':lines[0]||reportLines(turn.result_note)[0]||(turn.reply?'回答本文を表示':'回答待ち');
+ return [action||'具体的な作業の記録なし',result];
+}
+const paneRatios={stack:50,side:50};
+function paneDivider(body,reader,layout){
+ const vertical=layout==='side',bar=doc('div','pane-divider');
+ bar.tabIndex=0;bar.setAttribute('role','separator');
+ bar.setAttribute('aria-label','関連図と詳細の境界');
+ bar.setAttribute('aria-orientation',vertical?'vertical':'horizontal');
+ bar.setAttribute('aria-controls','task-diagram task-inspector');
+ bar.setAttribute('aria-valuemin','10');bar.setAttribute('aria-valuemax','90');
+ bar.title='ドラッグで幅・高さを調整（ダブルクリックで等分）';
+ function resize(value){
+  const percent=Math.max(10,Math.min(90,value));
+  paneRatios[layout]=percent;
+  body.style.setProperty('--diagram-size',percent+'fr');
+  body.style.setProperty('--reader-size',(100-percent)+'fr');
+  bar.setAttribute('aria-valuenow',String(Math.round(percent)));
+ }
+ resize(paneRatios[layout]);
+ let pointer=null,offset=0;
+ bar.addEventListener('pointerdown',e=>{
+  if(e.button!==0||pointer!==null)return;
+  reader.open=true;inspectorOpen=true;
+  const rect=bar.getBoundingClientRect();
+  offset=vertical?rect.width/2:rect.height/2;
+  pointer=e.pointerId;
+  const events=new AbortController(), options={capture:true,signal:events.signal};
+  function finish(){events.abort();pointer=null}
+  window.addEventListener('pointermove',move=>{
+   if(move.pointerId!==pointer)return;
+   const bounds=body.getBoundingClientRect(),span=(vertical?bounds.width:bounds.height)-offset*2;
+   if(span>0)resize(((vertical?move.clientX-bounds.left:move.clientY-bounds.top)-offset)*100/span);
+  },options);
+  for(const name of ['pointerup','pointercancel'])window.addEventListener(name,end=>{if(end.pointerId===pointer)finish()},options);
+  window.addEventListener('blur',finish,{signal:events.signal});
+  bar.focus({preventScroll:true});e.preventDefault();
+  if(bar.hasPointerCapture(e.pointerId)===false){try{bar.setPointerCapture(e.pointerId)}catch{}}
+ });
+ bar.ondblclick=()=>{reader.open=true;resize(50)};
+ bar.onkeydown=e=>{
+  const delta=e.key===(vertical?'ArrowLeft':'ArrowUp')?-5:e.key===(vertical?'ArrowRight':'ArrowDown')?5:0;
+  if(!delta&&e.key!=='Home')return;
+  e.preventDefault();reader.open=true;resize(delta?paneRatios[layout]+delta:50);
+ };
+ return bar;
+}
+function drawDetail(){
+
+ const host=document.querySelector('#detail');if(!host)return;const crumbs=host.querySelector('.crumbs');host.replaceChildren();if(crumbs)host.append(crumbs);
+ if(!current){emptyResults(host);return}
+ const t=current,head=doc('div','heading');head.append(doc('h2','',taskName(t)));
+ const actions=doc('div','actions');
+ const expand=btn(detailFocus?'一覧に戻る':'詳細を広げる',()=>{detailFocus=!detailFocus;render()},detailFocus?'back':'paneLeft');
+ expand.setAttribute('aria-pressed',String(detailFocus));actions.append(expand);
+ const files=btn('関連モジュール',()=>showModules(t),'document');expand.replaceChildren(icon(detailFocus?'back':'paneLeft'));actions.append(files);head.append(actions);host.append(head);
+ const body=doc('div','details '+orientation),diagram=doc('section','card diagram'),reader=doc('details','card reader inspector');
+ reader.open=inspectorOpen;reader.ontoggle=()=>{if(reader.isConnected)inspectorOpen=reader.open};
+ const disclosure=doc('summary','inspector-title');disclosure.append(icon('document'),doc('strong','',({request:'依頼本文',progress:'作業の途中経過',quality:'成果の確認',answer:'この依頼の結果'})[runTab]));reader.append(disclosure);
+ diagram.id='task-diagram';reader.id='task-inspector';
+ body.append(diagram,paneDivider(body,reader,orientation),reader);host.append(body);
+ const groups=new Map();
+ for(const v of turns){if(!groups.has(v.group))groups.set(v.group,[]);groups.get(v.group).push(v)}
+ const selected=turns.find(v=>v.key===pickedTurn)||groups.get(pickedGroup)?.[0]||turns.at(-1);
+ const members=groups.get(selected?.group)||[];
+ const turn=conversation?selected:members.find(v=>v.key===selected.group)||members[0];
+ const phaseIndex=phase>=0?phase:t.named>=0?t.named:phases.findIndex((_,i)=>matchesPhase(i,t.named,t.linked,t.state,+t.improvement));
+ const mapHead=doc('div','bar map-title');mapHead.append(doc('h3','',conversation?'会話履歴　'+members.length+'件':'依頼の関連図　'+groups.size+'件'));
+ if(conversation&&turn){
+  const tabs=['request','progress','answer'];
+  const labels=['依頼','AIの処理','成果'];
+  const index=members.indexOf(turn)*tabs.length+tabs.indexOf(runTab==='quality'?'answer':runTab);
+  const nav=doc('nav','step-nav');nav.setAttribute('aria-label','会話の前後移動');
+  function arrow(delta,label){
+   const destination=index+delta,tab=destination%tabs.length;
+   const target=members[Math.floor(destination/tabs.length)];
+   const b=btn(label,()=>{
+    expandedTurns?.add(target.key);pickedTurn=target.key;pickedGroup=target.group;runTab=tabs[tab];inspectorOpen=true;drawDetail();
+    const lane=host.querySelector('.request-map .self');
+    const node=lane?.querySelector('.phase-node[aria-pressed=true]');
+    if(node){
+     const bounds=lane.getBoundingClientRect(),rect=node.getBoundingClientRect();
+     if(rect.bottom>bounds.bottom)lane.scrollTop+=rect.bottom-bounds.bottom+8;
+     else if(rect.top<bounds.top)lane.scrollTop+=rect.top-bounds.top-8;
+    }
+    const controls=host.querySelector('.step-nav');
+    (controls.querySelector('[aria-label="'+label+'"]:enabled')||controls.querySelector('button:enabled'))?.focus({preventScroll:true});
+   },delta<0?'back':'next');
+   b.disabled=!target;if(target)b.title='会話 '+(Math.floor(destination/tabs.length)+1)+' · '+labels[tab];
+   return b;
+  }
+  nav.append(arrow(-1,'前へ'),doc('small','','会話 '+(members.indexOf(turn)+1)+' / '+members.length+' · '+labels[index%tabs.length]),arrow(1,'次へ'));mapHead.append(nav);
+ }
+ if(conversation)mapHead.append(btn('依頼一覧へ',returnToRequests,'back'));
+ diagram.append(mapHead,requestMap(t,turn,phaseIndex,groups));
+ if(conversation&&turn){
+  const edit=doc('details','map-fold grouping');edit.append(doc('summary','','この会話の所属を変更'));
+  const options=[...groups].filter(([id])=>id!==turn.group).map(([id,items])=>[id,listCaption(nodeLabel(items.find(v=>v.key===id)||items[0]))+' · '+startTime(items[0].stamp)]);
+  if(members.length>1)options.unshift(['new','独立した依頼にする']);
+  if(options.length){
+   const dest=selector('移動先の依頼',options,options[0][0],()=>{});
+   const move=btn('移動',async()=>{
+    move.disabled=true;
+    try{
+     const group=await invoke('move_conversation',{key:t.key,run:turn.key,target:dest.value});
+     if(current?.key===t.key)await choose(t,{pickedTurn:turn.key,pickedGroup:group,conversation:true,runTab:'request'});
+    }catch(error){msg(String(error));move.disabled=false}
+   },'next');edit.append(dest,move);diagram.append(edit);
+  }
+ }
+ const children=space.tasks.filter(v=>v.parent===t.key),parent=space.tasks.find(v=>v.key===t.parent);
+ if(parent||children.length){
+  const tree=doc('details','map-fold');tree.append(doc('summary','',children.length?'子タスク　'+children.length+'件':'親タスク'));
+  if(parent)tree.append(btn('親 · '+taskName(parent),()=>followTask(parent),'tasks'));
+  for(const child of children)tree.append(btn(taskName(child),()=>followTask(child),'tasks'));
+  diagram.append(tree);
+ }
+ const panel=runPanel({task:t,turn,summary:turn?rowSummary(turn):[],when:turn?startTime(turn.stamp):'',tab:runTab,invoke,doc,btn,onTab:tab=>{runTab=tab;drawDetail()},onReply:note=>{
+   runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
+ }});
+ if(runTab==='quality'||runTab==='progress')reader.append(panel);
+ else if(runTab==='answer'){
+  const output=outputInfo(turn);
+  reader.append(doc('h3','','この依頼の結果'));
+  if(turn)reader.append(doc('small','muted','実行開始　'+startTime(turn.stamp)),doc('p','result-request','依頼　'+listCaption(nodeLabel(turn))));
+  if(output.files?.length){
+   const list=doc('ul','output-files');
+   for(const file of output.files){const item=doc('li');item.append(icon('document'),doc('span','',file));list.append(item)}
+   reader.append(doc('h4','','AIが報告した成果物'),list);
+  }
+  if(output.summary)reader.append(doc('p','output-summary',turn.result_note.trim()||output.summary));
+  else if(!turn?.reply||output.glyph==='error')reader.append(doc('p','',output.caption));
+  if(turn?.reply){
+   const full=doc('details','full-answer');full.open=!output.summary&&!output.files?.length;
+   full.append(doc('summary','','回答全文'),markdown(turn.reply,t.key,turn.key,invoke));reader.append(full);
+  }
+  if(turn&&output.glyph!=='pending'&&output.glyph!=='error')reader.append(btn('成果をチェックする',()=>{runTab='quality';drawDetail()},'check'));
+
+ }else{
+  reader.append(doc('h3','request-title','依頼本文'),markdown(turn?.request||t.note||taskName(t),t.key,turn?.key,invoke));
+  if(mode==='work'&&phase>=0){
+   const more=doc('details','phase-extra');more.append(doc('summary','',phases[phase]+'のタスク情報'));showPhase(more,t);reader.append(more);
+  }
+  reader.append(panel);
+ }
+ if(!t.key.startsWith('old-')){
+  const box=composer(t,invoke,async()=>{await refresh();msg('返信を受け付けました')});
+  if(turn&&turn.key!==turns.at(-1)?.key)box.querySelector('h3').textContent='進行中の依頼に返信';
+  box.querySelector('label').prepend(icon('document'));box.querySelector('.primary').prepend(icon('reply'));host.append(box);
+ }
+
+}
+let records=[], kpiIssue='';
+function phaseBar(tasks){
+ const nav=doc('nav','cycle');nav.setAttribute('aria-label','PDCAサイクル');
+ if(mode==='work')nav.append(btn('全タスク',()=>setPhase(-1),'tasks',phase<0&&stateFilter<0&&!query?'active':''));
+ phases.forEach((label,i)=>{
+  const count=tasks.filter(t=>matchesPhase(i,t.named,t.linked,t.state,+t.improvement)).length;
+  const b=btn(label,()=>setPhase(i),null,mode==='work'&&phase===i?'active':'');
+  b.prepend(doc('b','letter','PDCA'[i]));b.append(doc('small','',count+'件'));
+  if(mode==='overview'){b.classList.add('phase-card');b.prepend(icon(['plan','execute','check','improve'][i]))}nav.append(b);
+  nav.append(doc('span','cycleArrow',i===3?'↺':'→'));
+ });return nav;
+}
+function metrics(values){
+ const row=doc('dl','metrics');
+ for(const [label,value] of values){const item=doc('div');item.append(doc('dt','',label),doc('dd','',value));row.append(item)}
+ return row;
+}
+const rate=(done,total)=>total?(100*done/total).toFixed(1)+'%':'—';
+function selector(label,entries,selected,change){
+ const select=doc('select');select.setAttribute('aria-label',label);
+ for(const [id,name] of entries){const option=doc('option','',name);option.value=id;select.append(option)}
+ select.value=selected;select.onchange=()=>change(select.value);return select;
+}
+let sharedScope='';
+function homeTask(task,tab){
+ remember();mode='work';stateFilter=task.state===2?2:-1;phase=-1;query='';choose(task,{runTab:tab});
+}
+function statusChart(tasks){
+ const chart=doc('section','card status-chart');const counts=states.map((_,i)=>tasks.filter(t=>t.state===i).length);
+ const bar=doc('div','bar');bar.append(doc('h3','','タスクの進捗'),doc('small','muted',tasks.length+'件'));chart.append(bar);
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 100 8');svg.setAttribute('preserveAspectRatio','none');svg.setAttribute('aria-hidden','true');
+ let x=0;
+ counts.forEach((count,i)=>{if(!count)return;const width=100*count/tasks.length;const segment=document.createElementNS(svg.namespaceURI,'rect');segment.setAttribute('x',x);segment.setAttribute('y',0);segment.setAttribute('width',width);segment.setAttribute('height',8);segment.setAttribute('class','state-'+i);svg.append(segment);x+=width});
+ chart.append(svg);const legend=doc('ul','state-key');states.forEach((name,i)=>{const item=doc('li');item.append(doc('i','state-'+i),doc('span','',name),doc('b','',String(counts[i])));legend.append(item)});chart.append(legend,doc('small','muted','完了率　'+rate(counts[3],tasks.length)));return chart;
+}
+function sharedChart(row){
+ const chart=doc('section','shared-chart'),bar=doc('div','bar');
+ bar.append(doc('strong','','完了率　'+rate(row.Done,row.Total)),doc('small','muted',row.Total+'件'));chart.append(bar);
+ const table=doc('table');table.setAttribute('aria-label','共有進捗の内訳');
+ for(const [name,value,tone] of [['課題あり',row.Issue,'issue'],['確認待ち',row.Waiting,'2'],['作業中',row.Active,'1'],['完了',row.Done,'3']]){
+  const tr=doc('tr'),th=doc('th','',name),track=doc('td'),meter=doc('progress','state-'+tone);meter.max=Math.max(1,row.Total);meter.value=value;meter.setAttribute('aria-label',name);
+  track.append(meter);tr.append(th,track,doc('td','number',value+'件'));table.append(tr);
+ }
+ chart.append(table);return chart;
+}
+function kpiTrend(scope){
+ const points=[];
+ for(const record of [...records].reverse()){
+  const row=scope?record.Projects.find(v=>v.Key===scope)?.Value:record.All;
+  if(row?.Total>0&&Number.isFinite(row.Done))points.push([record.time,row.Done/row.Total]);
+ }
+ if(points.length<2||points.at(-1)[0]===points[0][0])return null;
+ const date=t=>new Date(t).toLocaleDateString('ja-JP');
+ const chart=doc('figure','kpi-trend'),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('viewBox','0 0 320 50');svg.setAttribute('preserveAspectRatio','none');
+ const label='完了率の推移　'+date(points[0][0])+' ～ '+date(points.at(-1)[0]);
+ svg.setAttribute('role','img');svg.setAttribute('aria-label',label+'　'+points.map(p=>Math.round(p[1]*100)+'%').join('、'));
+ const line=document.createElementNS(svg.namespaceURI,'polyline');
+ line.setAttribute('points',points.map(([t,v])=>[2+316*(t-points[0][0])/(points.at(-1)[0]-points[0][0]),47-44*v].join(',')).join(' '));
+ svg.append(line);chart.append(doc('figcaption','',label),svg);return chart;
+}
+function nextWork(tasks){
+ const box=doc('section','next-action');box.append(doc('h3','','次にすること'));
+ function show(task,reason,label,action){
+  const title=doc('h2','',task?taskName(task):reason);
+  box.replaceChildren(doc('h3','','次にすること'),title);
+  if(task)box.append(doc('p','muted',projName(task.project)+'　·　'+reason));
+  box.append(btn(label,action,'next','primary'));
+ }
+ const rank=(a,b)=>Number(b.pinned)-Number(a.pinned)||(a.due||'9999').localeCompare(b.due||'9999');
+ const pending=tasks.filter(t=>t.state===2).sort(rank);
+ const review=pending.find(t=>reasons.get(t.key)==='回答を確認')||pending[0];
+ if(review){
+  const reason=reasons.get(review.key)||'依頼を確認';
+  const ready=reason==='回答を確認';
+  show(review,reason,ready?'成果と受入条件を確認':reason.includes('中断')||reason.includes('エラー')?'中断の内容を確認':'依頼を読む',()=>homeTask(review,ready?'quality':'request'));
+  return box;
+ }
+ const monday=new Date();monday.setDate(monday.getDate()-(monday.getDay()+6)%7);
+ const date=[monday.getFullYear(),String(monday.getMonth()+1).padStart(2,'0'),String(monday.getDate()).padStart(2,'0')].join('-');
+ const active=tasks.filter(t=>t.state===1).sort(rank);
+ const candidates=tasks.filter(t=>t.state===0).sort(rank);
+ const fallback=()=>{
+  if(active.length)show(active[0],'作業中','途中経過を確認',()=>homeTask(active[0],'progress'));
+  else if(candidates.length)show(candidates[0],'未着手','依頼内容を確認',()=>homeTask(candidates[0],'request'));
+  else if(tasks.length)show(null,'完了したタスクの成果を振り返る','タスク一覧を開く',()=>setPhase(-1));
+  else show(null,'最初のタスクを登録する','タスクを登録',()=>openTool('work'));
+ };
+ fallback();
+ invoke('week_plan',{project,monday:date}).then(raw=>{
+  if(!raw||!box.isConnected)return;
+  const plan=new DOMParser().parseFromString(raw,'application/xml');
+  const planned=Array.from(plan.querySelectorAll('plan > step'),el=>tasks.find(t=>t.key===el.getAttribute('key')&&t.state!==3)).find(Boolean);
+  if(planned)show(planned,'今週の計画で次の未完了タスク','進行を開く',()=>homeTask(planned,'request'));
+ }).catch(()=>{});
+ return box;
+}
+function overview(){
+ const view=doc('main','overview');const top=doc('div','bar');top.append(doc('h2','','作業ホーム'),selector('作業プロジェクト',[['','全プロジェクト'],...space.projects.map(p=>[p,projName(p)])],project,p=>{project=p;render()}));view.append(top);
+ const tasks=space.tasks.filter(t=>!project||t.project===project);
+ const dashboard=doc('div','cycle-dashboard');view.append(dashboard);
+ const cycle=doc('section','home-cycle');const cycleHead=doc('div','bar');cycleHead.append(doc('h3','','PDCAサイクル'),toolButton('週の計画','plan','plan'));cycle.append(cycleHead,phaseBar(tasks));dashboard.append(cycle,nextWork(tasks));view.append(toolsWidget());
+ const pending=tasks.filter(t=>t.state===2);
+ const queue=doc('section','card home-queue'),queueHead=doc('div','bar');
+ const review=btn('確認待ち '+pending.length+'件を開く',()=>{remember();mode='work';stateFilter=2;phase=-1;query='';reconcile()},'review');
+ queueHead.append(doc('h3','','確認待ち'));if(pending.length)queueHead.append(review);queue.append(queueHead);
+ for(const task of pending){
+  const row=btn(taskName(task),()=>{remember();mode='work';stateFilter=2;phase=-1;query='';choose(task,{runTab:reasons.get(task.key)==='回答を確認'?'quality':'request'})},null,'queue-task');
+  row.replaceChildren(doc('small','muted',projName(task.project)),doc('strong','',taskName(task)),doc('span','reason',reasons.get(task.key)||'内容を確認'),doc('span','go','→'));
+  queue.append(row);
+ }
+ if(!pending.length)queue.append(doc('p','muted','確認が必要なタスクはありません'));
+ const local=statusChart(tasks);
+ const board=doc('div','home-board'),numbers=doc('div','home-numbers');board.append(queue,numbers);numbers.append(local);view.append(board);
+ const panel=doc('section','card shared-kpi');panel.tabIndex=-1;const head=doc('div','bar');head.append(doc('h3','','共有進捗のKPI'),doc('span','muted',''));panel.append(head);
+ const record=records[0];
+ if(record){
+  const choices=[['','全体'],...record.Projects.map(v=>[v.Key,v.Key])];
+  if(!choices.some(([key])=>key===sharedScope))sharedScope='';
+  const caption=doc('div','bar');caption.append(doc('small','muted','保存時点　'+new Date(record.time).toLocaleString('ja-JP')),selector('共有進捗の集計対象',choices,sharedScope,v=>{sharedScope=v;render()}));panel.append(caption);
+  const r=sharedScope?record.Projects.find(v=>v.Key===sharedScope).Value:record.All;
+  panel.append(sharedChart(r));const trend=kpiTrend(sharedScope);if(trend)panel.append(trend);
+ }else if(!kpiIssue){panel.append(doc('p','muted','保存済みのKPIはありません。'))}
+ if(kpiIssue)panel.append(doc('p','muted',kpiIssue));
+ numbers.append(panel);return view;
+}
+const reasons=new Map(), positions=new Map();
+function outcome(turn){
+ if(!turn)return '内容を確認';
+ if(/^(?:you.ve hit your .*limit|usage limit reached|rate limit exceeded)/i.test(turn.reply.trim()))return 'AIの利用上限で中断';
+ return turn.failed?'AIの実行エラー':turn.reply?'回答を確認':'依頼を確認';
+}
+function navigate(id){
+ detailFocus=false;
+ if(id===mode){if(id==='work')setPhase(-1);return}remember();
+ if(mode==='work')positions.set(mode,{project,query,key:current?.key,phase,stateFilter});
+ mode=id;
+ if(id!=='work'){++loadId;render();return}
+ const saved=positions.get(id);
+ query='';
+ if(id==='work'){phase=-1;stateFilter=-1}
+ const rows=visibleTasks();choose(rows.find(t=>t.key===saved?.key)||rows[0]);
+}
+const closedTasks=new Set(), closedMatches=new Set();
+function taskRows(rows){
+ const forest=doc('div','task-forest'), eligible=new Set(rows.map(t=>t.key));
+ const children=new Map();
+ for(const t of space.tasks){
+  if(!children.has(t.parent))children.set(t.parent,[]);
+  children.get(t.parent).push(t);
+ }
+ const seen=new Set(),closed=query?closedMatches:closedTasks;
+ const byKey=new Map(rows.map(t=>[t.key,t])), ancestors=new Set();
+ let ancestor=byKey.get(current?.key)?.parent;
+ while(byKey.has(ancestor)&&!ancestors.has(ancestor)){ancestors.add(ancestor);closed.delete(ancestor);ancestor=byKey.get(ancestor).parent}
+ function add(t,group){
+  if(seen.has(t.key))return;seen.add(t.key);
+  const all=children.get(t.key)||[],branch=all.filter(child=>eligible.has(child.key)&&!seen.has(child.key));
+  const row=doc('div','task-row'),b=btn(taskName(t),()=>{if(current?.key!==t.key){remember();choose(t)}},null,current?.key===t.key?'task active':'task');
+  row.oncontextmenu=e=>{e.preventDefault();chooseParent(t)};
+  b.onkeydown=e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();chooseParent(t)}};
+  b.setAttribute('aria-haspopup','dialog');
+  b.setAttribute('aria-pressed',current?.key===t.key);
+  const state=stateFilter===2?(reasons.get(t.key)||'内容を確認'):states[t.state]||'状態不明';
+  const statusIcon=icon(['pending','working','review','done'][t.state]||'tasks');const stateMark=doc('span','task-state-icon state-'+t.state);stateMark.title=state;stateMark.append(statusIcon);b.setAttribute('aria-label',taskName(t));b.replaceChildren(stateMark,doc('span','list-name',listCaption(taskName(t))));b.title=taskName(t)+' · '+state+'（右クリックで親を変更）';
+  if(all.length)b.append(doc('small','muted','子タスク完了 '+all.filter(child=>child.state===3).length+' / '+all.length));
+  const item=doc('div','task-item');row.append(b);item.append(row);group.append(item);
+  if(!branch.length)return;
+  const subtree=doc('div','task-children');
+  function update(toggle){
+   subtree.hidden=closed.has(t.key);const label=taskName(t)+'の子タスクを'+(subtree.hidden?'展開':'折りたたむ');
+   toggle.title=label;toggle.setAttribute('aria-label',label);toggle.setAttribute('aria-expanded',String(!subtree.hidden));
+   toggle.textContent=subtree.hidden?'▸':'▾';
+  }
+  const toggle=btn('',()=>{if(closed.has(t.key))closed.delete(t.key);else closed.add(t.key);update(toggle);
+   if(subtree.hidden&&subtree.querySelector('.task.active'))choose(t);
+  },null,'branch-toggle');
+  update(toggle);row.prepend(toggle);item.append(subtree);for(const child of branch)add(child,subtree);
+ }
+ for(const t of rows)if(!eligible.has(t.parent))add(t,forest);
+ for(const t of rows)if(!seen.has(t.key))add(t,forest);
+ return forest;
+}
+function chooseParent(task){
+ const dialog=doc('dialog','feature-dialog parent-picker'),title=doc('h2','','親タスクを変更');
+ dialog.setAttribute('aria-label',title.textContent);
+ const byKey=new Map(space.tasks.map(t=>[t.key,t])),excluded=new Set([task.key]),descendants=new Map();
+ for(const t of space.tasks){if(!descendants.has(t.parent))descendants.set(t.parent,[]);descendants.get(t.parent).push(t.key)}
+ const queue=[task.key];for(const id of queue)for(const child of descendants.get(id)||[])if(!excluded.has(child)){excluded.add(child);queue.push(child)}
+ const candidates=space.tasks.filter(t=>t.project.toLowerCase()===task.project.toLowerCase()&&!excluded.has(t.key));
+ const path=t=>{const names=[],seen=new Set();while(t&&!seen.has(t.key)){seen.add(t.key);names.unshift(taskName(t));t=byKey.get(t.parent)}return names.join(' › ')};
+ const search=doc('input'),list=doc('select');search.type='search';search.placeholder='親タスクを検索';search.setAttribute('aria-label',search.placeholder);list.size=8;list.setAttribute('aria-label','移動先');
+ const save=btn('変更する',async()=>{
+  const target=list.value;save.disabled=true;
+  try{await invoke('move_task',{child:task.key,parent:target||null,expected:task.parent});closedTasks.delete(target);closedMatches.delete(target);dialog.close();await refresh()}
+  catch(e){status.textContent=String(e);save.disabled=false}
+ },null,'primary');
+ const status=doc('p','muted');
+ function filter(){const q=search.value.trim().toLowerCase(),prior=list.value;list.replaceChildren(new Option('最上位（親なし）',''));for(const t of candidates){const label=path(t);if(label.toLowerCase().includes(q))list.add(new Option(label,t.key))}list.value=prior;save.disabled=list.selectedIndex<0||list.value===task.parent}
+ search.oninput=filter;list.onchange=()=>{save.disabled=list.selectedIndex<0||list.value===task.parent};
+ filter();list.value=task.parent;save.disabled=true;
+ const actions=doc('div','actions');actions.append(btn('キャンセル',()=>dialog.close()),save);
+ dialog.append(title,doc('strong','',taskName(task)),doc('p','muted','現在の親　'+(byKey.get(task.parent)?path(byKey.get(task.parent)):'最上位')),search,list,status,actions);
+ app.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();search.focus();
+}
+function openRecord(task,run,tab){
+ remember();mode='work';project=task.project;query='';stateFilter=-1;
+ if(phase<0||!matchesPhase(phase,task.named,task.linked,task.state,+task.improvement)){
+  phase=[task.named,1,0,2,3].find(i=>i>=0&&matchesPhase(i,task.named,task.linked,task.state,+task.improvement))??-1;
+ }
+ choose(task,{pickedTurn:run,runTab:tab});
+}
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='f'&&!document.querySelector('dialog[open]')){
+  const field=app.querySelector('.global-toolbar input');if(field){e.preventDefault();field.focus();field.select()}
+ }
+});
+function globalSearch(){
+ const box=doc('div','global-find'),input=doc('input');input.type='search';input.placeholder='KAGARI全体を検索';input.setAttribute('aria-label','全プロジェクトを検索');
+ box.setAttribute('role','search');
+ const hint=icon('search');hint.classList.add('search-hint');
+ const result=doc('section','search-results');result.hidden=true;
+ let seq=0,composing=false;
+ box.append(input,hint,result);
+ async function search(){
+  const n=++seq,q=input.value.trim();result.replaceChildren();result.hidden=!q;if(!q)return;
+  const pending=doc('p','','資料・履歴を検索中…');
+  const term=q.toLowerCase();
+  const initial=space.tasks.filter(t=>t.title.toLowerCase().includes(term)).map(t=>({task:t.key,kind:'タスク',snippet:taskName(t)}));
+  function display(hits){
+   result.replaceChildren(doc('strong','',hits.length+'件'),btn('閉じる',()=>{result.hidden=true;input.focus()},'back'));
+   const list=doc('div','hit-list');
+   const kinds=new Map();for(const hit of hits)kinds.set(hit.kind,(kinds.get(hit.kind)||0)+1);
+   function show(kind){
+    list.replaceChildren();const branches=new Map();
+    function branch(key,title,glyph){
+     if(branches.has(key))return branches.get(key);
+     const node=doc('details','search-branch');node.open=branches.size===0;
+     const name=doc('summary');name.append(icon(glyph),doc('strong','',title));node.append(name);
+     const leaves=doc('div','search-leaves');node.append(leaves);list.append(node);branches.set(key,leaves);return leaves;
+    }
+    const rows=kind?hits.filter(hit=>hit.kind===kind):hits;let offset=0;
+    function more(){for(const hit of rows.slice(offset,offset+40)){
+     const task=space.tasks.find(t=>t.key===hit.task);
+     if(hit.source){
+      const record=doc('details','file-hit'),label=doc('summary');
+      label.append(doc('small','muted',hit.kind),doc('strong','',hit.source.split(/[\\/]/).pop()),doc('span','',hit.snippet));
+      record.append(label,doc('small','source-path',hit.source),btn('保存場所を開く',async()=>{try{await invoke('locate_source',{source:hit.source})}catch(e){msg(String(e))}},'folder'));branch('file/'+hit.source.slice(0,-hit.source.split(/[\\/]/).pop().length),hit.source.slice(0,-hit.source.split(/[\\/]/).pop().length)||'資料','folder').append(record);
+     }else if(task){
+      const row=btn(hit.snippet,()=>openRecord(task,hit.run,hit.kind==='結果'?'quality':hit.kind==='セッション'?'progress':'request'),null,'hit');
+      row.prepend(icon(hit.kind==='結果'?'document':hit.kind==='セッション'?'agent':'person'),doc('small','muted',hit.kind));branch(task.key,projName(task.project)+' › '+taskName(task),'tasks').append(row);
+     }
+    }offset+=40;if(offset<rows.length){const b=btn('続きを表示',()=>{b.remove();more()});list.append(b)}}more();
+   }
+   if(kinds.size)result.append(selector('検索結果の種類',[['','すべての種類'],...Array.from(kinds,([k,n])=>[k,k+' '+n+'件'])],'',show));result.append(list);show('');
+  }
+  display(initial);result.append(pending);
+  try{
+   const hits=await invoke('search_records',{query:q});
+   if(n!==seq||!box.isConnected)return;
+   const focused=result.contains(document.activeElement)?document.activeElement:null;
+   const index=focused?[...result.querySelectorAll('.hit')].indexOf(focused):-1;
+   display(hits);
+   if(index>=0){const row=[...result.querySelectorAll('.hit')].find(el=>el.textContent===focused.textContent);if(row){row.closest('details').open=true;row.focus()}else input.focus()}
+  }catch(error){if(n===seq)pending.textContent='資料・履歴の検索に失敗しました。'+String(error)}
+
+ };
+ function dismiss(){seq++;result.hidden=true}
+ input.oninput=dismiss;
+ input.oncompositionstart=()=>{composing=true;dismiss()};
+ input.oncompositionend=()=>{composing=false};
+ box.onfocusout=e=>{if(!box.contains(e.relatedTarget))dismiss()};
+ box.onkeydown=e=>{
+  if(composing||e.isComposing||e.keyCode===229)return;
+  if(e.key==='Enter'&&e.target===input){e.preventDefault();search();return}
+  if(e.key==='Escape'){dismiss();input.focus();return}
+  if(result.hidden)return;
+  const choices=[...result.querySelectorAll('.hit, .file-hit > summary')];
+  if(!choices.length)return;
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+   e.preventDefault();const pos=choices.indexOf(document.activeElement),i=Math.max(0,Math.min(choices.length-1,pos+(e.key==='ArrowDown'?1:-1)));
+   const item=choices[i];item.closest('.search-branch').open=true;item.focus();item.scrollIntoView({block:'nearest'})
+  }
+ };
+return box;
+}
+function listCaption(value){
+ const inner=value.match(/今回の依頼[：:]\s*([\s\S]+)/);
+ return (inner?.[1]||value).trim().split(/\r?\n/).find(Boolean)?.replace(/^[-*]\s+/,'')||'依頼';
+}
+function render(){
+
+ app.querySelector('.feature-page')?.dispatchEvent(new Event('close'));
+ app.replaceChildren();const header=doc('header');header.append(doc('b','brand','KAGARI'));
+ for(const [id,title,k] of [['work','タスク','tasks'],['modules','モジュール','document']]){
+   const b=btn(title,()=>id==='modules'?showModules():navigate(id),k,mode===id?'active':'',true);b.setAttribute('aria-current',mode===id?'page':'false');header.append(b);
+ }
+ 
+ for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan'].includes(item[0]))){const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');header.append(b)}
+ const reload=btn('更新',()=>refresh(),'retry','',true);reload.classList.add('reload');header.append(reload);app.append(header);
+ if(mode.startsWith('tool/')){const host=doc('main','tools feature-page');app.append(host);mountTool(mode.slice(5),host)}
+ else if(mode==='modules'){app.append(modulePage({space,view:moduleView,doc,btn,icon,selector,invoke,projName,taskName,markdown,openTask:t=>openRecord(t,'','request')}))}
+ else if(mode==='overview'){app.append(overview())}else{
+  const strip=phaseBar(space.tasks.filter(t=>!project||t.project===project));
+  const layout=doc('div','pairs');
+  for(const [k,label,action,pressed] of [
+   ['paneLeft','プロジェクト一覧',()=>{detailFocus=false;projectPane=!projectPane;render()},projectPane],['paneList','タスク一覧',()=>{detailFocus=false;listPane=!listPane;render()},listPane],
+   ['splitH','上下分割',()=>{orientation='stack';render()},orientation==='stack'],['splitV','左右分割',()=>{orientation='side';render()},orientation==='side']]){
+   const b=btn(label,action,k,'',true);b.setAttribute('aria-pressed',pressed);layout.append(b);
+  }header.insertBefore(layout,reload);
+  const main=doc('main','workspace');app.append(main);
+  if(projectPane&&!detailFocus){const aside=doc('aside','projects');aside.append(doc('h3','','プロジェクト'));for(const p of ['',...space.projects]){const b=btn(p?projName(p):'すべて',()=>{remember();project=p;stateFilter=-1;query='';reconcile()},'folder',project===p?'active':'');b.title=p||'すべて';b.replaceChildren(icon('folder'),doc('span','project-label',p?projName(p):'すべて'));aside.append(b)}main.append(aside)}
+  if(listPane&&!detailFocus){
+   const list=doc('section','tasklist');const filter=doc('input');filter.type='search';filter.placeholder='タスクを検索';filter.setAttribute('aria-label',filter.placeholder);filter.value=query;
+   let composing=false;
+   const applySearch=()=>{if(composing||filter.value===query)return;query=filter.value;const pos=filter.selectionStart;closedMatches.clear();reconcile();const next=document.querySelector('.tasklist input');next?.focus();if(pos!=null)next?.setSelectionRange(pos,pos)};
+   filter.addEventListener('compositionstart',()=>{composing=true});filter.addEventListener('compositionend',()=>{composing=false;applySearch()});filter.oninput=e=>{if(!e.isComposing)applySearch()};
+   const rows=visibleTasks(),bar=doc('div','bar');
+   bar.append(doc('h2','','タスク一覧'),doc('small','count',rows.length+'件'));
+   const filters=doc('details','task-filters');filters.open=!!query||stateFilter>=0;filters.append(doc('summary','','絞り込み'),btn('タスクを登録',()=>openTool('work'),'tasks'),btn('全タスク',()=>setPhase(-1),'tasks'),selector('状態',[['-1','すべての状態'],...states.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,strip,filters,taskRows(rows));
+   main.append(list)
+  }
+  const detail=doc('section','detail');detail.id='detail';main.append(detail);drawDetail();
+ }
+ const top=doc('div','global-toolbar');const home=btn('ホーム',()=>navigate('overview'),'home','app-home',true);top.append(home,globalSearch());app.prepend(top);
+ const crumbs=doc('nav','crumbs');crumbs.setAttribute('aria-label','現在地');
+ if(trail.length)crumbs.append(btn('前の表示に戻る',goBack,'back','',true));
+ function crumb(label,action){
+  if(crumbs.querySelector('.crumb'))crumbs.append(doc('span','separator','›'));
+  const item=action?btn(label,action,null,'crumb'):doc('strong','crumb',label);
+  item.title=label;if(!action)item.setAttribute('aria-current','page');crumbs.append(item);
+ }
+ if(mode!=='work')crumb('ホーム',mode==='overview'?null:()=>navigate('overview'));
+ if(mode.startsWith('tool/'))crumb(tools.find(t=>t[0]===mode.slice(5))?.[2]||'ツール');
+ if(mode==='modules')crumb('モジュール');
+ if(mode==='work'){
+  const scope=project||current?.project||'';
+  const openList=i=>{remember();project=scope;phase=i;stateFilter=-1;query='';listPane=true;reconcile()};
+  crumb(scope?projName(scope):'全プロジェクト',()=>openList(-1));
+  crumb(phases[phase]||'全フェーズ',current?()=>openList(phase):null);
+  
+ }
+ app.append(crumbs);
+ const status=doc('footer');status.id='status';status.setAttribute('role','status');app.append(status);
+}
+async function refresh(){try{
+ space=await invoke('workspace');reasons.clear();await Promise.all(space.tasks.filter(t=>t.state===2).map(async t=>{try{const h=await invoke('history',{key:t.key});reasons.set(t.key,outcome(h.at(-1)))}catch{reasons.set(t.key,'履歴を確認できません')}}));records=[];kpiIssue='';
+ try{for(const raw of await invoke('kpi_records')){
+  try{const r=JSON.parse(raw.replace(/^\uFEFF/,''));const date=/^\/Date\((-?\d+)(?:[+-]\d{4})?\)\/$/.exec(r.Received);
+   if(!date||!r.All||!Array.isArray(r.Projects))throw Error();r.time=Number(date[1]);records.push(r)
+  }catch{kpiIssue='読み込めないKPI記録があります'}
+ }records.sort((a,b)=>b.time-a.time)}catch{kpiIssue='KPI保存記録を読み込めませんでした'}
+ if(mode!=='work')render();else await reconcile()}catch(e){app.replaceChildren(doc('p','',String(e)),btn('再試行',refresh,'retry'))}}
+async function start(){const result=await fetch(wasmUrl);if(!result.ok)throw Error('表示エンジンを読み込めません');const {instance}=await WebAssembly.instantiate(await result.arrayBuffer());matchesPhase=instance.exports.visible_in_phase;await refresh();
+ async function activate(){const key=await invoke('take_activation');if(!key)return;
+  if(key==='guard'){openTool('guard');return}
+  const task=space.tasks.find(t=>t.key===key||t.folders?.includes(key));if(task)openRecord(task,'','request');
+ }
+ await window.__TAURI__.event.listen('activate-task',activate);await activate();
+}
+start().catch(e=>{app.textContent=String(e)});
