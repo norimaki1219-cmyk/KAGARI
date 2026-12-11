@@ -7,3 +7,9 @@
 .env.*
 workspace.tsv
 /history/
+# 入れ替えの控え（2026-12-11。古い物は D:\.company\_archive\kagari_控え_* へ移した）
+*.previous
+*.bak
+/backup-*/
+/.kagari-backup-*/
+/.kagari/*.lock
