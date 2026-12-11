@@ -24,23 +24,31 @@ assert.equal(await ev("document.querySelectorAll('.file-hit').length"),1);
 await find('session-fixture');
 for(let i=0;i<80&&!await ev("!!document.querySelector('.hit')");i++)await wait(80);
 await ev("document.querySelector('.hit').click()");await wait(300);
-assert(await ev("document.querySelector('.timeline-tools').textContent.includes('セッション 2件')"));
-async function selectSession(value){await ev("(()=>{const f=document.querySelector('[aria-label=セッションで絞り込み]');f.value="+JSON.stringify(value)+";f.dispatchEvent(new Event('change'))})()");await wait(200)}
-await selectSession('previous-session');assert.equal(await ev("document.querySelectorAll('.run-marker').length"),1);
-assert(await ev("document.querySelector('.graph').textContent.includes('設計案を点検')"));
-await selectSession('session-fixture');await selectSession('*');
+// 検索から開くと、その会話の「作業の途中経過」が出る（2026-12-08 に作り直した詳細の画面。依頼 → 会話 → 依頼・AIの処理・成果）
+assert.equal(await ev("document.querySelector('.map-title h3').textContent"),'会話履歴　1件');
+assert.equal(await ev("document.querySelector('.conversation-record.selected small').title"),'session-fixture');
 assert.equal(await ev("document.querySelectorAll('.operation-list li').length"),2);
-assert(await ev("!document.querySelector('.record-path')&&document.querySelector('.graph .history-session code').textContent==='session-fixture'"));
+assert(await ev("!document.querySelector('.record-path')"));
 assert(await ev("!!document.querySelector('.task-forest')&&!document.querySelector('.list-switch,.request-tree')"));
+// 依頼一覧には別のセッションの依頼も並び、選ぶとその会話に移る
+await click("依頼一覧へ");await wait(250);
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('.request-group .node-name'),e=>e.textContent)"),['画像の余白を確認','設計案を点検']);
+await ev("document.querySelectorAll('.request-group')[1].click()");await wait(300);
+assert.equal(await ev("document.querySelector('.conversation-record.selected small').title"),'previous-session');
+assert.equal(await ev("document.querySelector('.tree-origin strong').textContent"),'設計案を点検');
+await click("依頼一覧に戻る");await wait(250);
+await ev("document.querySelectorAll('.request-group')[0].click()");await wait(300);
+assert.equal(await ev("document.querySelector('.conversation-record.selected small').title"),'session-fixture');
 await click("ホーム");
 await click("ツール");
-assert.equal(await ev("document.querySelectorAll('.legacy-group button').length"),14);
+assert.equal(await ev("document.querySelectorAll('.legacy-group button').length"),13); // 作業管理 7（@ai を含む）・情報収集 2・環境・設定 4
 await click("ホーム");
-assert(await ev("!!document.querySelector('.shared-kpi button')"));
+assert(await ev("!!document.querySelector('.home-cycle [aria-label=\"週の計画\"]')"));
+assert.equal(await ev("document.querySelector('.shared-kpi p')?.textContent"),'保存済みのKPIはありません。'); // 検証データには KPI の記録を置いていない
 await click("計画");
 assert.equal(await ev("document.querySelectorAll('.task-children .task').length"),1);
 assert(await ev("document.querySelector('.task-row').innerText.includes('子タスク完了 1 / 2')"));
-assert(await ev("!!document.querySelector('[aria-label^=週の計画]')"));
+// 「週の計画」はホームの PDCA の見出しに移った（タスク一覧には無い）
 await ev("(()=>{const s=document.querySelector('[aria-label=状態]');s.value='2';s.dispatchEvent(new Event('change'))})()");
 assert.equal(await ev("document.querySelectorAll('.task').length"),1);
 await click("前の表示に戻る");
@@ -56,8 +64,12 @@ async function hasReviewText(value){
  for(let i=0;i<50;i++){if(await ev("document.querySelector('.run-content')?.innerText.includes("+JSON.stringify(value)+")"))return;await wait(100)}
  assert.fail('表示待ち '+value);
 }
+// 依頼を選ぶ → 会話の「依頼」「AIの処理」「成果」の丸から読む
+const node=i=>ev("document.querySelectorAll('.conversation-record.selected .phase-node')["+i+"].click()");
+await ev("document.querySelector('.request-group').click()");await wait(300);
+await node(0);await wait(300);
 await ev("document.querySelector('.run-plan').open=true");await hasReviewText('寸法を照合');
-await ev("document.querySelector('.turn-flow .node:nth-child(3)').click()");await hasReviewText('出力結果');assert(await ev("!!document.querySelector('.operation-details:not([open])')"));await ev("document.querySelector('.operation-details').open=true");await hasReviewText('画像を出力しました');
+await node(1);await hasReviewText('出力結果');assert(await ev("!!document.querySelector('.operation-details:not([open])')"));await ev("document.querySelector('.operation-details').open=true");await hasReviewText('画像を出力しました');
 await click('成果をチェックする');await hasReviewText('余白に差があります');
 await ev("document.querySelector('.run-content textarea').value='余白を修正'");
 await click('要修正を記録');await hasReviewText('保存済み：要修正');

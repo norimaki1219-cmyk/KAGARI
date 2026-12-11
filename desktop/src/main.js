@@ -466,8 +466,12 @@ function selector(label,entries,selected,change){
  select.value=selected;select.onchange=()=>change(select.value);return select;
 }
 let sharedScope='';
-function homeTask(task,tab){
- remember();mode='work';stateFilter=task.state===2?2:-1;phase=-1;query='';choose(task,{runTab:tab});
+// ホームに出した仕事を開く前に保存データを読み直す。表示のあとで状態が変わっていたら、古い対象を開かずにホームを新しくする。
+async function homeTask(task,tab){
+ try{space=await invoke('workspace')}catch(e){msg(String(e));return}
+ const now=space.tasks.find(t=>t.key===task.key);
+ if(!now||now.state!==task.state){reasons.delete(task.key);render();msg('タスクが更新されていたので、ホームを新しくしました');return}
+ remember();mode='work';stateFilter=now.state===2?2:-1;phase=-1;query='';choose(now,{runTab:tab});
 }
 function statusChart(tasks){
  const chart=doc('section','card status-chart');const counts=states.map((_,i)=>tasks.filter(t=>t.state===i).length);
@@ -550,7 +554,7 @@ function overview(){
  const review=btn('確認待ち '+pending.length+'件を開く',()=>{remember();mode='work';stateFilter=2;phase=-1;query='';reconcile()},'review');
  queueHead.append(doc('h3','','確認待ち'));if(pending.length)queueHead.append(review);queue.append(queueHead);
  for(const task of pending){
-  const row=btn(taskName(task),()=>{remember();mode='work';stateFilter=2;phase=-1;query='';choose(task,{runTab:reasons.get(task.key)==='回答を確認'?'quality':'request'})},null,'queue-task');
+  const row=btn(taskName(task),()=>homeTask(task,reasons.get(task.key)==='回答を確認'?'quality':'request'),null,'queue-task');
   row.replaceChildren(doc('small','muted',projName(task.project)),doc('strong','',taskName(task)),doc('span','reason',reasons.get(task.key)||'内容を確認'),doc('span','go','→'));
   queue.append(row);
  }
