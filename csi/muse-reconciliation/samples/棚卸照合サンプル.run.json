@@ -1,0 +1,7 @@
+{
+  "job_id": "90aa97de110f44b995b1cc8cd0a8ef11",
+  "attempt": 1,
+  "processor": "csi\\muse-reconciliation\\processor\\KagariReconciliation.exe",
+  "processor_sha256": "1b93e9c84fd53619be850606eed1513bd61c601c4202874046f0bf35d36b1224",
+  "report_sha256": "acc18614fb356e7eee970d504980dbad581344d218f5d18212f1fb4f0e8f8dae"
+}

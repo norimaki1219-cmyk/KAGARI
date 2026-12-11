@@ -1,0 +1,82 @@
+{
+  "demo": true,
+  "nodes": [
+    {
+      "id": "p",
+      "name": "KAGARI",
+      "type": "project"
+    },
+    {
+      "id": "ui",
+      "name": "UIシステム",
+      "type": "system"
+    },
+    {
+      "id": "ai",
+      "name": "AI基盤",
+      "type": "system"
+    },
+    {
+      "id": "layout",
+      "name": "画面構成",
+      "type": "feature"
+    },
+    {
+      "id": "ops",
+      "name": "操作管理",
+      "type": "feature"
+    },
+    {
+      "id": "model",
+      "name": "モデル制御",
+      "type": "feature"
+    }
+  ],
+  "edges": [
+    {
+      "id": "eui",
+      "source_id": "p",
+      "target_id": "ui",
+      "kind": "composition"
+    },
+    {
+      "id": "eai",
+      "source_id": "p",
+      "target_id": "ai",
+      "kind": "composition"
+    },
+    {
+      "id": "elayout",
+      "source_id": "ui",
+      "target_id": "layout",
+      "kind": "composition"
+    },
+    {
+      "id": "eops",
+      "source_id": "ui",
+      "target_id": "ops",
+      "kind": "composition"
+    },
+    {
+      "id": "emodel",
+      "source_id": "ai",
+      "target_id": "model",
+      "kind": "composition"
+    }
+  ],
+  "attributes": [
+    {
+      "id": "a1",
+      "node_id": "layout",
+      "key": "initial_pane_ratio",
+      "value": [
+        1,
+        1,
+        2
+      ],
+      "type": "integer_array",
+      "approval_state": "draft",
+      "inheritance_policy": "local_only"
+    }
+  ]
+}
