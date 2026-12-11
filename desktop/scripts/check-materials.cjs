@@ -22,15 +22,16 @@ async function openTask(title){
  await until("!!document.querySelector('.hit')",'検索結果');await ev("document.querySelector('.hit').click()");
  await until("document.querySelector('#detail .heading h2')?.textContent.includes("+JSON.stringify(title)+")&&!!document.querySelector('#detail .materials')",'タスク');
 }
-const openFold=()=>ev("document.querySelector('#detail .materials').open=true");
+// 詳細は履歴を読んだあとで描き直すので、資料の一覧が閉じていたら開き直して待つ
+const folded=cond=>"(()=>{const f=document.querySelector('#detail .materials');if(!f)return false;if(!f.open)f.open=true;return "+cond+"})()";
 const row=i=>"#detail .materials .material:nth-of-type("+i+")";
 const press=(i,label)=>ev("[...document.querySelectorAll("+JSON.stringify(row(i)+' button')+")].find(b=>b.getAttribute('aria-label')==="+JSON.stringify(label)+").click()");
 async function openedPath(){for(let i=0;i<50;i++){if(fs.existsSync(openedFile)){const v=fs.readFileSync(openedFile,'utf8');fs.rmSync(openedFile);return v}await wait(100)}assert.fail('開く先が書き出されません')}
 const call=(name,args)=>ev("window.__TAURI__.core.invoke("+JSON.stringify(name)+","+JSON.stringify(args)+").then(v=>JSON.stringify(v),e=>'ERR '+String(e))");
 
 // 1. 資料の一覧：プロジェクト › 種類 › 名前で見分ける（同じ名前の spec.md が2つ）。状態を分けて出す
-await openTask('資料のある仕事');await openFold();
-await until("document.querySelectorAll('#detail .materials .material').length===8",'資料の一覧');
+await openTask('資料のある仕事');
+await until(folded("document.querySelectorAll('#detail .materials .material').length===8"),'資料の一覧');
 assert.equal(await text('#detail .materials summary'),'タスクの資料　8件');
 assert.equal(await text('#detail .materials .material-context'),'選択中のタスク　project › 資料のある仕事');
 assert.deepEqual(await texts('#detail .materials .material-head small.muted'),['project › 仕様書','project › 作業ログ','project › 成果物','project › 入力資料','project › 入力資料','project › 成果物','project › 成果物','project › 成果物']);
@@ -78,8 +79,8 @@ assert.equal(await call('material_text',{key:B,kind:'仕様書',label:'spec.md',
 assert(!fs.existsSync(openedFile),'断ったのに開いている');
 
 // 5. 資料のないタスク
-await openTask('資料のない仕事');await openFold();
-await until("document.querySelector('#detail .materials summary')?.textContent==='タスクの資料　0件'",'0件');
+await openTask('資料のない仕事');
+await until(folded("document.querySelector('#detail .materials summary')?.textContent==='タスクの資料　0件'"),'0件');
 assert((await text('#detail .materials .material-list')).includes('このタスクに記録されている資料はありません。'));
 console.log('PASS materials: same names told apart, missing with/without candidates, outside, read-only preview (markdown/text/empty), open original for documents only, chosen candidate only, refusals, no materials');
 }finally{k.close()}
