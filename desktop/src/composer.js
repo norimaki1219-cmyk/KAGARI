@@ -43,7 +43,7 @@ export function composer(task,invoke,onSent){
   if(send.disabled||!draft)return;
   submitting=true;paint();
   try{draft.token=crypto.randomUUID().replaceAll('-','');await save();
-   await invoke('submit_reply',{token:draft.token,key:task.key,expected:task.submitted,body:draft.text,pictures:draft.images.map(p=>({ext:p.ext,data:p.url.split(',')[1]}))});
+   await invoke('submit_reply',{token:draft.token,key:task.key,expected:task.submitted,body:draft.text,draft:task.submitted?'':(task.note||''),pictures:draft.images.map(p=>({ext:p.ext,data:p.url.split(',')[1]}))});
   }catch(e){draft.token='';await save();say(String(e));return}
   finally{submitting=false;paint()}
   receipt();
@@ -60,7 +60,10 @@ export function composer(task,invoke,onSent){
  input.oninput=()=>{draft.text=input.value;send.disabled=adding||(!input.value.trim()&&!draft.images.length);save().catch(e=>say(String(e)))};
  input.onkeydown=e=>{if(!e.isComposing&&e.ctrlKey&&e.key==='Enter'){e.preventDefault();submit()}};
  send.onclick=submit;paint();
- const ready=storage(task.key).then(v=>{draft=v||{text:'',images:[],token:''};input.value=draft.text;paint();if(draft.token)receipt()}).catch(e=>say(String(e)));
+ // まだ送っていないタスクは、保存してある下書き（依頼本文）を入れておく。直して送れる（送るまでは何も起きない）。
+ const unsent=!task.submitted&&!!task.note;
+ if(unsent)form.querySelector('h3').textContent='この内容で AI に依頼（まだ送っていません）';
+ const ready=storage(task.key).then(v=>{draft=v||{text:unsent?task.note:'',images:[],token:''};input.value=draft.text;paint();if(draft.token)receipt()}).catch(e=>say(String(e)));
  form.appendReviewNote=async note=>{await ready;if(!draft||draft.token||!form.isConnected)return;
   const addition='修正依頼：'+note;if(!input.value.endsWith(addition)){input.value=[input.value,addition].filter(Boolean).join('\n\n');input.dispatchEvent(new Event('input'))}
   input.focus();input.scrollIntoView({block:'center'});

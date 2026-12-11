@@ -41,7 +41,7 @@ await ev("document.querySelectorAll('.request-group')[0].click()");await wait(30
 assert.equal(await ev("document.querySelector('.conversation-record.selected small').title"),'session-fixture');
 await click("ホーム");
 await click("ツール");
-assert.equal(await ev("document.querySelectorAll('.legacy-group button').length"),13); // 作業管理 7（@ai を含む）・情報収集 2・環境・設定 4
+assert.equal(await ev("document.querySelectorAll('.legacy-group button').length"),14); // 作業管理 8（@ai・改善提案を含む）・情報収集 2・環境・設定 4
 await click("ホーム");
 assert(await ev("!!document.querySelector('.home-cycle [aria-label=\"週の計画\"]')"));
 assert.equal(await ev("document.querySelector('.shared-kpi p')?.textContent"),'保存済みのKPIはありません。'); // 検証データには KPI の記録を置いていない

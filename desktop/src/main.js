@@ -18,7 +18,8 @@ const tools = [
   ['analytics','chart','実績とKPI','推移・共有目標'],['terminal','terminal','ターミナル','PowerShell'],
   ['news','news','AIニュース','記事・収集・タスク化'],['jobs','jobs','生成AI案件','募集・巡回'],
   ['guard','guard','SHIRANUI','監視・判断・調査'],['culture','culture','モデル培養','モデル・観測室'],
-  ['skills','skills','スキル','定義・取り込み・設定'],['ai','ai','@ai','発言・依頼・提案']
+  ['skills','skills','スキル','定義・取り込み・設定'],['ai','ai','@ai','発言・依頼・提案'],
+  ['proposals','improve','改善提案','記録からの提案・下書き']
 ];
 const app = document.querySelector('#app');
 let space, matchesPhase, current, turns = [], pickedGroup = '', pickedTurn = '', loadId = 0, historyError = '';
@@ -52,7 +53,7 @@ function openTool(route){
  mountTool(route);
 }
 function mountTool(route,host){
- toolDialog(route,{host,space,project,current,doc,btn,selector,invoke,projName,taskName,overview,refresh,openTask:t=>openRecord(t,'','request'),phaseId,phases,tools,ai:{get:()=>aiState,reload:()=>loadAi(true),links:()=>aiLinks,linksError:()=>aiLinksError,
+ toolDialog(route,{host,space,project,current,doc,btn,selector,invoke,projName,taskName,overview,refresh,openTask:t=>openRecord(t,'','request'),phaseId,phases,tools,kpi:()=>({records,kpiIssue}),ai:{get:()=>aiState,reload:()=>loadAi(true),links:()=>aiLinks,linksError:()=>aiLinksError,
   link:async(task,t)=>{aiLinks=await invoke('ai_link',{task,thread:t.id,place:t.place,placeLabel:t.placeLabel,title:t.title});aiLinksError=''},
   unlink:async(task,thread)=>{aiLinks=await invoke('ai_unlink',{task,thread});aiLinksError=''},
   takeFocus:()=>{const v=aiFocus;aiFocus='';return v}}});
@@ -83,7 +84,7 @@ function paintAi(){
 function toolButton(label,route,glyph){return btn(label,()=>openTool(route),glyph)}
 function toolsWidget(){
  const page=doc('section','card home-tools');page.setAttribute('aria-label','ツール');page.append(doc('h3','','ツール'));const tree=doc('div','tool-tree');page.append(tree);
- for(const [heading,routes] of [['作業管理',['work','plan','check','act','review','analytics','ai']],['情報収集',['news','jobs']],['環境・設定',['terminal','guard','culture','skills']]]){
+ for(const [heading,routes] of [['作業管理',['work','plan','check','act','proposals','review','analytics','ai']],['情報収集',['news','jobs']],['環境・設定',['terminal','guard','culture','skills']]]){
   const group=doc('div','legacy-group');const label=doc('h3','tool-root');label.append(icon(heading==='作業管理'?'tasks':heading==='情報収集'?'news':'skills'),doc('span','',heading));group.append(label);const branches=doc('div','tool-branches');group.append(branches);
   for(const [route,glyph,title,hint] of tools.filter(t=>routes.includes(t[0]))){
    const b=toolButton(title,route,glyph);b.title=hint;if(route==='ai')b.dataset.ai=hint;branches.append(b);

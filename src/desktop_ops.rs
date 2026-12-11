@@ -24,13 +24,65 @@ pub fn relate(source:&str,target:&str,phase:&str,direction:&str)->Result<()>{
         phase_links::attach(app,0,&packet)?;app.save()
     })
 }
-pub fn reply(key:&str,expected:&str,body:&str,images:Vec<PathBuf>)->Result<()>{
+// seen は、画面が「依頼本文」として見せていた下書き。まだ送っていない下書きは、それと同じときだけ書き換えて送れる
+// （画面が知らない下書き・下書きの画像は、これまでどおり守る）。
+pub fn reply(key:&str,expected:&str,seen:&str,body:&str,images:Vec<PathBuf>)->Result<()>{
     change(|app|{
         let i=app.task_row(TaskId::parse(key)?).ok_or("タスクが見つかりません")?;
         let t=&app.tasks[i];
         if t.submitted_action_run!=expected{return Err("タスクが更新されています".into())}
-        if expected.is_empty()&&(!t.draft_images.is_empty()||!t.next_action.is_empty()&&t.next_action!=body){return Err("保存済みの下書きがあります".into())}
+        if expected.is_empty()&&(!t.draft_images.is_empty()||!t.next_action.is_empty()&&t.next_action!=body&&t.next_action!=seen){return Err("保存済みの下書きがあります".into())}
         ask::Ask::desktop_reply(app,i,body,images)
+    })
+}
+
+// ── 改善提案（旧版の ui/ImprovementProposals.cs・sessions::improve_with と同じ決まり） ──
+// KAGARI 自身のソースの場所。改善提案のタスクはここに作る。
+fn own_root()->Result<String>{
+    let exe=std::env::current_exe().map_err(|e|e.to_string())?;
+    exe.ancestors().skip(1)
+        .find(|p|p.join("src/ask.rs").is_file()&&p.join("ui.rc").is_file()&&p.join("Cargo.toml").is_file())
+        .and_then(|p|p.canonicalize().ok()).and_then(|p|p.to_str().map(str::to_owned))
+        .ok_or_else(||"KAGARI のソース一式が見つかりません（ソースと同じ場所から起動してください）".to_string())
+}
+pub struct ProposalFacts{
+    pub root:String,                 // KAGARI 自身のプロジェクト（見つからなければ空）
+    pub counts:[usize;5],            // 未着手・作業中・確認待ち・完了・次の作業依頼待ち
+    pub baseline:Option<[usize;4]>,  // 7日前の時点の 未着手・作業中・確認待ち・完了（記録がなければ None）
+}
+// 提案の元になる件数を読む。台帳は書き換えない。
+pub fn proposal_facts(project:&str)->Result<ProposalFacts>{
+    let _guard=WRITE.lock().map_err(|_|"台帳を読めません")?;
+    let app=App::load()?;
+    if !app.projects.iter().any(|p|p==project){return Err("プロジェクトが見つかりません".into())}
+    let counts=task_counts::task_counts(&app.tasks).0.get(project).copied().unwrap_or_default();
+    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    let (cutoff,key)=(now.saturating_sub(7*24*60*60*1000),project.to_lowercase());
+    // 記録は変化したときだけ残るので、7日前より前の最後の1点がその時点の状態
+    let baseline=app.progress_history.iter().filter(|p|p.series==0&&p.project==key&&p.millis<=cutoff).max_by_key(|p|p.millis).map(|p|p.counts);
+    Ok(ProposalFacts{root:own_root().unwrap_or_default(),counts,baseline})
+}
+// 提案を下書きのタスクにする（送らない）。同じ提案のタスクがあれば作らずにそれを返す（下書きは書き換えない）。
+// 戻り値は（タスクの id, 新しく作ったか）。
+pub fn propose(source:&str,title:&str,body:&str)->Result<(String,bool)>{
+    change(|app|{
+        let title=title.trim();
+        if title.is_empty()||title.contains(['\n','\r','\t'])||body.trim().is_empty(){return Err("改善案がありません".into())}
+        let source=source.to_lowercase();
+        if source!="shared"&&!app.projects.iter().any(|p|p.to_lowercase()==source){return Err("提案元がありません".into())}
+        let found=own_root()?;
+        let root=app.projects.iter().find(|p|p.eq_ignore_ascii_case(&found)).cloned().unwrap_or(found);
+        let (name,key)=(format!("KAGARI改修　{title}"),format!("{source}\n{title}"));
+        let owner=app.tasks.iter().position(|t|t.project==root&&t.proposal_key==key)
+            .or_else(||app.tasks.iter().position(|t|t.project==root&&t.proposal_key.is_empty()
+                &&(t.title==name||t.session_title==name&&t.next_action==body)));
+        if let Some(i)=owner{
+            if app.tasks[i].proposal_key.is_empty(){app.tasks[i].proposal_key=key;app.save()?;}
+            return Ok((app.tasks[i].id.to_string(),false))
+        }
+        if !app.projects.contains(&root){app.projects.push(root.clone())}
+        let t=Task{project:root,title:name.clone(),session_title:name,proposal_key:key,next_action:body.into(),..Default::default()};
+        let id=t.id.to_string();app.tasks.push(t);app.save()?;Ok((id,true))
     })
 }
 

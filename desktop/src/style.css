@@ -150,3 +150,13 @@ header>button .ai-badge{position:absolute;top:4px;right:10px}
 .ai-tie h4{margin:12px 0 0}.ai-tie-note{margin:4px 0 8px;font-size:12px}.ai-asked .ai-note button{margin-right:6px}
 .ai-write{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}.ai-write h4{margin:0}.ai-write textarea{width:100%;box-sizing:border-box;font-family:Consolas,monospace;margin-bottom:6px}
 .ai-draft{margin-top:8px}.ai-draft .ai-reading{font-weight:700;margin:2px 0 6px}.ai-draft pre.ai-copy{margin:0 0 6px;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}.ai-effect{border-left:3px solid #c98a00;padding-left:8px}
+
+/* 改善提案（記録からの提案 → 下書きのタスク） */
+.proposals .proposal-group{margin:14px 0 0;display:grid;gap:8px}
+.proposals .proposal-group>h3{margin:0}
+.proposals .proposal-scope{white-space:pre-wrap;margin:0}
+.proposals .proposal{border:1px solid var(--line,#d5dde0);border-radius:6px;padding:10px 12px;display:grid;gap:6px;justify-items:start}
+.proposals .proposal h4,.proposals .proposal p{margin:0}
+.proposals .proposal details{width:100%}
+.proposals .proposal .prose{white-space:pre-wrap}
+.proposals .proposal-made{font-size:.9em}

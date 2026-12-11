@@ -25,6 +25,7 @@ struct Task {
     named: i32,
     linked: u32,
     folders: Vec<String>,
+    proposal: String,
 }
 #[derive(Serialize)]
 struct Link {
@@ -113,6 +114,7 @@ fn parse(text: &str) -> Result<Space, String> {
                     improvement: false,
                     named: tag,
                     linked: 0,
+                    proposal: String::new(),
                 });
             }
             "S" => {
@@ -124,6 +126,12 @@ fn parse(text: &str) -> Result<Space, String> {
                     .find(|t| key.is_empty() || t.key == key)
                 {
                     t.folders.push(val(5));
+                }
+            }
+            // 改善提案から作ったタスクの目印（提案元と題）
+            "PK" => {
+                if let Some(t) = s.tasks.last_mut() {
+                    t.proposal = val(1)
                 }
             }
             "KG" | "CC" => {
@@ -493,6 +501,7 @@ fn submit_reply(
     expected: String,
     body: String,
     pictures: Vec<Picture>,
+    draft: Option<String>,
 ) -> Result<(), String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let task = workspace()?
@@ -526,7 +535,7 @@ fn submit_reply(
         }
         let mut images=Vec::new();
         for i in 0..pictures.len(){ images.push(dir.join(format!("image-{i:05}.{}",pictures[i].ext))); }
-        kagari_core::desktop_ops::reply(&key,&expected,&body,images)?;
+        kagari_core::desktop_ops::reply(&key,&expected,draft.as_deref().unwrap_or(""),&body,images)?;
         fs::write(dir.join("result"),"ok").map_err(io)?;
         Ok(())
     };
@@ -584,6 +593,7 @@ fn main() {
             run_review::save_review,
             run_review::move_conversation,
             model_pane::model_bounds,tools_view::feed_action,tools_view::take_activation,tools_view::tool_records,tools_view::create_task,tools_view::attach_task,
+            proposals::proposal_facts,proposals::propose_task,
             ai_place::open_ai,ai_place::ai_counts,ai_place::ai_threads,ai_place::ai_messages,ai_place::ai_links,ai_place::ai_link,ai_place::ai_unlink,ai_place::ai_check,ai_place::ai_post,
             document_map::document_map,tools_view::save_period,tools_view::task_files,tools_view::start_shell,tools_view::project_graph,tools_view::project_document,tools_view::save_graph,
             attachment
@@ -593,6 +603,7 @@ fn main() {
 }
 
 mod ai_place;
+mod proposals;
 mod global_files;
 mod document_map;
 mod model_pane;
