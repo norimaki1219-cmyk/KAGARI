@@ -174,3 +174,10 @@ header>button .ai-badge{position:absolute;top:4px;right:10px}
 .materials .material-view:empty{display:none}
 .materials pre.material-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 0;font-size:12px}
 .materials .source-path{overflow-wrap:anywhere}
+
+/* プロジェクトの階層（実際のフォルダーの親子のとおり。登録のない途中のフォルダーは見出し） */
+.projects .project-row{display:flex;align-items:center;gap:2px;min-width:0}
+.projects .project-row>button:not(.project-toggle){flex:1;min-width:0;margin-bottom:2px}
+.projects .project-toggle{flex:none;width:18px;min-height:22px;padding:0;margin:0 0 2px;border:0;background:transparent;color:var(--muted);font-size:11px;text-align:center}
+.projects span.project-toggle{display:inline-block}
+.projects .project-group{flex:1;min-width:0;padding:3px 4px;color:var(--muted);font-size:.92em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

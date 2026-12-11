@@ -2,6 +2,7 @@ import {modulePage} from './modules.js';
 import {toolDialog} from './tool-dialog.js';
 import {aiLabel} from './ai-view.js';
 import {materialsFold} from './materials-view.js';
+import {projectTree,savedLayout,saveLayout} from './project-tree.js';
 import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
@@ -760,6 +761,7 @@ function listCaption(value){
  return (inner?.[1]||value).trim().split(/\r?\n/).find(Boolean)?.replace(/^[-*]\s+/,'')||'依頼';
 }
 function render(){
+ saveLayout({project,projectPane,listPane,orientation});
 
  app.querySelector('.feature-page')?.dispatchEvent(new Event('close'));
  app.replaceChildren();const header=doc('header');header.append(doc('b','brand','KAGARI'));
@@ -780,7 +782,7 @@ function render(){
    const b=btn(label,action,k,'',true);b.setAttribute('aria-pressed',pressed);layout.append(b);
   }header.insertBefore(layout,reload);
   const main=doc('main','workspace');app.append(main);
-  if(projectPane&&!detailFocus){const aside=doc('aside','projects');aside.append(doc('h3','','プロジェクト'));for(const p of ['',...space.projects]){const b=btn(p?projName(p):'すべて',()=>{remember();project=p;stateFilter=-1;query='';reconcile()},'folder',project===p?'active':'');b.title=p||'すべて';b.replaceChildren(icon('folder'),doc('span','project-label',p?projName(p):'すべて'));aside.append(b)}main.append(aside)}
+  if(projectPane&&!detailFocus)main.append(projectTree({projects:space.projects,selected:project,doc,btn,icon,onSelect:p=>{remember();project=p;stateFilter=-1;query='';reconcile()}}));
   if(listPane&&!detailFocus){
    const list=doc('section','tasklist');const filter=doc('input');filter.type='search';filter.placeholder='タスクを検索';filter.setAttribute('aria-label',filter.placeholder);filter.value=query;
    let composing=false;
@@ -817,14 +819,16 @@ function render(){
 }
 async function refresh(){try{
  loadAi();
- space=await invoke('workspace');try{aiLinks=await invoke('ai_links');aiLinksError=''}catch(e){aiLinksError=String(e)}reasons.clear();await Promise.all(space.tasks.filter(t=>t.state===2).map(async t=>{try{const h=await invoke('history',{key:t.key});reasons.set(t.key,outcome(h.at(-1)))}catch{reasons.set(t.key,'履歴を確認できません')}}));records=[];kpiIssue='';
+ space=await invoke('workspace');if(project&&!space.projects.includes(project))project='';try{aiLinks=await invoke('ai_links');aiLinksError=''}catch(e){aiLinksError=String(e)}reasons.clear();await Promise.all(space.tasks.filter(t=>t.state===2).map(async t=>{try{const h=await invoke('history',{key:t.key});reasons.set(t.key,outcome(h.at(-1)))}catch{reasons.set(t.key,'履歴を確認できません')}}));records=[];kpiIssue='';
  try{for(const raw of await invoke('kpi_records')){
   try{const r=JSON.parse(raw.replace(/^\uFEFF/,''));const date=/^\/Date\((-?\d+)(?:[+-]\d{4})?\)\/$/.exec(r.Received);
    if(!date||!r.All||!Array.isArray(r.Projects))throw Error();r.time=Number(date[1]);records.push(r)
   }catch{kpiIssue='読み込めないKPI記録があります'}
  }records.sort((a,b)=>b.time-a.time)}catch{kpiIssue='KPI保存記録を読み込めませんでした'}
  if(mode!=='work')render();else await reconcile()}catch(e){app.replaceChildren(doc('p','',String(e)),btn('再試行',refresh,'retry'))}}
-async function start(){const result=await fetch(wasmUrl);if(!result.ok)throw Error('表示エンジンを読み込めません');const {instance}=await WebAssembly.instantiate(await result.arrayBuffer());matchesPhase=instance.exports.visible_in_phase;await refresh();
+async function start(){const result=await fetch(wasmUrl);if(!result.ok)throw Error('表示エンジンを読み込めません');const {instance}=await WebAssembly.instantiate(await result.arrayBuffer());matchesPhase=instance.exports.visible_in_phase;
+ {const v=savedLayout();if(v){if(typeof v.project==='string')project=v.project;if(typeof v.projectPane==='boolean')projectPane=v.projectPane;if(typeof v.listPane==='boolean')listPane=v.listPane;if(v.orientation==='stack'||v.orientation==='side')orientation=v.orientation}}
+ await refresh();
  async function activate(){const key=await invoke('take_activation');if(!key)return;
   if(key==='guard'){openTool('guard');return}
   const task=space.tasks.find(t=>t.key===key||t.folders?.includes(key));if(task)openRecord(task,'','request');
