@@ -57,7 +57,7 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
     }catch(e){if(n===generation)status.textContent=String(e)}
    }await load();return
   }
-  if(route==='ai'){await aiView({body,status,doc,btn,selector,activity,invoke,ai});return}
+  if(route==='ai'){await aiView({body,status,doc,btn,selector,activity,invoke,ai,space,projName,taskName,refresh,openTask});return}
   if(route==='jobs'){await jobsView({dialog,body,status,doc,btn,selector,activity,field,scope,create,invoke});return}
   if(route==='culture'){
    const records=await invoke('tool_records',{kind:'culture'});

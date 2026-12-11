@@ -146,3 +146,5 @@ header>button .ai-badge{position:absolute;top:4px;right:10px}
 .ai-read .feed-list button{flex-wrap:wrap}.ai-read .feed-list button small{flex-basis:100%;font-weight:400}
 .ai-read .feed-filters{margin-bottom:8px}.ai-read .feed-filters select{flex:0 1 auto}
 .ai-note pre.ai-copy{margin:0;font-size:12px;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
+.ai-link{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}.ai-link button{text-align:left}
+.ai-tie h4{margin:12px 0 0}.ai-tie-note{margin:4px 0 8px;font-size:12px}.ai-asked .ai-note button{margin-right:6px}

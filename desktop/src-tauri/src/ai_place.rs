@@ -72,6 +72,17 @@ pub struct AiCounts {
     to_me: u64,
     proposals: u64,
     latest: Vec<AiNote>,
+    tasks: Vec<AiTask>,
+}
+/// 依頼の表（progress）の依頼と、その依頼を作った @ai のスレッド。
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiTask {
+    task: String,
+    thread: String,
+    place: String,
+    place_label: String,
+    title: String,
 }
 fn clip(v: &serde_json::Value, max: usize) -> String {
     v.as_str().unwrap_or("").chars().take(max).collect()
@@ -97,7 +108,19 @@ pub fn digest(raw: &str) -> Result<AiCounts, String> {
             Some(AiNote { by: if by.is_empty() { clip(&m["by"], 40) } else { by }, reading: clip(&m["ja"], 200), place, thread, at: clip(&m["createdAt"], 40) })
         })
         .collect();
-    Ok(AiCounts { to_me, proposals, latest })
+    let tasks = v["taskLinks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(50)
+        .filter_map(|l| {
+            let (task, place) = (clip(&l["task"], 41), clip(&l["place"], 33));
+            let thread = l["thread"].as_u64()?.to_string();
+            (word(&place) && !task.is_empty() && task.len() <= 40 && task.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+                .then(|| AiTask { task, thread, place, place_label: clip(&l["placeLabel"], 40), title: clip(&l["title"], 200) })
+        })
+        .collect();
+    Ok(AiCounts { to_me, proposals, latest, tasks })
 }
 /// 読む先（/api/ai/ の下）と、検証用の応答のファイル名。スレッドの番号は数字だけ。
 pub fn path_of(what: &str, thread: &str) -> Result<(String, String), String> {
@@ -194,9 +217,126 @@ pub async fn ai_messages(window: tauri::WebviewWindow, thread: String) -> Result
     }
     tauri::async_runtime::spawn_blocking(move || fetch("messages", &thread).and_then(|raw| digest_messages(&raw))).await.map_err(|e| e.to_string())?
 }
+// ---- KAGARI のタスクと @ai のスレッドの結び（保存フォルダーの ai-links.json）。
+// 保存するのは番号・場所・題だけ。発言の中身は保存しない（AI への依頼文にも入れない）。
+#[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiLink {
+    pub thread: String,
+    pub place: String,
+    #[serde(default)]
+    pub place_label: String,
+    #[serde(default)]
+    pub title: String,
+}
+pub type AiLinks = std::collections::BTreeMap<String, Vec<AiLink>>;
+const LINKS: &str = "ai-links.json";
+fn number(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_digit())
+}
+/// 結びを1つ足す（同じスレッドなら題と場所を新しくするだけ）。1つのタスクに20まで。
+pub fn linked(mut all: AiLinks, task: &str, link: AiLink) -> Result<AiLinks, String> {
+    if task.len() != 32 || !task.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("このタスクは @ai と結べません（番号のないタスクです）".into());
+    }
+    if !word(&link.place) {
+        return Err("場所の名前を確認してください".into());
+    }
+    if !number(&link.thread) {
+        return Err("スレッドの番号を確認してください".into());
+    }
+    let link = AiLink { place_label: link.place_label.chars().take(40).collect(), title: link.title.chars().take(200).collect(), ..link };
+    let list = all.entry(task.to_string()).or_default();
+    if let Some(old) = list.iter_mut().find(|l| l.thread == link.thread) {
+        *old = link;
+    } else if list.len() >= 20 {
+        return Err("1つのタスクに結べるスレッドは20までです".into());
+    } else {
+        list.push(link);
+    }
+    Ok(all)
+}
+pub fn unlinked(mut all: AiLinks, task: &str, thread: &str) -> AiLinks {
+    if let Some(list) = all.get_mut(task) {
+        list.retain(|l| l.thread != thread);
+        if list.is_empty() {
+            all.remove(task);
+        }
+    }
+    all
+}
+fn read_links() -> Result<AiLinks, String> {
+    match fs::read_to_string(home()?.join(LINKS)) {
+        Ok(raw) => serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|_| "@ai との結びの記録（ai-links.json）を読み取れません".to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AiLinks::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+// 読めない記録の上には書かない（read_links が先に止める）。書くときは別名で書いてから入れ替える。
+fn write_links(all: &AiLinks) -> Result<(), String> {
+    let dir = home()?;
+    let tmp = dir.join("ai-links.json.tmp");
+    fs::write(&tmp, serde_json::to_string_pretty(all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, dir.join(LINKS)).map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub fn ai_links(window: tauri::WebviewWindow) -> Result<AiLinks, String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    read_links()
+}
+#[tauri::command]
+pub fn ai_link(window: tauri::WebviewWindow, task: String, thread: String, place: String, place_label: String, title: String) -> Result<AiLinks, String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    let all = linked(read_links()?, &task, AiLink { thread, place, place_label, title })?;
+    write_links(&all)?;
+    Ok(all)
+}
+#[tauri::command]
+pub fn ai_unlink(window: tauri::WebviewWindow, task: String, thread: String) -> Result<AiLinks, String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    let all = unlinked(read_links()?, &task, &thread);
+    write_links(&all)?;
+    Ok(all)
+}
 #[cfg(test)]
 mod tests {
-    use super::{address, digest, digest_messages, digest_threads, path_of, AiNote};
+    use super::{address, digest, digest_messages, digest_threads, linked, path_of, unlinked, AiLink, AiLinks, AiNote, AiTask};
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+    const OTHER: &str = "ffffffffffffffffffffffffffffffff";
+    fn link(thread: &str, title: &str) -> AiLink {
+        AiLink { thread: thread.into(), place: "duet".into(), place_label: "# Duet".into(), title: title.into() }
+    }
+    #[test]
+    fn links_keep_numbers_places_and_titles_only() {
+        let all = linked(AiLinks::new(), KEY, link("57", "Duet の参加")).unwrap();
+        assert_eq!(serde_json::to_value(&all).unwrap(), serde_json::json!({(KEY):[{"thread":"57","place":"duet","placeLabel":"# Duet","title":"Duet の参加"}]}));
+        let all = linked(all, KEY, link("57", "題を直した")).unwrap();
+        assert_eq!(all[KEY].len(), 1);
+        assert_eq!(all[KEY][0].title, "題を直した");
+        let all = linked(all, KEY, link("58", &"あ".repeat(300))).unwrap();
+        assert_eq!(all[KEY][1].title.chars().count(), 200);
+        for (task, thread, place) in [("old-3", "57", "duet"), ("", "57", "duet"), (OTHER, "5&x", "duet"), (OTHER, "", "duet"), (OTHER, "57", "du et"), ("../x", "57", "duet"), ("0123456789abcdef0123456789abcdeg", "57", "duet")] {
+            let bad = AiLink { thread: thread.into(), place: place.into(), place_label: String::new(), title: String::new() };
+            assert!(linked(all.clone(), task, bad).is_err(), "{task} {thread} {place}");
+        }
+        let mut full = AiLinks::new();
+        for n in 0..20 {
+            full = linked(full, OTHER, link(&n.to_string(), "x")).unwrap();
+        }
+        assert!(linked(full.clone(), OTHER, link("99", "x")).is_err());
+        assert!(linked(full, OTHER, link("3", "同じスレッドは直せる")).is_ok());
+        let all = unlinked(all, KEY, "57");
+        assert_eq!(all[KEY].len(), 1);
+        assert!(unlinked(all, KEY, "58").is_empty());
+        let old: AiLinks = serde_json::from_str(r#"{"1":[{"thread":"5","place":"all"}]}"#).unwrap();
+        assert_eq!(old["1"][0].title, "");
+    }
     #[test]
     fn reads_only_three_fixed_places() {
         assert_eq!(path_of("summary", "").unwrap().0, "summary");
@@ -231,6 +371,10 @@ mod tests {
         let c = digest(raw).unwrap();
         assert_eq!((c.to_me, c.proposals), (2, 1));
         assert_eq!(c.latest, vec![AiNote { by: "Duet".into(), reading: "オーナーへの依頼：許す。".into(), place: "duet".into(), thread: "57".into(), at: "2026-12-11T12:00:00Z".into() }]);
+        // 依頼とスレッドのつながり：場所のないもの・番号でないものは捨てる
+        assert!(c.tasks.is_empty());
+        let c = digest(r##"{"toMe":0,"openProposals":0,"taskLinks":[{"task":"t-261211-001","thread":57,"n":3,"place":"duet","placeLabel":"# Duet","title":"Duet の参加"},{"task":"t 1","thread":57,"place":"duet"},{"task":"t-2","thread":"57","place":"duet"}]}"##).unwrap();
+        assert_eq!(c.tasks, vec![AiTask { task: "t-261211-001".into(), thread: "57".into(), place: "duet".into(), place_label: "# Duet".into(), title: "Duet の参加".into() }]);
     }
     #[test]
     fn digest_rejects_other_shapes() {

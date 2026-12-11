@@ -52,8 +52,14 @@ function openTool(route){
  mountTool(route);
 }
 function mountTool(route,host){
- toolDialog(route,{host,space,project,current,doc,btn,selector,invoke,projName,taskName,overview,refresh,openTask:t=>openRecord(t,'','request'),phaseId,phases,tools,ai:{get:()=>aiState,reload:()=>loadAi(true)}});
+ toolDialog(route,{host,space,project,current,doc,btn,selector,invoke,projName,taskName,overview,refresh,openTask:t=>openRecord(t,'','request'),phaseId,phases,tools,ai:{get:()=>aiState,reload:()=>loadAi(true),links:()=>aiLinks,linksError:()=>aiLinksError,
+  link:async(task,t)=>{aiLinks=await invoke('ai_link',{task,thread:t.id,place:t.place,placeLabel:t.placeLabel,title:t.title});aiLinksError=''},
+  unlink:async(task,thread)=>{aiLinks=await invoke('ai_unlink',{task,thread});aiLinksError=''},
+  takeFocus:()=>{const v=aiFocus;aiFocus='';return v}}});
 }
+// KAGARI のタスクと @ai のスレッドの結び（番号・場所・題だけ。発言の中身は持たない）。aiFocus は、@ai のページを開いたときに選ぶスレッド。
+let aiLinks={},aiLinksError='',aiFocus='';
+function openAiThread(thread){aiFocus=thread;openTool('ai')}
 // @ai の新着の数（読むだけ）。取得に失敗しても前回の数は残す。続けて呼ばれても1分に1回まで（「新着を更新」は必ず取りに行く）。
 let aiState={counts:null,error:'',time:0},aiTried=0,aiBusy=null;
 function loadAi(force){
@@ -406,6 +412,19 @@ function drawDetail(){
   if(parent)tree.append(btn('親 · '+taskName(parent),()=>followTask(parent),'tasks'));
   for(const child of children)tree.append(btn(taskName(child),()=>followTask(child),'tasks'));
   diagram.append(tree);
+ }
+ const bound=aiLinks[t.key]||[];
+ if(bound.length||aiLinksError){
+  const fold=doc('details','map-fold ai-links');fold.append(doc('summary','','@ai のスレッド　'+bound.length+'件'));
+  if(aiLinksError)fold.append(doc('p','ai-error',aiLinksError));
+  for(const l of bound){
+   const row=doc('div','ai-link');
+   row.append(btn((l.placeLabel||'# '+l.place)+'　'+(l.title||'（題なし）'),()=>openAiThread(l.thread),'ai'),
+    btn('ブラウザで開く',()=>invoke('open_ai',{target:'thread',place:l.place,thread:l.thread}).then(()=>msg('ブラウザでスレッドを開きました'),e=>msg(String(e))),'external'),
+    btn('結びを外す',async()=>{try{aiLinks=await invoke('ai_unlink',{task:t.key,thread:l.thread});aiLinksError='';drawDetail()}catch(e){msg(String(e))}},'close'));
+   fold.append(row);
+  }
+  diagram.append(fold);
  }
  const panel=runPanel({task:t,turn,summary:turn?rowSummary(turn):[],when:turn?startTime(turn.stamp):'',tab:runTab,invoke,doc,btn,onTab:tab=>{runTab=tab;drawDetail()},onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
@@ -795,7 +814,7 @@ function render(){
 }
 async function refresh(){try{
  loadAi();
- space=await invoke('workspace');reasons.clear();await Promise.all(space.tasks.filter(t=>t.state===2).map(async t=>{try{const h=await invoke('history',{key:t.key});reasons.set(t.key,outcome(h.at(-1)))}catch{reasons.set(t.key,'履歴を確認できません')}}));records=[];kpiIssue='';
+ space=await invoke('workspace');try{aiLinks=await invoke('ai_links');aiLinksError=''}catch(e){aiLinksError=String(e)}reasons.clear();await Promise.all(space.tasks.filter(t=>t.state===2).map(async t=>{try{const h=await invoke('history',{key:t.key});reasons.set(t.key,outcome(h.at(-1)))}catch{reasons.set(t.key,'履歴を確認できません')}}));records=[];kpiIssue='';
  try{for(const raw of await invoke('kpi_records')){
   try{const r=JSON.parse(raw.replace(/^\uFEFF/,''));const date=/^\/Date\((-?\d+)(?:[+-]\d{4})?\)\/$/.exec(r.Received);
    if(!date||!r.All||!Array.isArray(r.Projects))throw Error();r.time=Number(date[1]);records.push(r)

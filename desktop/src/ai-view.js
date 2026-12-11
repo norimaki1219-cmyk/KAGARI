@@ -8,8 +8,10 @@ export function aiLabel(counts){
  if(counts.proposals)parts.push('決めていない提案 '+counts.proposals+'件');
  return parts.join('・');
 }
-export async function aiView({body,status,doc,btn,selector,activity,invoke,ai}){
+export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,space,projName,taskName,refresh,openTask}){
  const open=(args,done)=>async()=>{await invoke('open_ai',args);status.textContent=done};
+ const field=(label,el)=>{const row=doc('label','feature-field',label);row.append(el);return row};
+ const readHere=thread=>async()=>{if(!shelf?.threads.some(t=>t.id===thread))throw '下の一覧にこのスレッドがありません。ブラウザで開いてください';place='';chosen=thread;paintRead();read.scrollIntoView({block:'start'})};
  body.append(
   doc('p','','@ai は、オーナーと Claude・Muse・Dots・Duet が、発言・依頼・語の登録の提案を書く場所です（進捗ダッシュボードの中）。'),
   doc('p','muted','ブラウザで開きます。合言葉はブラウザの側で入力します。'));
@@ -30,14 +32,28 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai}){
   for(const note of counts.latest){
    const item=doc('div','ai-note'),when=new Date(note.at);
    item.append(doc('small','muted',[note.by,'# '+note.place,isNaN(when)?'':when.toLocaleString('ja-JP')].filter(Boolean).join('　')),doc('p','',note.reading||'（読みがありません）'),
-    activity('ここで読む',async()=>{if(!shelf?.threads.some(t=>t.id===note.thread))throw '下の一覧にこのスレッドがありません。ブラウザで開いてください';place='';chosen=note.thread;paintRead();read.scrollIntoView({block:'start'})},'document'),
+    activity('ここで読む',readHere(note.thread),'document'),
     activity('スレッドを開く',open({target:'thread',place:note.place,thread:note.thread},'ブラウザでスレッドを開きました'),'external'));
    news.append(item);
+  }
+  // 依頼の表（進捗ダッシュボード）の依頼と、その依頼を作った @ai のスレッド。同じ依頼は1行にまとめる。
+  const asked=counts.tasks.filter((k,i,all)=>all.findIndex(v=>v.task===k.task)===i);
+  if(asked.length){
+   const fold=doc('details','tool-record ai-asked');fold.append(doc('summary','','依頼の表とつながっているスレッド　'+asked.length+'件'));
+   for(const k of asked){
+    const item=doc('div','ai-note');item.dataset.task=k.task;
+    item.append(doc('small','muted','依頼 '+k.task+'　'+(k.placeLabel||'# '+k.place)),doc('p','',k.title||'（題なし）'),
+     activity('このスレッドを読む',readHere(k.thread),'document'),
+     activity('ブラウザで開く',open({target:'thread',place:k.place,thread:k.thread},'ブラウザでスレッドを開きました'),'external'));
+    fold.append(item);
+   }
+   news.append(fold);
   }
  }
  // ---- 読む：入れる場所とスレッド、スレッドの発言（日本語の読みと写し）。画面に出すだけで、AI への依頼文には入れない。
  const read=doc('section','ai-read');read.setAttribute('aria-label','@ai を読む');body.append(read);
- let shelf=null,shelfError='',place='',chosen='',turn=0;
+ let shelf=null,shelfError='',place='',chosen=ai.takeFocus(),turn=0,tieProject='';
+ const wanted=chosen;
  const stampOf=t=>{const d=new Date(t);return t&&!isNaN(d)?d.toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):''};
  async function loadShelf(){try{shelf=await invoke('ai_threads');shelfError=''}catch(e){shelfError=String(e)}if(read.isConnected)paintRead()}
  function paintRead(){
@@ -63,15 +79,44 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai}){
    if(mine!==turn||!reader.isConnected)return;
    reader.lastChild.remove();
    reader.append(activity('ブラウザでこのスレッドを開く',open({target:'thread',place:t.place,thread:t.id},'ブラウザでスレッドを開きました'),'external'));
+   const tie=doc('details','tool-record ai-tie');reader.append(tie);paintTie(tie,t);
    if(!data.messages.length)reader.append(doc('p','muted','発言はありません。'));
    else if(t.count>data.messages.length)reader.append(doc('p','muted','新しいほうから '+data.messages.length+'件を出しています（全 '+t.count+'件）。'));
    for(const m of data.messages){
     const item=doc('div','ai-note');item.dataset.n=m.n;
-    item.append(doc('small','muted',['#'+m.n,m.by+(m.to?' → @'+m.to:''),stampOf(m.at),m.task?'タスク '+m.task:''].filter(Boolean).join('　')));
+    item.append(doc('small','muted',['#'+m.n,m.by+(m.to?' → @'+m.to:''),stampOf(m.at),m.task?'依頼 '+m.task:''].filter(Boolean).join('　')));
     item.append(m.broken?doc('p','ai-error','読めない写しです：'+m.broken):doc('p','',m.reading||'（読みがありません）'));
     for(const w of m.warn)item.append(doc('p','muted','注意：'+w));
     item.append(doc('pre','ai-copy',m.copy));reader.append(item);
    }
+  }
+  // KAGARI のタスクとの結び。保存するのはスレッドの番号・場所・題だけで、発言の中身はタスクにも依頼文にも入れない。
+  function paintTie(tie,t){
+   const links=ai.links(),bound=space.tasks.filter(k=>(links[k.key]||[]).some(l=>l.thread===t.id)),wasOpen=tie.open;
+   tie.replaceChildren(doc('summary','','KAGARI のタスクと結ぶ　'+bound.length+'件'));tie.open=wasOpen;
+   if(ai.linksError())tie.append(doc('p','ai-error',ai.linksError()));
+   for(const k of bound){
+    const row=doc('div','ai-link');row.dataset.task=k.key;
+    row.append(btn(projName(k.project)+'　'+taskName(k),()=>openTask(k),'tasks'),activity('結びを外す',async()=>{await ai.unlink(k.key,t.id);status.textContent='結びを外しました';paintTie(tie,t)},'close'));
+    tie.append(row);
+   }
+   if(!space.projects.length){tie.append(doc('p','muted','プロジェクトがありません。'));return}
+   if(!space.projects.includes(tieProject))tieProject=space.projects[0];
+   const proj=selector('結ぶ先のプロジェクト',space.projects.map(p=>[p,projName(p)]),tieProject,v=>{tieProject=v;paintTie(tie,t)});
+   const free=space.tasks.filter(k=>k.project===tieProject&&!k.key.startsWith('old-')&&!bound.includes(k));
+   tie.append(field('プロジェクト',proj));
+   if(free.length){
+    const pick=selector('結ぶタスク',free.map(k=>[k.key,taskName(k)]),free[0].key,()=>{});
+    tie.append(field('タスク',pick),activity('このスレッドと結ぶ',async()=>{await ai.link(pick.value,t);status.textContent='結びました';paintTie(tie,t)},'link'));
+   }else tie.append(doc('p','muted','このプロジェクトに、結べるタスクはありません。'));
+   const title=doc('input'),note='@ai（'+t.placeLabel+'）のスレッド '+t.id+' を参照。発言の中身は KAGARI の「@ai」のページで読む（依頼文には入れない）。';
+   title.value=t.title;title.setAttribute('aria-label','新しいタスクの名前');
+   tie.append(doc('h4','','このスレッドからタスクを作る'),field('タスク名',title),doc('p','muted ai-tie-note','依頼本文に入るもの：'+note),
+    activity('タスクを作って結ぶ',async()=>{
+     if(!title.value.trim())throw 'タスク名を入れてください';
+     const key=await invoke('create_task',{project:tieProject,title:title.value.trim(),note});await ai.link(key,t);
+     const data=await invoke('workspace');await refresh();const made=data.tasks.find(v=>v.key===key);if(made)openTask(made);
+    },'tasks'));
   }
   for(const t of rows){
    const b=btn(t.title||'（題なし）',()=>show(t),'document');b.dataset.thread=t.id;b.setAttribute('aria-pressed','false');
@@ -80,5 +125,8 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai}){
   const keep=rows.find(t=>t.id===chosen);
   if(keep)show(keep);else{chosen='';reader.append(doc('p','muted','左の一覧からスレッドを選んでください。'))}
  }
- paint();paintRead();await Promise.all([ai.reload(),loadShelf()]);if(news.isConnected)paint();
+ paint();paintRead();await Promise.all([ai.reload(),loadShelf()]);if(!news.isConnected)return;
+ paint();
+ // タスクから開いたとき：結んだスレッドを選んだ状態にする。一覧に無ければ（消えた・入れなくなった）そう伝える。
+ if(wanted){if(shelf&&chosen!==wanted)status.textContent='結んだスレッドが一覧にありません。ブラウザで確かめてください';else read.scrollIntoView({block:'start'})}
 }
