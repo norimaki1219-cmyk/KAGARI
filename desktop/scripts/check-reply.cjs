@@ -13,13 +13,15 @@ for(let n=0;n<100&&!await ev("!!document.querySelector('header')");n++)await wai
 assert(await ev("!!document.querySelector('header')"),await ev("document.body.innerText"));
 const click=label=>ev('document.querySelector('+JSON.stringify('[aria-label="'+label+'"]')+').click()');
 assert.equal(await ev("document.querySelectorAll('.cycle button').length"),4);
-await ev("(()=>{const f=document.querySelector('.global-find');f.querySelector('input').value='資料横断テスト';f.requestSubmit()})()");
+// 全体検索は Enter で実行する（フォームではない。2026-12-08 の移行要件）
+const find=q=>ev("(()=>{const i=document.querySelector('.global-find input');i.value="+JSON.stringify(q)+";i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))})()");
+await find('資料横断テスト');
 for(let i=0;i<100&&!await ev("!!document.querySelector('.file-hit')");i++)await wait(80);
 const sources=await ev("Array.from(document.querySelectorAll('.file-hit summary small'),x=>x.textContent)");
 assert(sources.includes('仕様書')&&sources.includes('期間計画'));
 await ev("(()=>{const f=document.querySelector('[aria-label=検索結果の種類]');f.value='仕様書';f.dispatchEvent(new Event('change'))})()");
 assert.equal(await ev("document.querySelectorAll('.file-hit').length"),1);
-await ev("(()=>{const form=document.querySelector('.global-find');form.querySelector('input').value='session-fixture';form.requestSubmit()})()");
+await find('session-fixture');
 for(let i=0;i<80&&!await ev("!!document.querySelector('.hit')");i++)await wait(80);
 await ev("document.querySelector('.hit').click()");await wait(300);
 assert(await ev("document.querySelector('.timeline-tools').textContent.includes('セッション 2件')"));
@@ -32,7 +34,7 @@ assert(await ev("!document.querySelector('.record-path')&&document.querySelector
 assert(await ev("!!document.querySelector('.task-forest')&&!document.querySelector('.list-switch,.request-tree')"));
 await click("ホーム");
 await click("ツール");
-assert.equal(await ev("document.querySelectorAll('.legacy-group button').length"),13);
+assert.equal(await ev("document.querySelectorAll('.legacy-group button').length"),14);
 await click("ホーム");
 assert(await ev("!!document.querySelector('.shared-kpi button')"));
 await click("計画");

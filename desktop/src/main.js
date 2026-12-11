@@ -17,7 +17,7 @@ const tools = [
   ['analytics','chart','実績とKPI','推移・共有目標'],['terminal','terminal','ターミナル','PowerShell'],
   ['news','news','AIニュース','記事・収集・タスク化'],['jobs','jobs','生成AI案件','募集・巡回'],
   ['guard','guard','SHIRANUI','監視・判断・調査'],['culture','culture','モデル培養','モデル・観測室'],
-  ['skills','skills','スキル','定義・取り込み・設定']
+  ['skills','skills','スキル','定義・取り込み・設定'],['ai','ai','@ai','発言・依頼・提案']
 ];
 const app = document.querySelector('#app');
 let space, matchesPhase, current, turns = [], pickedGroup = '', pickedTurn = '', loadId = 0, historyError = '';
@@ -56,7 +56,7 @@ function mountTool(route,host){
 function toolButton(label,route,glyph){return btn(label,()=>openTool(route),glyph)}
 function toolsWidget(){
  const page=doc('section','card home-tools');page.setAttribute('aria-label','ツール');page.append(doc('h3','','ツール'));const tree=doc('div','tool-tree');page.append(tree);
- for(const [heading,routes] of [['作業管理',['work','plan','check','act','review','analytics']],['情報収集',['news','jobs']],['環境・設定',['terminal','guard','culture','skills']]]){
+ for(const [heading,routes] of [['作業管理',['work','plan','check','act','review','analytics','ai']],['情報収集',['news','jobs']],['環境・設定',['terminal','guard','culture','skills']]]){
   const group=doc('div','legacy-group');const label=doc('h3','tool-root');label.append(icon(heading==='作業管理'?'tasks':heading==='情報収集'?'news':'skills'),doc('span','',heading));group.append(label);const branches=doc('div','tool-branches');group.append(branches);
   for(const [route,glyph,title,hint] of tools.filter(t=>routes.includes(t[0]))){
    const b=toolButton(title,route,glyph);b.title=hint;branches.append(b);
@@ -719,7 +719,7 @@ function render(){
    const b=btn(title,()=>id==='modules'?showModules():navigate(id),k,mode===id?'active':'',true);b.setAttribute('aria-current',mode===id?'page':'false');header.append(b);
  }
  
- for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan'].includes(item[0]))){const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');header.append(b)}
+ for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan','ai'].includes(item[0]))){const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');header.append(b)}
  const reload=btn('更新',()=>refresh(),'retry','',true);reload.classList.add('reload');header.append(reload);app.append(header);
  if(mode.startsWith('tool/')){const host=doc('main','tools feature-page');app.append(host);mountTool(mode.slice(5),host)}
  else if(mode==='modules'){app.append(modulePage({space,view:moduleView,doc,btn,icon,selector,invoke,projName,taskName,markdown,openTask:t=>openRecord(t,'','request')}))}
