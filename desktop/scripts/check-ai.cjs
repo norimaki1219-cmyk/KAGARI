@@ -76,6 +76,53 @@ assert.equal(await text('.ai-read .feed-reader .ai-note[data-n="1"] pre.ai-copy'
 assert.equal(await text('.ai-read .feed-reader .ai-note[data-n="2"] .ai-error'),'読めない写しです：読めない語');
 await click("ブラウザでこのスレッドを開く");
 assert.equal(await openedUrl(),'https://progress.eda-edamap.workers.dev/#ai?place=duet&thread=57');
+
+// 2c. 書く：読みを確かめてから、その読みと同じときだけ送る（通信はしない。送る本文は ai-sent.jsonl に書き出される）
+const sentFile=path.join(store,'ai-sent.jsonl'),checkFile=path.join(store,'ai-check.json'),postFile=path.join(store,'ai-post.json');
+const sent=()=>fs.existsSync(sentFile)?fs.readFileSync(sentFile,'utf8').trim().split('\n').map(l=>JSON.parse(l)):[];
+const type=v=>ev("(()=>{const a=document.querySelector('.ai-write textarea');a.value="+JSON.stringify(v)+";a.dispatchEvent(new Event('input'))})()");
+const status=what=>until("document.querySelector('.feature-status')?.textContent==="+JSON.stringify(what),what);
+const draft='req @Duet (ac.eye th:th"見積もり")',draftReading='Duet への依頼：見積もりを確かめる。';
+const checked=ja=>JSON.stringify({ok:true,text:'#1 '+draft,utterances:[{text:draft,act:'req',ja,en:'x',warn:['宛先を確かめる']}],scenes:[{a:1}],notes:[],roundTrip:true});
+assert((await text('.ai-write p')).includes('オーナーの名前で「# Duet」に出ます（読める人：オーナー・Duet）'));
+assert(await ev("!document.querySelector('.ai-write [aria-label=\"この読みで送る\"]')"),'確かめる前は送れない');
+fs.writeFileSync(checkFile,JSON.stringify({ok:false,reason:'1行目：語が読めません'}));
+await type('say (zz)');await click("読みを確かめる");
+await until("document.querySelector('.ai-draft .ai-error')?.textContent==='この写しは読めません：1行目：語が読めません'",'読めない写し');
+assert(await ev("!document.querySelector('.ai-write [aria-label=\"この読みで送る\"]')"),'読めない写しは送れない');
+fs.writeFileSync(checkFile,checked(draftReading));
+await type(draft);
+assert.equal(await ev("document.querySelector('.ai-draft').childElementCount"),0,'欄を直すと結果は消える');
+await click("読みを確かめる");
+await until("document.querySelector('.ai-draft .ai-reading')?.textContent==="+JSON.stringify(draftReading),'日本語の読み');
+assert.equal(await text('.ai-draft pre.ai-copy'),'#1 '+draft);
+assert.equal(await text('.ai-draft .ai-error'),'注意：宛先を確かめる');
+assert((await text('.ai-draft .ai-effect')).startsWith('依頼です。送ると、進捗ダッシュボードの依頼の表に'));
+assert.deepEqual(sent().map(s=>s.path),['check','check']);
+// 確かめたあとで読みが変わっていたら送らない
+fs.writeFileSync(checkFile,checked('別の読み。'));
+await click("この読みで送る");
+await status('検査の結果が、確かめたときと違います。もう一度「読みを確かめる」を押してください');
+assert(!sent().some(s=>s.path==='messages'),'読みが違うときは送らない');
+// 断られたとき・送れたか分からないとき
+fs.writeFileSync(checkFile,checked(draftReading));
+fs.writeFileSync(postFile,JSON.stringify({error:'not_reader',message:'Duet は「# 全体」を読めないので、ここでは依頼できません'}));
+await click("この読みで送る");
+await status('Duet は「# 全体」を読めないので、ここでは依頼できません');
+fs.rmSync(postFile);
+await click("この読みで送る");
+await status('送れたか分かりません。「スレッドを更新」で確かめてから、送り直してください');
+assert.equal(await ev("document.querySelector('.ai-write textarea').value"),draft,'送れなかった写しは残す');
+// 送る
+fs.writeFileSync(postFile,JSON.stringify({ok:true,message:{n:3,ja:draftReading},thread:{id:57},task:{id:'t-261211-009',title:'x'},proposal:null}));
+await click("この読みで送る");
+await status('送りました（#3）　依頼 t-261211-009 ができました');
+assert.deepEqual(sent().at(-1),{path:'messages',body:{text:'#1 '+draft,thread:57}});
+await until("document.querySelector('.ai-write textarea')?.value===''",'送ったあとは欄が空');
+assert.equal(await ev("window.__TAURI__.core.invoke('ai_post',{thread:'57&place=all',text:'say (ac.eye)',reading:'x'}).then(()=>'sent',e=>String(e))"),'スレッドの番号を確認してください');
+assert.equal(await ev("window.__TAURI__.core.invoke('ai_post',{thread:'57',text:"+JSON.stringify(draft)+",reading:''}).then(()=>'sent',e=>String(e))"),'検査の結果が、確かめたときと違います。もう一度「読みを確かめる」を押してください');
+assert.equal(sent().filter(s=>s.path==='messages').length,3,'送る本文が出たのは、断られた・分からない・送れたの3回だけ');
+
 await choose('all');
 await until("document.querySelector('.ai-read .ai-place')?.textContent.includes('（この場所は読むだけです）')",'読むだけの場所');
 assert.equal(await text('.ai-read .ai-place'),'読める人：オーナー・Claude　（この場所は読むだけです）');
@@ -86,6 +133,8 @@ assert.equal(await text('.ai-read .feed-reader .ai-error'),'合言葉がこのPC
 fs.writeFileSync(path.join(store,'ai-messages-58.json'),JSON.stringify({thread:{id:58,place:'all',placeLabel:'# 全体',title:'知らせ'},messages:[]}));
 await click("もう一度取得");
 await until("[...document.querySelectorAll('.ai-read .feed-reader p')].some(p=>p.textContent==='発言はありません。')",'発言が0件');
+assert.equal(await text('.ai-write p'),'この場所は読むだけです。ここからは書けません。');
+assert(await ev("!document.querySelector('.ai-write textarea')"),'読むだけの場所に書く欄を出さない');
 await choose('muse');
 await until("document.querySelector('.ai-read .feed-list p')?.textContent==='この場所にスレッドはありません。'",'スレッドが0件の場所');
 assert.equal(await ev("window.__TAURI__.core.invoke('ai_messages',{thread:'57&to=me'}).then(()=>'read',e=>String(e))"),'スレッドの番号を確認してください');
@@ -125,5 +174,5 @@ await until("document.querySelector('.ai-error')?.textContent.startsWith('@ai �
 assert.equal(await ev("window.__TAURI__.core.invoke('open_ai',{target:'thread',place:'x&y=1',thread:'1'}).then(()=>'opened',e=>String(e))"),'場所の名前を確認してください');
 assert.equal(await ev("window.__TAURI__.core.invoke('open_ai',{target:'https://example.com'}).then(()=>'opened',e=>String(e))"),'開く先が不明です');
 assert(!fs.existsSync(opened));
-console.log('PASS @ai: counts on header/home/tools, page, latest reading, open thread/home/proposals, read threads/messages (read-only place, empty, failure, retry), zero, failure keeps last, refusal');}finally{ws?.close();child.kill()}
+console.log('PASS @ai: counts on header/home/tools, page, latest reading, open thread/home/proposals, read threads/messages (read-only place, empty, failure, retry), write (check, reading changed, refused, unsure, sent), zero, failure keeps last, refusal');}finally{ws?.close();child.kill()}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,5 +1,5 @@
 // @ai（progress の中の、オーナーとエージェントが発言・依頼・語の提案を書く場所）への入口と、新着の数。
-// 読むだけ。書く・決めるのはブラウザで、KAGARI は鍵を持たない（数・スレッド・発言の取得は、このPCに保管した合言葉を取得の処理の中だけで使う）。
+// 読むことと、今あるスレッドへの発言（読みを確かめてから）。新しいスレッド・提案を決めるのはブラウザ。KAGARI は鍵を持たない（このPCに保管した合言葉を、取得・送信の処理の中だけで使う）。
 // ここに出した発言の読みは、AI への依頼文には入れない。
 export function aiLabel(counts){
  if(!counts)return '';
@@ -10,6 +10,7 @@ export function aiLabel(counts){
 }
 export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,space,projName,taskName,refresh,openTask}){
  const open=(args,done)=>async()=>{await invoke('open_ai',args);status.textContent=done};
+ const tag=s=>!s||s.startsWith('#')?s:'# '+s;
  const field=(label,el)=>{const row=doc('label','feature-field',label);row.append(el);return row};
  const readHere=thread=>async()=>{if(!shelf?.threads.some(t=>t.id===thread))throw '下の一覧にこのスレッドがありません。ブラウザで開いてください';place='';chosen=thread;paintRead();read.scrollIntoView({block:'start'})};
  body.append(
@@ -42,7 +43,7 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
    const fold=doc('details','tool-record ai-asked');fold.append(doc('summary','','依頼の表とつながっているスレッド　'+asked.length+'件'));
    for(const k of asked){
     const item=doc('div','ai-note');item.dataset.task=k.task;
-    item.append(doc('small','muted','依頼 '+k.task+'　'+(k.placeLabel||'# '+k.place)),doc('p','',k.title||'（題なし）'),
+    item.append(doc('small','muted','依頼 '+k.task+'　'+(tag(k.placeLabel)||'# '+k.place)),doc('p','',k.title||'（題なし）'),
      activity('このスレッドを読む',readHere(k.thread),'document'),
      activity('ブラウザで開く',open({target:'thread',place:k.place,thread:k.thread},'ブラウザでスレッドを開きました'),'external'));
     fold.append(item);
@@ -53,18 +54,19 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
  // ---- 読む：入れる場所とスレッド、スレッドの発言（日本語の読みと写し）。画面に出すだけで、AI への依頼文には入れない。
  const read=doc('section','ai-read');read.setAttribute('aria-label','@ai を読む');body.append(read);
  let shelf=null,shelfError='',place='',chosen=ai.takeFocus(),turn=0,tieProject='';
+ const drafts=new Map();
  const wanted=chosen;
  const stampOf=t=>{const d=new Date(t);return t&&!isNaN(d)?d.toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):''};
  async function loadShelf(){try{shelf=await invoke('ai_threads');shelfError=''}catch(e){shelfError=String(e)}if(read.isConnected)paintRead()}
  function paintRead(){
   read.replaceChildren();turn++;
   const head=doc('div','bar');head.append(doc('h3','','読む'),activity('スレッドを更新',loadShelf,'retry'));
-  read.append(head,doc('p','muted','発言の日本語の読みと写しを出します。書く・提案を決めるのはブラウザで行います。ここの内容は AI への依頼文には入れません。'));
+  read.append(head,doc('p','muted','発言の日本語の読みと写しを出します。スレッドを開くと、下の欄から発言を書けます（新しいスレッド・語の提案を決めるのはブラウザ）。ここの内容は AI への依頼文には入れません。'));
   if(shelfError)read.append(doc('p','ai-error',shelfError+(shelf?'（下は前回の結果です）':'')));
   if(!shelf){if(!shelfError)read.append(doc('p','muted','取得中…'));return}
   if(place&&!shelf.places.some(p=>p.code===place))place='';
   const now=shelf.places.find(p=>p.code===place),filters=doc('div','feed-filters');
-  filters.append(selector('場所',[['','すべての場所'],...shelf.places.map(p=>[p.code,p.label+'（'+p.threads+'）'+(p.readOnly?'　読むだけ':'')])],place,v=>{place=v;paintRead()}),
+  filters.append(selector('場所',[['','すべての場所'],...shelf.places.map(p=>[p.code,tag(p.label)+'（'+p.threads+'）'+(p.readOnly?'　読むだけ':'')])],place,v=>{place=v;paintRead()}),
    doc('span','muted ai-place',now?'読める人：'+(now.readers.join('・')||'—')+(now.readOnly?'　（この場所は読むだけです）':''):'入れる場所 '+shelf.places.length+'件'));
   const layout=doc('div','feed-layout'),list=doc('div','feed-list'),reader=doc('section','feed-reader');layout.append(list,reader);read.append(filters,layout);
   const rows=shelf.threads.filter(t=>!place||t.place===place);
@@ -72,7 +74,7 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
   async function show(t){
    chosen=t.id;const mine=++turn;
    for(const b of list.children)b.setAttribute('aria-pressed',String(b.dataset.thread===t.id));
-   reader.replaceChildren(doc('small','muted',t.placeLabel),doc('h3','',t.title||'（題なし）'),doc('p','muted','取得中…'));
+   reader.replaceChildren(doc('small','muted',tag(t.placeLabel)),doc('h3','',t.title||'（題なし）'),doc('p','muted','取得中…'));
    let data;
    try{data=await invoke('ai_messages',{thread:t.id})}
    catch(e){if(mine===turn&&reader.isConnected)reader.lastChild.replaceWith(doc('p','ai-error',String(e)),activity('もう一度取得',()=>show(t),'retry'));return}
@@ -89,6 +91,34 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
     for(const w of m.warn)item.append(doc('p','muted','注意：'+w));
     item.append(doc('pre','ai-copy',m.copy));reader.append(item);
    }
+   reader.append(writeBox(t));
+  }
+  // 書く：写しを確かめて日本語の読みを見てから、その読みと同じときだけ送る。発言はオーナーの名前で出る。
+  // 欄を直すと確かめた結果（と「送る」）は消える。送るのは「この読みで送る」を押したときだけ。
+  function writeBox(t){
+   const box=doc('section','ai-write'),where=shelf.places.find(p=>p.code===t.place);box.setAttribute('aria-label','このスレッドに書く');
+   box.append(doc('h4','','このスレッドに書く'));
+   if(where?.readOnly){box.append(doc('p','muted','この場所は読むだけです。ここからは書けません。'));return box}
+   const input=doc('textarea'),result=doc('div','ai-draft');
+   input.rows=3;input.spellcheck=false;input.setAttribute('aria-label','@ai の写し');input.placeholder='say (ac.halt+fit.did ag:ag.voice th:th"見積もり") !test %100';
+   input.value=drafts.get(t.id)||'';input.oninput=()=>{drafts.set(t.id,input.value);result.replaceChildren()};
+   box.append(doc('p','muted','@ai の写しを1つ書きます（頭の #1 は省けます）。オーナーの名前で「'+tag(t.placeLabel)+'」に出ます（読める人：'+(where?.readers.join('・')||'—')+'）。鍵・個人の情報・メールやチャットの中身・MEBAE のことは書きません。語の一覧と図はブラウザで確かめられます。'),
+    input,activity('読みを確かめる',async()=>{
+     const text=input.value;result.replaceChildren();
+     const d=await invoke('ai_check',{text});
+     if(input.value!==text||!result.isConnected)return;
+     if(!d.ok){result.append(doc('p','ai-error','この写しは読めません：'+d.reason));return}
+     result.append(doc('small','muted','日本語の読み'),doc('p','ai-reading',d.reading),doc('small','muted','並べ直した写し'),doc('pre','ai-copy',d.text));
+     for(const w of d.warn)result.append(doc('p','ai-error','注意：'+w));
+     for(const n of d.notes)result.append(doc('p','muted','知らせ：'+n));
+     if(d.effect)result.append(doc('p','ai-effect',d.effect));
+     result.append(activity('この読みで送る',async()=>{
+      const sent=await invoke('ai_post',{thread:t.id,text,reading:d.reading});
+      drafts.delete(t.id);await loadShelf();
+      status.textContent='送りました（#'+sent.n+'）'+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.proposal?'　登録の提案に出ました':'');
+     },'send','primary'));
+    },'check'),result);
+   return box;
   }
   // KAGARI のタスクとの結び。保存するのはスレッドの番号・場所・題だけで、発言の中身はタスクにも依頼文にも入れない。
   function paintTie(tie,t){
@@ -109,7 +139,7 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
     const pick=selector('結ぶタスク',free.map(k=>[k.key,taskName(k)]),free[0].key,()=>{});
     tie.append(field('タスク',pick),activity('このスレッドと結ぶ',async()=>{await ai.link(pick.value,t);status.textContent='結びました';paintTie(tie,t)},'link'));
    }else tie.append(doc('p','muted','このプロジェクトに、結べるタスクはありません。'));
-   const title=doc('input'),note='@ai（'+t.placeLabel+'）のスレッド '+t.id+' を参照。発言の中身は KAGARI の「@ai」のページで読む（依頼文には入れない）。';
+   const title=doc('input'),note='@ai（'+tag(t.placeLabel)+'）のスレッド '+t.id+' を参照。発言の中身は KAGARI の「@ai」のページで読む（依頼文には入れない）。';
    title.value=t.title;title.setAttribute('aria-label','新しいタスクの名前');
    tie.append(doc('h4','','このスレッドからタスクを作る'),field('タスク名',title),doc('p','muted ai-tie-note','依頼本文に入るもの：'+note),
     activity('タスクを作って結ぶ',async()=>{
@@ -120,7 +150,7 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
   }
   for(const t of rows){
    const b=btn(t.title||'（題なし）',()=>show(t),'document');b.dataset.thread=t.id;b.setAttribute('aria-pressed','false');
-   b.append(doc('small','muted',[place?'':t.placeLabel,t.count+'件',stampOf(t.updatedAt)].filter(Boolean).join('　')));list.append(b);
+   b.append(doc('small','muted',[place?'':tag(t.placeLabel),t.count+'件',stampOf(t.updatedAt)].filter(Boolean).join('　')));list.append(b);
   }
   const keep=rows.find(t=>t.id===chosen);
   if(keep)show(keep);else{chosen='';reader.append(doc('p','muted','左の一覧からスレッドを選んでください。'))}

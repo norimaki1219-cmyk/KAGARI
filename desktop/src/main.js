@@ -419,7 +419,7 @@ function drawDetail(){
   if(aiLinksError)fold.append(doc('p','ai-error',aiLinksError));
   for(const l of bound){
    const row=doc('div','ai-link');
-   row.append(btn((l.placeLabel||'# '+l.place)+'　'+(l.title||'（題なし）'),()=>openAiThread(l.thread),'ai'),
+   row.append(btn((!l.placeLabel?'# '+l.place:l.placeLabel.startsWith('#')?l.placeLabel:'# '+l.placeLabel)+'　'+(l.title||'（題なし）'),()=>openAiThread(l.thread),'ai'),
     btn('ブラウザで開く',()=>invoke('open_ai',{target:'thread',place:l.place,thread:l.thread}).then(()=>msg('ブラウザでスレッドを開きました'),e=>msg(String(e))),'external'),
     btn('結びを外す',async()=>{try{aiLinks=await invoke('ai_unlink',{task:t.key,thread:l.thread});aiLinksError='';drawDetail()}catch(e){msg(String(e))}},'close'));
    fold.append(row);

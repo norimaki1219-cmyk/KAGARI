@@ -40,7 +40,7 @@ pub fn open_ai(window: tauri::WebviewWindow, target: String, place: Option<Strin
         .map_err(|e| e.to_string())
 }
 // ---- 読むだけの取得（新着の数・場所とスレッド・発言）。合言葉はこのPCの保管（DPAPI）を PowerShell の中で読み、KAGARI の側には渡さない。
-// 読む先は /api/ai/ の下の決まった3つだけ（path_of が作る）。書き込む口は持たない。
+// 読む先は /api/ai/ の下の決まった3つだけ（path_of が作る）。書くほうは下の「書く」（検査と、今あるスレッドへの発言だけ）。
 const FETCH: &str = r#"
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
@@ -217,6 +217,164 @@ pub async fn ai_messages(window: tauri::WebviewWindow, thread: String) -> Result
     }
     tauri::async_runtime::spawn_blocking(move || fetch("messages", &thread).and_then(|raw| digest_messages(&raw))).await.map_err(|e| e.to_string())?
 }
+// ---- 書く：写しを検査して日本語の読みを確かめてから、今あるスレッドへ送る。
+// 送る先は /api/ai/check（保存しない）と /api/ai/messages（発言）だけ。新しいスレッドを作る・提案を認める/断る・場所の権限を変える口は持たない。
+// 合言葉で送るので、発言はオーナーの名前になる。送るのは画面の「この読みで送る」を押したときだけで、
+// ai_post は検査をやり直し、画面に見せた読みと同じときだけ送る（読みを見ていない写しは送らない）。
+const SEND: &str = r#"
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+$keyfile=Join-Path $env:LOCALAPPDATA 'progress/secrets/view.dpapi'
+if(!(Test-Path -LiteralPath $keyfile)){exit 4}
+if($env:KAGARI_AI_PATH -notmatch '^(check|messages)$'){exit 2}
+try{
+ $secret=ConvertTo-SecureString ([IO.File]::ReadAllText($keyfile).Trim())
+ $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)
+ try{$auth=@{Authorization='Bearer '+[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)}}finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)}
+ $body=[Text.Encoding]::UTF8.GetBytes($env:KAGARI_AI_BODY)
+ $r=Invoke-WebRequest ('https://progress.eda-edamap.workers.dev/api/ai/'+$env:KAGARI_AI_PATH) -Method Post -Body $body -ContentType 'application/json; charset=utf-8' -Headers $auth -MaximumRedirection 0 -TimeoutSec 20 -UseBasicParsing
+ [Console]::Out.Write([Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()))
+}catch{
+ $res=$_.Exception.Response
+ if(!$res){exit 2}
+ $code=$res.StatusCode.value__
+ if($code -eq 401){exit 3}
+ if($code -lt 400 -or $code -ge 500){exit 2}
+ try{
+  $stream=$res.GetResponseStream();try{$stream.Position=0}catch{}
+  [Console]::Out.Write((New-Object IO.StreamReader($stream,[Text.Encoding]::UTF8)).ReadToEnd())
+ }catch{}
+ exit 5
+}
+"#;
+/// 送る本文（JSON）。写しは 1〜2000文字、スレッドは番号だけ。頭の「#番号」を省いた写しには #1 を付ける（番号は @ai の側が付け直す）。
+pub fn body_of(what: &str, thread: &str, text: &str) -> Result<String, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("写しを入れてください".into());
+    }
+    let numbered = if text.starts_with('#') { text.to_string() } else { format!("#1 {text}") };
+    let text = numbered.as_str();
+    if text.chars().count() > 2000 {
+        return Err("写しは 2000文字までです".into());
+    }
+    match what {
+        "check" => Ok(serde_json::json!({ "text": text }).to_string()),
+        "messages" if number(thread) => Ok(serde_json::json!({ "thread": thread.parse::<u64>().map_err(|_| "スレッドの番号を確認してください")?, "text": text }).to_string()),
+        "messages" => Err("スレッドの番号を確認してください".into()),
+        _ => Err("送る先が不明です".into()),
+    }
+}
+/// @ai が断ったときの説明（応答の message）。読めなければ決まった文。
+pub fn refusal(raw: &str) -> String {
+    let said = parsed(raw).ok().map(|v| clip(&v["message"], 300)).unwrap_or_default();
+    if said.is_empty() { "@ai に断られました。写しと場所を確かめてください".into() } else { said }
+}
+fn send(what: &str, body: String) -> Result<String, String> {
+    let unsure = || if what == "messages" { "送れたか分かりません。「スレッドを更新」で確かめてから、送り直してください".to_string() } else { "@ai で確かめられませんでした。通信を確かめて、もう一度押してください".to_string() };
+    // 検証用：通信の代わりに、保存フォルダーの応答のファイルを読む。送る本文は ai-sent.jsonl に書き足す。error のある応答は「断られた」として扱う。
+    if std::env::var_os("KAGARI_AI_FIXTURE").is_some() {
+        use std::io::Write;
+        let dir = home()?;
+        let mut log = fs::OpenOptions::new().create(true).append(true).open(dir.join("ai-sent.jsonl")).map_err(|e| e.to_string())?;
+        writeln!(log, "{}", serde_json::json!({ "path": what, "body": serde_json::from_str::<serde_json::Value>(&body).map_err(|e| e.to_string())? })).map_err(|e| e.to_string())?;
+        let raw = fs::read_to_string(dir.join(if what == "check" { "ai-check.json" } else { "ai-post.json" })).map_err(|_| unsure())?;
+        return if parsed(&raw).map(|v| v.get("error").is_some()).unwrap_or(false) { Err(refusal(&raw)) } else { Ok(raw) };
+    }
+    use std::os::windows::process::CommandExt;
+    let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windowsの場所が不明です")?);
+    let out = Command::new(system.join("System32/WindowsPowerShell/v1.0/powershell.exe"))
+        .creation_flags(0x08000000)
+        .env("KAGARI_AI_PATH", what)
+        .env("KAGARI_AI_BODY", body)
+        .args(["-NoProfile", "-NonInteractive", "-Command", SEND])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    match out.status.code() {
+        Some(0) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Some(4) => Err(NO_KEY.into()),
+        Some(3) => Err("合言葉が合いません。進捗ダッシュボードの鍵の保管を確かめてください".into()),
+        Some(5) => Err(refusal(&String::from_utf8_lossy(&out.stdout))),
+        _ => Err(unsure()),
+    }
+}
+/// 検査の結果から、画面に出す分だけを取り出す。発言が1つでなければ送れない。
+#[derive(Serialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AiDraft {
+    ok: bool,
+    reason: String,
+    text: String,
+    reading: String,
+    warn: Vec<String>,
+    notes: Vec<String>,
+    effect: String,
+}
+/// 送ると起きること（発言のほかに、依頼の表・登録の提案が動く場合）。
+pub fn effect(act: &str, canon: &str) -> &'static str {
+    if canon.contains(" def ") {
+        "語の登録の提案としても出ます（認める・断るはオーナーがブラウザで決めます）。"
+    } else if act == "req" {
+        "依頼です。送ると、進捗ダッシュボードの依頼の表に、宛先への依頼ができます。"
+    } else if act == "will" || act == "cxl" {
+        "前の依頼を指していれば、その依頼の状態（受けた・取り消し）が変わります。"
+    } else if canon.contains("th:^") {
+        "前の依頼を指していれば、その依頼の状態（済み・できなかった・止まっている）が変わることがあります。"
+    } else {
+        ""
+    }
+}
+pub fn digest_check(raw: &str) -> Result<AiDraft, String> {
+    let v = parsed(raw)?;
+    match v["ok"].as_bool() {
+        Some(false) => Ok(AiDraft { reason: clip(&v["reason"], 300), ..Default::default() }),
+        Some(true) => {
+            let list = v["utterances"].as_array().ok_or("@ai の応答を読み取れません")?;
+            if list.len() != 1 {
+                return Ok(AiDraft { reason: "1回に送る発言は1つです".into(), ..Default::default() });
+            }
+            let (u, text) = (&list[0], clip(&v["text"], 2100));
+            let reading = clip(&u["ja"], 600);
+            if reading.is_empty() || text.is_empty() {
+                return Err("@ai の応答を読み取れません".into());
+            }
+            Ok(AiDraft { ok: true, reason: String::new(), effect: effect(u["act"].as_str().unwrap_or(""), &text).into(), text, reading, warn: labels(&u["warn"]), notes: labels(&v["notes"]) })
+        }
+        None => Err("@ai の応答を読み取れません".into()),
+    }
+}
+/// 送った結果：発言の番号と、できた依頼の番号（あれば）。
+pub fn digest_posted(raw: &str) -> Result<serde_json::Value, String> {
+    let v = parsed(raw)?;
+    let n = v["message"]["n"].as_u64().ok_or("送りましたが、応答を読み取れません。「スレッドを更新」で確かめてください")?;
+    Ok(serde_json::json!({ "n": n, "task": clip(&v["task"]["id"], 40), "proposal": v["proposal"].is_object() }))
+}
+#[tauri::command]
+pub async fn ai_check(window: tauri::WebviewWindow, text: String) -> Result<AiDraft, String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || send("check", body_of("check", "", &text)?).and_then(|raw| digest_check(&raw))).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn ai_post(window: tauri::WebviewWindow, thread: String, text: String, reading: String) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let body = body_of("messages", &thread, &text)?;
+        let now = digest_check(&send("check", body_of("check", "", &text)?)?)?;
+        if !now.ok || reading.is_empty() || now.reading != reading {
+            return Err("検査の結果が、確かめたときと違います。もう一度「読みを確かめる」を押してください".to_string());
+        }
+        digest_posted(&send("messages", body)?)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 // ---- KAGARI のタスクと @ai のスレッドの結び（保存フォルダーの ai-links.json）。
 // 保存するのは番号・場所・題だけ。発言の中身は保存しない（AI への依頼文にも入れない）。
 #[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
@@ -306,7 +464,35 @@ pub fn ai_unlink(window: tauri::WebviewWindow, task: String, thread: String) -> 
 }
 #[cfg(test)]
 mod tests {
-    use super::{address, digest, digest_messages, digest_threads, linked, path_of, unlinked, AiLink, AiLinks, AiNote, AiTask};
+    use super::{address, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, linked, path_of, refusal, unlinked, AiLink, AiLinks, AiNote, AiTask};
+    #[test]
+    fn writes_only_a_checked_copy_to_an_existing_thread() {
+        assert_eq!(body_of("check", "", "  say (ac.eye)  ").unwrap(), r##"{"text":"#1 say (ac.eye)"}"##);
+        assert_eq!(body_of("messages", "57", "#3 say (ac.eye)").unwrap(), r##"{"text":"#3 say (ac.eye)","thread":57}"##);
+        for (what, thread, text) in [("check", "", "  "), ("messages", "", "say (ac.eye)"), ("messages", "5&place=all", "say (ac.eye)"), ("threads", "", "x"), ("proposals/1/approve", "", "x"), ("access", "", "x")] {
+            assert!(body_of(what, thread, text).is_err(), "{what} {thread}");
+        }
+        assert!(body_of("check", "", &"あ".repeat(1998)).is_err() && body_of("check", "", &"あ".repeat(1997)).is_ok());
+        let d = digest_check(r##"{"ok":true,"text":"#1 req @Duet (ac.eye)","utterances":[{"text":"req @Duet (ac.eye)","act":"req","ja":"Duet への依頼：確かめる。","en":"x","warn":["注意1"]}],"scenes":[{"big":1}],"notes":["置き換えた"],"roundTrip":true}"##).unwrap();
+        assert!(d.ok);
+        assert_eq!((d.text.as_str(), d.reading.as_str()), ("#1 req @Duet (ac.eye)", "Duet への依頼：確かめる。"));
+        assert_eq!((d.warn, d.notes), (vec!["注意1".to_string()], vec!["置き換えた".to_string()]));
+        assert!(d.effect.starts_with("依頼です"));
+        let no = digest_check(r#"{"ok":false,"reason":"1行目：語が読めません"}"#).unwrap();
+        assert_eq!((no.ok, no.reason.as_str()), (false, "1行目：語が読めません"));
+        let two = digest_check(r#"{"ok":true,"text":"x","utterances":[{"ja":"a"},{"ja":"b"}]}"#).unwrap();
+        assert_eq!((two.ok, two.reason.as_str()), (false, "1回に送る発言は1つです"));
+        assert!(digest_check("<html>").is_err() && digest_check(r#"{"error":"need_view"}"#).is_err() && digest_check(r#"{"ok":true,"text":"x","utterances":[{"ja":""}]}"#).is_err());
+        assert_eq!(effect("say", "#1 say (ac.eye)"), "");
+        assert!(effect("say", "#2 say (ac.halt+fit th:^1)").contains("済み"));
+        assert!(effect("will", "#2 will re:^1").contains("受けた"));
+        assert!(effect("say", "#1 def ac.x ja\"a\" en\"b\" : (ac.eye)").contains("登録の提案"));
+        assert_eq!(digest_posted(r#"{"ok":true,"message":{"n":6,"ja":"x"},"thread":{"id":57},"task":{"id":"t-261211-002","title":"秘密"},"proposal":null}"#).unwrap(), serde_json::json!({"n":6,"task":"t-261211-002","proposal":false}));
+        assert_eq!(digest_posted(r#"{"ok":true,"message":{"n":7},"task":null,"proposal":{"id":3}}"#).unwrap(), serde_json::json!({"n":7,"task":"","proposal":true}));
+        assert!(digest_posted(r#"{"ok":true}"#).is_err());
+        assert_eq!(refusal(r#"{"error":"read_only","message":"この場所は読むだけです"}"#), "この場所は読むだけです");
+        assert_eq!(refusal("<html>"), "@ai に断られました。写しと場所を確かめてください");
+    }
     const KEY: &str = "0123456789abcdef0123456789abcdef";
     const OTHER: &str = "ffffffffffffffffffffffffffffffff";
     fn link(thread: &str, title: &str) -> AiLink {
