@@ -9,7 +9,9 @@ const rows=state=>[
  taskRow({project,title:'履歴のない確認待ち',state:state.B,id:B,pinned:true}),
  taskRow({project,title:'進めている仕事',state:1,id:W}),
  taskRow({project,title:'まだの仕事',state:0,id:N})];
-writeRun(rootDir,'501','001',{request:'見積もりをまとめる',reply:'見積もりをまとめました。'});
+// 回答には、引継ぎのメモの書き方（@ai の写し＋読み）を入れておく
+const copy='#1 say (ac.halt+fit.did ag:ag.voice th:th"見積もり") !test %100',reading='読み #1：私が見積もりを終える（した）。［試して確かめた・100%］';
+writeRun(rootDir,'501','001',{request:'見積もりをまとめる',reply:'見積もりをまとめました。\n\n```ai\n'+copy+'\n```\n> '+reading+'\n\n補足：ふつうの引用は対にしない。\n\n```text\nそのまま\n```\n> ふつうの引用'});
 writeSpace(rootDir,project,rows({A:2,B:2}));
 const k=await launch(rootDir,19084);
 try{
@@ -29,6 +31,13 @@ await ev("document.querySelector('.next-action button').click()");
 await until("document.querySelector('.heading h2')?.textContent.includes('回答が届いた仕事')",'開いた仕事');
 assert.equal(await ev("document.querySelectorAll('.tasklist .task').length"),2);
 assert.equal(await ev("document.querySelector('.tasklist .task.active')?.getAttribute('aria-label')"),'回答が届いた仕事');
+// 回答の中の @ai の写しと読みは対にして出す（ふつうのコードと引用はそのまま）
+await until("!!document.querySelector('.actual .ai-pair')",'写しと読みの対');
+assert.equal(await ev("document.querySelectorAll('.actual .ai-pair').length"),1);
+assert.equal(await text('.actual .ai-pair .ai-label'),'@ai の写し');
+assert.equal((await text('.actual .ai-pair pre.ai-copy')).trim(),copy);
+assert.equal((await text('.actual .ai-pair blockquote.ai-reading')).trim(),reading);
+assert.equal(await ev("document.querySelectorAll('.actual .markdown > blockquote').length"),1);
 await click('前の表示に戻る');await until("!!document.querySelector('.next-action h2')",'ホームへ戻る');
 assert.equal(await next(),'回答が届いた仕事');
 

@@ -9,10 +9,20 @@ md.renderer.rules.image=(tokens,i)=>{
 };
 md.renderer.rules.link_open=()=>'<span class="link-text">';
 md.renderer.rules.link_close=()=>'</span>';
+// 引継ぎのメモの書き方（```ai の囲み＝@ai の写しと、すぐ下の「> 読み #n：…」）を、対にして出す。並びは書いてある通り（写しが正）。
+function pairAi(el){
+ for(const code of el.querySelectorAll('pre > code.language-ai')){
+  const pre=code.parentElement,next=pre.nextElementSibling,pair=document.createElement('section'),label=document.createElement('small');
+  pair.className='ai-pair';label.className='ai-label';label.textContent='@ai の写し';
+  pre.before(pair);pre.classList.add('ai-copy');pair.append(label,pre);
+  if(next?.tagName==='BLOCKQUOTE'&&/^\s*読み\s*#\d+/.test(next.textContent)){next.classList.add('ai-reading');pair.append(next)}
+ }
+}
 export function markdown(text,task,turn,invoke){
  const el=document.createElement('article');
  el.className='markdown';
  el.innerHTML=md.render(text);
+ pairAi(el);
  if(turn)for(const img of el.querySelectorAll('img.attachment')){
   invoke('attachment',{key:task,run:turn,file:img.dataset.file}).then(bytes=>{
    if(!img.isConnected)return;

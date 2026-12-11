@@ -137,3 +137,8 @@ header>button .ai-badge{position:absolute;top:4px;right:10px}
 .ai-news{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
 .ai-note{border:1px solid var(--line);border-radius:5px;padding:8px 10px;margin:8px 0}.ai-note p{margin:2px 0 6px}
 .ai-error{color:#8c1d18;font-weight:700}
+/* 引継ぎのメモ：@ai の写しと読みの対 */
+.ai-pair{border-left:3px solid var(--blue);padding-left:10px;margin:10px 0}
+.ai-pair .ai-label{display:block;color:var(--muted);font-size:12px}
+.ai-pair pre.ai-copy{margin:2px 0 6px;font-size:13px}
+.ai-pair blockquote.ai-reading{margin:0;padding:0;border:0;color:var(--text)}.ai-pair blockquote.ai-reading p{margin:0}
