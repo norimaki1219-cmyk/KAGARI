@@ -111,6 +111,7 @@ internal sealed partial class Desktop {
   GuardPreferences(false);
   var layout=new DockPanel{Margin=new Thickness(8)};
   var header=new DockPanel();DockPanel.SetDock(header,Dock.Top);layout.Children.Add(header);
+  var log=new Button{Content="ログを開く…",Tag="log",ToolTip="SHIRANUI ログを開く"};DockPanel.SetDock(log,Dock.Right);header.Children.Add(log);
   var update=new Button{Content="表示を更新"};DockPanel.SetDock(update,Dock.Right);header.Children.Add(update);
   var stamp=UsageText("");stamp.VerticalAlignment=VerticalAlignment.Center;header.Children.Add(stamp);
   var metrics=new System.Windows.Controls.Primitives.UniformGrid{Rows=1};

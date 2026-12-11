@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod action_summary;
+mod phase_links;
 use action_summary::Reply;
 mod ask;
 mod queue_import;
@@ -51,6 +52,15 @@ extern "system" {
     fn CreateMutexW(a: usize, o: i32, n: Ptr) -> H;
     fn GetLastError() -> u32;
 }
+fn xml(s: &str) -> String {
+    s.chars()
+        .filter(|c| *c >= ' ' || matches!(c, '\n' | '\r' | '\t'))
+        .collect::<String>()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
@@ -85,7 +95,7 @@ const REQUESTS: [&str; 5] = [
     "変更内容をレビューして",
     "不具合の原因を調べて",
 ];
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 struct TaskSession {
     id: String,
     title: String,
@@ -121,8 +131,10 @@ impl std::fmt::Display for TaskId {
         write!(f, "{:032x}", self.0)
     }
 }
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Task {
+    proposal_key: String,
+    check_agent: Option<usize>,
     completion_condition: String,
     kpi_goal: String,
     id: TaskId,
@@ -147,15 +159,23 @@ struct Task {
     legacy_department: String, // Retain the original TSV column when saving older tasks.
     docs: [String; 3],
 }
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum QueueFilter {
-    #[default]
-    All,
-    Working,
-    AiRunning,
-    Reviewing,
-}
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct QueueFilter(u8);
 
+impl QueueFilter {
+    const PENDING: Self = Self(1);
+    const WORKING: Self = Self(2);
+    const AI_RUNNING: Self = Self(4);
+    const REVIEWING: Self = Self(8);
+    const DONE: Self = Self(16);
+    const ACTIVE: Self = Self(Self::PENDING.0 | Self::WORKING.0 | Self::AI_RUNNING.0 | Self::REVIEWING.0);
+    const ALL: Self = Self(31);
+
+    fn includes(self, state: Self) -> bool { self.0 & state.0 != 0 }
+}
+impl Default for QueueFilter {
+    fn default() -> Self { Self::ALL }
+}
 #[derive(Default, Clone)]
 struct App {
     bulk_undo: Option<(usize, Vec<(usize, Task)>)>,
@@ -165,6 +185,7 @@ struct App {
     query: String,
     agent_filter: usize,
     queue_filter: QueueFilter,
+    phase_links: Vec<phase_links::Link>,
     imported_batches: std::collections::BTreeSet<String>,
     queue_receipts: Vec<queue_import::Receipt>,
     projects: Vec<String>,
@@ -331,6 +352,7 @@ fn project_root(path: &str) -> &str {
 }
 #[derive(Clone)]
 struct ProgressPoint {
+    series: u8, // 0: workflow states, 1: Do queue states, 2: goal-linked improvements
     project: String,
     millis: u64,
     counts: [usize;4],
@@ -362,14 +384,25 @@ impl App {
         use std::collections::{BTreeMap,HashMap};
         let mut latest=HashMap::new();
         for point in &self.progress_history {
-            latest.insert(point.project.as_str(),point.counts);
+            latest.insert((point.project.as_str(),point.series),point.counts);
         }
         let mut current=BTreeMap::new();
-        for path in &self.projects {current.insert(path.to_lowercase(),[0usize;4]);}
-        for task in &self.tasks {current.entry(task.project.to_lowercase()).or_default()[task.status]+=1;}
+        for path in &self.projects {
+            for series in 0..3 { current.insert((path.to_lowercase(),series),[0usize;4]); }
+        }
+        for task in &self.tasks {
+            let project=task.project.to_lowercase();
+            current.entry((project.clone(),0)).or_default()[task.status]+=1;
+            if task.status!=3 {
+                let state=ask::queue_filter(task);
+                let slot=match state { QueueFilter::PENDING=>Some(0),QueueFilter::WORKING=>Some(1),QueueFilter::AI_RUNNING=>Some(2),QueueFilter::REVIEWING=>Some(3),_=>None };
+                if let Some(i)=slot {current.entry((project.clone(),1)).or_default()[i]+=1;}
+            }
+            if !task.kpi_goal.is_empty(){current.entry((project,2)).or_default()[task.status]+=1;}
+        }
         let millis=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-        current.into_iter().filter(|(project,counts)|latest.get(project.as_str())!=Some(counts))
-            .map(|(project,counts)|ProgressPoint{project,millis,counts}).collect()
+        current.into_iter().filter(|((project,series),counts)|latest.get(&(project.as_str(),*series))!=Some(counts))
+            .map(|((project,series),counts)|ProgressPoint{project,series,millis,counts}).collect()
     }
     fn save(&mut self) -> Result<()> {
         self.save_to(&state_path()?)
@@ -379,6 +412,7 @@ impl App {
         if let Some(project)=&self.default_project {rows.push(format!("DP\t{}",escape(project)));}
         if self.pinned_projects_only { rows.push("CP\t1".into()); }
         for p in &self.pinned_projects { rows.push(format!("PP\t{}", escape(p))); }
+        rows.extend(self.phase_links.iter().map(phase_links::Link::row));
         for batch in &self.imported_batches { rows.push(format!("QI\t{}",escape(batch))); }
         for receipt in &self.queue_receipts {
             let mut fields=vec!["QR".into(),escape(&receipt.project),escape(&receipt.parent_key),receipt.existing.to_string(),receipt.failed.to_string()];
@@ -421,8 +455,10 @@ impl App {
                     .collect::<Vec<_>>()
                     .join("\t")
             ));
+            if let Some(agent)=t.check_agent { rows.push(format!("CA\t{agent}")); }
             if !t.completion_condition.is_empty() { rows.push(format!("CC\t{}", escape(&t.completion_condition))); }
             if !t.kpi_goal.is_empty() { rows.push(format!("KG\t{}", escape(&t.kpi_goal))); }
+            if !t.proposal_key.is_empty() { rows.push(format!("PK\t{}", escape(&t.proposal_key))); }
             for s in &t.other_sessions {
                 let fields=[s.agent.to_string(),s.id.clone(),s.title.clone(),s.cwd.clone(),s.history_key.clone(),s.model.clone(),s.effort.clone()];
                 rows.push(format!("S\t{}\t{}",fields.iter().map(|v|escape(v)).collect::<Vec<_>>().join("\t"),t.id));
@@ -437,7 +473,8 @@ impl App {
         let changes=self.progress_changes();
         for point in self.progress_history.iter().chain(&changes) {
             let [a,b,c,d]=point.counts;
-            rows.push(format!("H\t{}\t{}\t{a}\t{b}\t{c}\t{d}",escape(&point.project),point.millis));
+            let tag=match point.series {1=>"HD",2=>"HA",_=>"H"};
+            rows.push(format!("{tag}\t{}\t{}\t{a}\t{b}\t{c}\t{d}",escape(&point.project),point.millis));
         }
         fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
         let tmp = dest.with_extension("tmp");
@@ -479,16 +516,17 @@ impl App {
                         .draft_images.push(ask::draft_image_root()?.join(relative));
                 }
                 "V" if f.len() == 2 => a.panes = f[1].parse::<u8>().unwrap_or(0) & 31,
-                "H" if f.len()==7 => {
+                "H" | "HD" | "HA" if f.len()==7 => {
                     let mut counts=[0;4];
                     for (count,value) in counts.iter_mut().zip(&f[3..]) {*count=value.parse().map_err(|_|"進捗の件数が不正です")?;}
-                    a.progress_history.push(ProgressPoint{project:f[1].clone(),millis:f[2].parse().map_err(|_|"進捗の記録日時が不正です")?,counts});
+                    a.progress_history.push(ProgressPoint{series:match f[0].as_str() {"HD"=>1,"HA"=>2,_=>0},project:f[1].clone(),millis:f[2].parse().map_err(|_|"進捗の記録日時が不正です")?,counts});
                 }
                 "TP" if f.len()==3 => {
                     let child=f[1].parse().map_err(|_|"子タスク番号が不正です")?;
                     let parent=f[2].parse().map_err(|_|"親タスク番号が不正です")?;
                     legacy_parents.push((child,parent,number));
                 }
+                "PL" => a.phase_links.push(phase_links::Link::parse(&f)?),
                 "QI" if f.len()==2 => {a.imported_batches.insert(f[1].clone());},
                 "QR" if f.len()>=5 => a.queue_receipts.push(queue_import::Receipt{
                     project:f[1].clone(),parent_key:f[2].clone(),added:f[5..].to_vec(),
@@ -500,9 +538,13 @@ impl App {
                 "PP" if f.len() == 2 => { a.pinned_projects.insert(f[1].to_lowercase()); },
                 "P" if f.len() == 2 => a.projects.push(f[1].clone()),
                 "L" if f.len() == 2 => a.log = f[1].clone(),
+                "CA" if f.len()==2 => {let agent=f[1].parse::<usize>().ok().filter(|n|*n<2).ok_or("チェック担当が不明です")?;a.tasks.last_mut().ok_or("チェック対象がありません")?.check_agent=Some(agent);},
                 "CC" if f.len()==2 => a.tasks.last_mut().ok_or("完了条件のタスクがありません")?.completion_condition=f[1].clone(),
                 "KG" if f.len()==2 => a.tasks.last_mut().ok_or("改善タスクが見つかりません")?.kpi_goal=f[1].clone(),
+                "PK" if f.len()==2 => a.tasks.last_mut().ok_or("改善提案のタスクがありません")?.proposal_key=f[1].clone(),
                 "T" if matches!(f.len(), 11 | 12 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 22) => a.tasks.push(Task {
+                    proposal_key: String::new(),
+                    check_agent: None,
                     completion_condition: String::new(),
                     kpi_goal: String::new(),
                     id: {
@@ -702,6 +744,7 @@ impl App {
     }
     fn remove_task_row(&mut self,index:usize){
         let removed=self.tasks.remove(index);
+        self.phase_links.retain(|link|link.target!=removed.id && link.source!=Some(removed.id));
         for task in &mut self.tasks {
             if task.parent==Some(removed.id){task.parent=removed.parent;}
         }
@@ -756,15 +799,16 @@ impl App {
         });
         visible
     }
+    fn matches_queue(&self, task: &Task, state: impl FnOnce() -> QueueFilter) -> bool {
+        (self.query.is_empty() || task.title.to_lowercase().contains(&self.query))
+            && (self.queue_filter == QueueFilter::ALL || self.queue_filter.includes(state()))
+    }
     fn indices(&self) -> Vec<usize> {
         let d = today();
         self.scope()
             .into_iter()
             .filter(|&i| matches_metric(&self.tasks[i], self.metric, d))
-            .filter(|&i| {
-                self.query.is_empty() || self.tasks[i].title.to_lowercase().contains(&self.query)
-            })
-            .filter(|&i| self.queue_filter == QueueFilter::All || ask::queue_filter(&self.tasks[i]) == self.queue_filter)
+            .filter(|&i| self.matches_queue(&self.tasks[i], || ask::queue_filter(&self.tasks[i])))
             .collect()
     }
 }
@@ -1200,7 +1244,7 @@ fn run(h: H, a: &mut App, id: i32, event: usize) -> Result<()> {
             a.metric = 0;
             msg(h, 125, 0x14e, 0, 0);
             a.agent_filter = 0;
-            a.queue_filter = QueueFilter::All;
+            a.queue_filter = QueueFilter::ALL;
             a.task = a.indices().first().copied();
             refresh(h, a);
             render(h, a);
@@ -1536,10 +1580,10 @@ mod tests {
             app.projects.push(old.display().to_string());
             app.tasks.push(Task {project: old.display().to_string(), cwd: company.display().to_string(),
                 docs: [old.join("status.md").display().to_string(),String::new(),String::new()], ..Default::default()});
-            app.progress_history.push(ProgressPoint{project:old.display().to_string(),millis:1,counts:[1,0,0,0]});
+            app.progress_history.push(ProgressPoint{series:0,project:old.display().to_string(),millis:1,counts:[1,0,0,0]});
             app.resolve_migrated_paths();
             assert_eq!(app.progress_history[0].project,app.projects[0].to_lowercase());
-            assert!(app.progress_changes().is_empty());
+            assert!(app.progress_changes().iter().all(|p|p.series!=0));
             assert_eq!(Path::new(&app.projects[0]),root);
             assert_eq!(project_alias(&root),Some("chromarch"));
             let task = &app.tasks[0];
@@ -1647,5 +1691,10 @@ mod tests {
 mod task_counts;
 #[cfg(not(test))]
 mod bridge;
+mod ui_workflow;
+#[cfg(not(test))]
+use ui_workflow::{first_in_review_order, register_improvement};
 #[cfg(test)]
 mod gui_test;
+
+pub mod desktop_ops;

@@ -266,6 +266,7 @@ internal sealed partial class Desktop {
    }
    var groups=await Task.Run(()=>new[]{LoadUsage(CodexLimits),LoadUsage(ClaudeLimits)});
    if(!window.IsLoaded && core==IntPtr.Zero)return;
+   UpdateUsageProposals(groups);
    var list=At<StackPanel>("UsageRows");list.Children.Clear();
    var now=DateTime.UtcNow;
    if(manual || manualAttempt!=DateTime.MinValue && groups[1]!=null && groups[1].Any(slot=>slot.Sample>=manualAttempt && !slot.Expired(now))){

@@ -151,6 +151,11 @@ function Poll-Prompts{
   if($p.read -and $p.read.IsCompleted){
    $answer=$p.read.GetAwaiter().GetResult()
    $allow=[String]::Equals($answer,('A'+$p.summary),[StringComparison]::Ordinal)
+   $decisionLabel=if($allow){'許可'}elseif($answer -ceq ('D'+$p.summary)){'拒否'}else{'内容不一致のため拒否'}
+   try{
+    $stamp=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfffffff')
+    [IO.File]::WriteAllText((Join-Path $dir ("human-decision-"+$stamp+"-"+[guid]::NewGuid().ToString('N')+".txt")),($decisionLabel+[char]10+(Get-Date -Format 'yyyy/MM/dd HH:mm:ss')+[Environment]::NewLine+$p.summary),$utf)
+   }catch{[Console]::Error.WriteLine('承認履歴の保存に失敗しました。')}
    if($null -ne $p.decision){$p.decision.allowed=$allow}
    foreach($entry in $p.events.Values){
     if($allow -and $entry.reusable){[void]$remember.Add($entry.key)}
@@ -207,6 +212,9 @@ try{
   $line=$read.GetAwaiter().GetResult()
   if($null -eq $line){break}
   $event=$line|ConvertFrom-Json -ErrorAction SilentlyContinue
+  if($event.type -ceq 'system' -and $event.subtype -ceq 'init' -and $event.session_id -match '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'){
+   [IO.File]::WriteAllText((Join-Path $dir 'session-id.txt'),$event.session_id,$utf)
+  }
   if($event.type -ceq 'rate_limit_event'){
    # Keep one observation per window for the workspace usage pane.
    try{

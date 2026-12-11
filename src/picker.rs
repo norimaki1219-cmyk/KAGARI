@@ -114,3 +114,29 @@ pub fn image(owner: H) -> Result<Option<PathBuf>> {
         }
     }
 }
+
+
+pub(super) fn markdown(owner: H, project: &Path) -> Result<Option<PathBuf>> {
+    let filter = wide("Markdown (*.md; *.markdown)\0*.md;*.markdown\0");
+    let title = wide("一時プレビューするMarkdownを選択");
+    let initial = wide(&project.to_string_lossy());
+    let mut path = vec![0u16; 32768];
+    let mut dialog = OpenFileName {
+        size: std::mem::size_of::<OpenFileName>() as u32,
+        owner,
+        filter: filter.as_ptr(),
+        title: title.as_ptr(),
+        initial_dir: initial.as_ptr(),
+        file: path.as_mut_ptr(),
+        capacity: path.len() as u32,
+        // Existing file and path; no change to the working directory.
+        flags: 0x1000 | 0x800 | 0x8,
+        ..Default::default()
+    };
+    if unsafe { GetOpenFileNameW(&mut dialog) } != 0 {
+        Ok(Some(PathBuf::from(value(&path))))
+    } else {
+        let code = unsafe { CommDlgExtendedError() };
+        if code == 0 { Ok(None) } else { Err(format!("資料の選択に失敗しました ({code})")) }
+    }
+}

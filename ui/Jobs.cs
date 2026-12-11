@@ -117,9 +117,20 @@ internal sealed partial class Desktop {
  void ShowJobs(){
   ShowWorkspace();
   At<Grid>("Workspace").Visibility=Visibility.Collapsed;
-  foreach(var button in At<StackPanel>("Rail").Children.OfType<Button>())Selector.SetIsSelected(button,button==jobsButton);
+  foreach(var button in At<Panel>("Rail").Children.OfType<Button>())Selector.SetIsSelected(button,button==jobsButton);
   At<Border>("Jobs").Visibility=Visibility.Visible;
   if(!jobsReady){jobsReady=true;InitJobs();}
+ }
+ static string JobsEmptyMessage(int total,bool hasSources,bool busy,bool unreadable,string phase,string dots){
+  if(unreadable)return "保存した案件一覧を読み込めませんでした。読み直してください。";
+  if(total>0)return "条件に一致する案件は0件です。「条件を解除」で全案件に戻れます。";
+  if(busy)return "巡回中です。取得できた案件から一覧に表示します。";
+  if(!hasSources)return "巡回先が未登録です。「巡回設定」でURLを登録してください。";
+  if(phase=="失敗" || phase=="部分失敗" || phase=="中断" || dots=="失敗" || dots=="タイムアウト" || (dots??"").StartsWith("中断",StringComparison.Ordinal))
+   return "巡回が完了していないため、0件とは判断できません。「今すぐ巡回」で再確認してください。";
+  if(phase=="完了" && (dots??"").StartsWith("受信（",StringComparison.Ordinal))
+   return "巡回は完了しました。取得した案件は0件です。";
+  return "結果はまだ確認できていません。「今すぐ巡回」で取得してください。";
  }
  async void InitJobs(){
   var sources=At<TextBox>("JobsSources");var time=At<TextBox>("JobsTime");
@@ -140,6 +151,8 @@ internal sealed partial class Desktop {
   var body=At<ScrollViewer>("JobsDetailScroll");
   var save=At<Button>("JobsSave");var run=At<Button>("JobsNow");
   var rows=new List<NewsItem>();int mode=0;bool drawing=false,hasSources=false,closed=false;
+  bool feedUnreadable=false,patrolBusy=false;
+  string publicPhase="",dotsPhase="";
   System.Diagnostics.Process launch=null;
   GridLength left=new GridLength(68,GridUnitType.Star),right=new GridLength(32,GridUnitType.Star);
   Action layout=()=>{
@@ -167,6 +180,14 @@ internal sealed partial class Desktop {
   pay.ItemsSource=new[]{"報酬形態","固定","月額","時給","見積り","未取得"};pay.SelectedIndex=0;
   work.Items.Add("稼働条件");work.SelectedIndex=0;
   order.ItemsSource=new[]{"収集日順","案件名順","掲載サイト順"};order.SelectedIndex=0;
+  Action paintEmpty=()=>{
+   var empty=At<TextBlock>("JobsEmpty");
+   bool none=list.Items.Count==0;
+   string hint=JobsEmptyMessage(rows.Count,hasSources,patrolBusy,feedUnreadable,publicPhase,dotsPhase);
+   bool completed=publicPhase=="完了" && (dotsPhase??"").StartsWith("受信（",StringComparison.Ordinal);
+   count.Text=none&&rows.Count==0&&(!completed||feedUnreadable||patrolBusy)?"件数未確認":list.Items.Count+" 件";
+   empty.Text=hint;empty.Visibility=Visible(none);
+  };
   Action filter=()=>{
    if(drawing)return;
    var words=search.Text.Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
@@ -178,14 +199,13 @@ internal sealed partial class Desktop {
     string text=String.Join(" ",job.title,job.DisplayJobBody,job.significance,job.JobSite,job.source,job.collected);
     return words.All(word=>text.IndexOf(word,StringComparison.OrdinalIgnoreCase)>=0);
    };
-   count.Text=list.Items.Count+" 件";
+
    int[] totals={rows.Count,rows.Count(j=>j.IsNewJob),rows.Count(j=>j.IsJobPinned),rows.Count(j=>!j.JobReviewed)};
    for(int n=0;n<buttons.Length;n++){
     counts[n].Text=totals[n].ToString();
     buttons[n].Background=Color(n==mode?"#096C65":"#FFFFFF");buttons[n].Foreground=Color(n==mode?"#FFFFFF":"#202B35");
    }
-   var empty=At<TextBlock>("JobsEmpty");empty.Text=rows.Count==0?"収集した案件はまだありません。":"条件に一致する案件がありません。";
-   empty.Visibility=Visible(list.Items.Count==0);
+   paintEmpty();
   };
   Action sort=()=>{
    using(list.Items.DeferRefresh()){
@@ -257,6 +277,7 @@ internal sealed partial class Desktop {
    if(!busy && dots=="返信待ち")dots="中断・再確認可";
    At<TextBlock>("JobsPublic").Text="公開巡回　"+phase+(patrol==null?"":"　登録 "+patrol.targets+" URL ／ 確認 "+patrol.checkedCount+" ／ 取得 "+patrol.items+"件");
    At<TextBlock>("JobsDots").Text="Dots　"+dots;
+   publicPhase=phase;dotsPhase=dots;patrolBusy=busy;feedUnreadable=false;paintEmpty();
    At<TextBlock>("JobsSitesReport").Text=patrol==null?"サイト別の記録は次の巡回から表示します。":"更新 "+patrol.updated+"（日本時間）\n"+String.Join("\n",patrol.details??new string[0]);
    if(!busy && patrol!=null && (patrol.publicPhase=="実行中" || patrol.dotsPhase=="返信待ち"))status.Text="巡回は中断されました。「今すぐ巡回」で再確認できます。";
    layout();
@@ -274,7 +295,7 @@ internal sealed partial class Desktop {
   };
   filter();
   try{
-   var initial=LoadFeed(jobsFile);
+   NewsState initial;try{initial=LoadFeed(jobsFile);}catch{feedUnreadable=true;paintEmpty();throw;}
    sources.Text=String.Join(Environment.NewLine,initial.sources);settings.IsExpanded=initial.sources.Length==0;
    hasSources=initial.sources.Length>0;run.IsEnabled=hasSources;
    status.Text=run.IsEnabled?"巡回結果がここに表示されます。":"巡回先の求人サイトを登録してください。";
@@ -303,7 +324,7 @@ internal sealed partial class Desktop {
     }catch(Exception ex){button.SetCurrentValue(ToggleButton.IsCheckedProperty,job.IsJobPinned);status.Text=ex.Message;}
    }));
    var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};
-   timer.Tick+=delegate{if(panes.IsVisible)try{refresh();}catch(IOException){}};
+   timer.Tick+=delegate{if(panes.IsVisible)try{refresh();}catch(IOException){feedUnreadable=true;paintEmpty();status.Text=rows.Count>0?"一覧を更新できません。前回の案件を表示しています。":"保存した案件一覧を読み込めませんでした。";}};
    timer.Start();window.Closed+=delegate{timer.Stop();};
    list.AddHandler(Hyperlink.RequestNavigateEvent,new RequestNavigateEventHandler(delegate(object sender,RequestNavigateEventArgs e){
     e.Handled=true;try{System.Diagnostics.Process.Start(NewsUrl(e.Uri.AbsoluteUri));}catch(Exception ex){status.Text=ex.Message;}

@@ -195,6 +195,7 @@ pub fn row(h: H, i: usize, fields: [&str; 5], status: usize, selected: bool) {
 }
 #[derive(Default)]
 pub(super) struct Layout {
+    pub(super) inline_actions:bool,
     pub(super) log_expanded: bool,
     pub(super) detail_view: bool,
     pub(super) settings_open: bool,
@@ -244,7 +245,7 @@ pub(super) fn capture(h: H) -> Self {
         let show=|id,on|unsafe{ShowWindow(GetDlgItem(h,id),if on{5}else{0})};
         let compact=now.r*96 < unsafe{GetDpiForWindow(h)} as i32*1100;
         let top=sy(if self.log_expanded{60}else{31});
-        place(447,10,sy(8),286,sy(16)); place(448,300,sy(5),97,sy(20)); place(416,401,sy(5),97,sy(20));
+        place(447,10,sy(8),286,sy(16)); place(454,300,sy(5),97,sy(20)); place(416,401,sy(5),97,sy(20));
         place(433,10,sy(28),488,sy(29));
         place(450,10,top,104,sy(18));
         set(h,450,if self.settings_open{"設定を閉じる"}else{"タスク設定"});
@@ -282,7 +283,12 @@ pub(super) fn capture(h: H) -> Self {
     pub(super) fn resize_task(&self, h: H, document: bool) {
         let mut now = Rect::default();
         unsafe { GetClientRect(h, &mut now); }
-        if self.detail_view && !document {self.detail_layout(h,now);return;}
+        if self.detail_view && !document {self.detail_layout(h,now);self.place_inline_actions(h,now);return;}
+        if self.inline_actions && !document{
+            self.progress_layout(h,now);
+            self.place_inline_actions(h,now);
+            return;
+        }
         let dx = now.r - self.base.r;
         let dy = now.b - self.base.b;
         let split = dy * 2 / 3;
@@ -296,7 +302,10 @@ pub(super) fn capture(h: H) -> Self {
             let id = unsafe { GetDlgCtrlID(child) };
             let (x, y, width, height) = if document {
                 let sidebar=dx/4;
-                match id {120=>(sidebar,0,dx-sidebar,dy), 672=>(0,0,sidebar,dy), 2=>(dx,dy,0,0), _=>continue}
+                match id {
+                    120=>(sidebar,0,dx-sidebar,dy), 672=>(0,0,sidebar,dy),
+                    670|673=>(0,0,dx,0), 2|680|682|687=>(dx,dy,0,0), _=>continue
+                }
             } else {
                 match id {
                     414 | 440 => (0,-log_space,dx,split+log_space),
@@ -311,7 +320,7 @@ pub(super) fn capture(h: H) -> Self {
                     684 => (dx/3,split+(dy-split)/2,dx-dx/3,dy-split-(dy-split)/2),
                     403 => (0,split,dx,dy-split-preview_height),
                     444 => (0,dy,dx,0),
-                    416 | 448 => (dx,0,0,0),
+                    416 | 454 => (dx,0,0,0),
                     447 => (0,0,dx,0),
                     433 | 415 | 111 | 408 | 109 => (0,0,dx,0),
                     409 => (0,0,dx/2,dy),
@@ -328,6 +337,86 @@ pub(super) fn capture(h: H) -> Self {
                 let hosted=unsafe{GetWindow(child,5)};
                 if hosted!=0 {let (w,h)=client_size(child); unsafe{MoveWindow(hosted,0,0,w,h,1);}}
             }
+        }
+        if !document {self.place_inline_actions(h,now);}
+    }
+    fn progress_layout(&self,h:H,now:Rect){
+        let dpi=unsafe{GetDpiForWindow(h)}.max(96) as i32;
+        let px=|n:i32|(n*dpi+48)/96;
+        let put=|id,x,y,w:i32,height:i32|unsafe{MoveWindow(GetDlgItem(h,id),x,y,w.max(1),height.max(1),1)};
+        let left=px(10);
+        let width=now.r-2*left;
+        let gap=px(4);
+        let label=px(24);
+        let footer=now.b-px(60);
+        put(459,left,now.b-px(22),width,px(22));
+        let log_height=if self.log_expanded{px(46)}else{0};
+        let preview_height=if has_preview(h){px(48)}else{0};
+        put(447,left,px(5),width-px(112),px(30));
+        put(433,left,px(38),width,log_height);
+        let heading=px(38)+log_height;
+        let answer=heading+label;
+        let end=footer-gap-preview_height;
+        let show_choices=unsafe {GetWindowLongW(GetDlgItem(h,460),-16)} & 0x10000000 != 0;
+        let answering=unsafe{GetWindowLongW(GetDlgItem(h,688),-16)} & 0x10000000 != 0;
+        let has_questions=unsafe{GetWindowLongW(GetDlgItem(h,439),-16)} & 0x10000000 != 0;
+        let row=if end-answer>=px(300){px(40)}else{px(28)};
+        let action_header=if show_choices && has_questions {px(32)} else {0};
+        let recommend=if show_choices {action_header+3*row+gap} else {0};
+        let available=(end-answer-label-recommend-gap).max(2);
+        let answer_height=if answering {available/4} else {available*3/5};
+        let suggestions=answer+answer_height+gap;
+        put(460,left,suggestions,px(86),row);
+        for i in 0..3 {put(461+i,left+px(86),suggestions+action_header+i*row,width-px(86),row-1);}
+        let request_label=suggestions+recommend;
+        let request=request_label+label;
+        put(420,left,heading,width,label);
+        put(441,left,heading,width-px(215),label);
+        put(442,now.r-left-px(208),heading,px(125),label);
+        put(443,now.r-left-px(80),heading,px(80),label);
+        for id in [414,440]{put(id,left,answer,width,answer_height);}
+        put(421,left,request_label,width-px(158),label);
+        if show_choices && has_questions {
+            put(439,left+px(86),suggestions,px(196).min(width-px(86)),action_header-gap);
+        } else {put(439,now.r-left-px(160),request_label,px(160),label);}
+        put(403,left,request,width,end-request);
+        // Decision questions share the request area while their form is active.
+        let multiple=msg(h,681,0x18b,0,0)>1;
+        let has_options=msg(h,683,0x18b,0,0)>0;
+        if answering {
+            for (id,visible) in [(681,multiple),(683,has_options),(685,has_options)] {
+                unsafe{ShowWindow(GetDlgItem(h,id),if visible{5}else{0});}
+            }
+        }
+        let list_width=if multiple {width/4} else {0};
+        let field=if multiple {left+list_width+gap} else {left};
+        let field_width=width-(field-left);
+        let title_height=((end-request)/4).clamp(px(28),px(74));
+        let options_top=request+title_height+gap;
+        let options_height=if has_options {(end-options_top-2*label).max(2)/2+label} else {0};
+        put(688,field,request,field_width,title_height);
+        put(681,left,request,list_width,end-request);
+        put(685,field,options_top,field_width,label);
+        put(683,field,options_top+label,field_width,options_height-label);
+        let input_top=options_top+options_height;
+        put(686,field,input_top,field_width,label);
+        put(684,field,input_top+label,field_width,end-input_top-label);
+        put(444,left,end,width,preview_height);
+        if preview_height>0{
+            let preview=unsafe{GetWindow(GetDlgItem(h,444),5)};
+            unsafe{MoveWindow(preview,0,0,width,preview_height,1);}
+        }
+        let status_width=width-px(184);
+        put(413,left,footer,status_width/2,px(32));
+        put(434,left+status_width/2,footer,status_width/2,px(32));
+        put(445,now.r-left-px(172),footer,px(100),px(30));
+    }
+    fn place_inline_actions(&self,h:H,now:Rect){
+        if !self.inline_actions{return;}
+        let scale=|v:i32|(v*unsafe{GetDpiForWindow(h)}.max(96) as i32+48)/96;
+        let side=scale(30);let gap=scale(5);let right=now.r-scale(12);
+        for (id,pos,top) in [(437,2,true),(416,1,true),(454,0,true),(114,1,false),(404,0,false)]{
+            unsafe{MoveWindow(GetDlgItem(h,id),right-side-pos*(side+gap),if top{scale(5)}else{now.b-side-scale(if self.detail_view {6} else {28})},side,side,1);}
         }
     }
 }
@@ -547,6 +636,18 @@ extern "system" {
     fn DestroyMenu(menu: H) -> i32;
     fn AppendMenuW(menu: H, flags: u32, id: usize, title: Ptr) -> i32;
     fn TrackPopupMenu(menu: H, flags: u32, x: i32, y: i32, z: i32, owner: H, rect: usize) -> i32;
+}
+pub(super) fn task_actions_menu(h:H,commands:&[(usize,&str)])->Option<i32>{
+    unsafe {
+        let menu=CreatePopupMenu();
+        if menu==0{return None;}
+        for &(id,title) in commands {AppendMenuW(menu,0,id,wide(title).as_ptr());}
+        let mut rect=Rect::default();
+        GetWindowRect(GetDlgItem(h,454),&mut rect);
+        let chosen=TrackPopupMenu(menu,0x102,rect.x,rect.b,0,h,0);
+        DestroyMenu(menu);
+        (chosen!=0).then_some(chosen)
+    }
 }
 pub fn layout_menu(h: H, flags: u8) -> Option<i32> {
     unsafe {

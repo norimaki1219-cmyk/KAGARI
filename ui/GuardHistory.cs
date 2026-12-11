@@ -74,7 +74,7 @@ internal sealed partial class Desktop {
   HideCulture();
   if(!workspaceMinimumWidth.HasValue)workspaceMinimumWidth=window.MinWidth;
   window.MinWidth=Math.Min(workspaceMinimumWidth.Value,640);
-  foreach(var b in At<StackPanel>("Rail").Children.OfType<Button>())
+  foreach(var b in At<Panel>("Rail").Children.OfType<Button>())
    System.Windows.Controls.Primitives.Selector.SetIsSelected(b,b==guardButton);
   At<Grid>("Workspace").Visibility=Visibility.Collapsed;
   At<Border>("Analytics").Visibility=Visibility.Collapsed;

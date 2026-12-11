@@ -1,3 +1,24 @@
+# Store the agent's report alongside this specific request. Keep the original reply
+# available even if an older agent omits the block or returns an invalid one.
+$materialsBlock=[regex]::Match($reply,'(?ms)^\x60{3}kagari-materials[^\S\r\n]*\r?\n(.*?)^\x60{3}[^\S\r\n]*\r?$')
+if($materialsBlock.Success){
+ try{
+  $record=ConvertFrom-Json -InputObject $materialsBlock.Groups[1].Value -ErrorAction Stop
+  foreach($field in 'log','result'){
+   if($record.$field -isnot [string] -or [string]::IsNullOrWhiteSpace($record.$field)){throw "missing $field"}
+  }
+  foreach($field in 'skills','inputs','outputs'){
+   if($record.$field -isnot [array]){throw "missing $field"}
+   foreach($item in $record.$field){if($item -isnot [string]){throw "invalid $field"}}
+  }
+  $recordPath=Join-Path $dir 'task-materials.json'
+  $recordTemp=Join-Path $dir ('materials-'+[guid]::NewGuid().ToString('N')+'.tmp')
+  [IO.File]::WriteAllText($recordTemp,($record|Select-Object log,result,skills,inputs,outputs|ConvertTo-Json -Depth 4),$utf)
+  [IO.File]::Move($recordTemp,$recordPath)
+  $reply=$reply.Remove($materialsBlock.Index,$materialsBlock.Length).Trim()
+  if(!$reply){$reply=$record.result}
+ }catch{Write-Verbose $_.Exception.Message}
+}
 $queueBlock=[regex]::Match($reply,'(?ms)^```kagari-queue[^\S\r\n]*\r?\n(.*?)^\x60{3}[^\S\r\n]*\r?$')
 if($queueBlock.Success){
  $parsed=ConvertFrom-Json -InputObject $queueBlock.Groups[1].Value -ErrorAction Stop

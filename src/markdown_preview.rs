@@ -6,6 +6,7 @@ pub(super) struct Preview {
     visible: String,
     offset: i32,
     has_tables: bool,
+    first_table: Vec<Vec<String>>,
     headings: Vec<(usize, String)>,
     pub links: Vec<(i32, i32, String)>,
 }
@@ -196,6 +197,7 @@ impl Preview {
                     }
                     out.has_tables = true;
                     out.table(&rows, width);
+                    if out.first_table.is_empty() && rows.len()>1 {out.first_table=rows;}
                     first = true;
                     continue;
                 }
@@ -250,6 +252,45 @@ impl Preview {
             }
         });
         out
+    }
+
+    pub fn show_overview(h:H,id:i32,source:&str,overview:&mut action_summary::Overview) -> Vec<(i32,i32,String)> {
+        let width=native::document_width(h,id);
+        let authored=Self::document(source,width).first_table;
+        let mut out=Self::document("",width);
+        out.rtf.pop();
+        out.has_tables=true;
+        let has_authored=!authored.is_empty();
+        if !has_authored {
+            let mut rows=vec![vec!["項目".into(),"内容".into()]];
+            rows.extend(overview.rows.iter().cloned());
+            out.table(&rows,width);
+        } else {out.table(&authored,width);}
+        for (index,row) in overview.rows.iter().enumerate(){
+            out.rtf.push_str(r"\pard ");
+            out.text(&row[0]);
+            if has_authored {
+                out.text("　");
+                out.text(&row[1]);
+            }
+            out.text("　");
+            let start=out.offset;
+            out.text("全文を読む");
+            out.links.push((start,out.offset,format!("\0{index}")));
+            out.rtf.push_str(r"\par ");
+            out.visible.push('\n');
+            out.offset+=1;
+        }
+        out.rtf.push('}');
+        for link in &mut overview.links {link.0=0;link.1=0;}
+        let mapped=out.show_answer(h,id);
+        let mut ordinary=Vec::new();
+        for (a,b,target) in mapped {
+            if let Some(index)=target.strip_prefix('\0').and_then(|v|v.parse::<usize>().ok()){
+                if let Some(link)=overview.links.get_mut(index){link.0=a;link.1=b;}
+            } else {ordinary.push((a,b,target));}
+        }
+        ordinary
     }
 
     pub fn show_answer(mut self, h: H, id: i32) -> Vec<(i32, i32, String)> {

@@ -7,7 +7,8 @@ pub struct Reply {
 
 #[derive(Default)]
 pub(super) struct Overview {
-    pub text: String,
+    pub rows: Vec<Vec<String>>,
+    pub pending: Vec<String>,
     // Summary and original ranges use Rich Edit UTF-16 paragraph positions.
     pub links: Vec<(i32, i32, (i32, i32))>,
 }
@@ -15,6 +16,8 @@ pub(super) struct Overview {
 pub(super) fn overview(text: &str, questions: &[super::decisions::Question], answered: &[bool]) -> Overview {
     let mut groups: [Vec<_>;5] = Default::default();
     let mut explicit_steps = Vec::new();
+    let mut outstanding = Vec::new();
+    let mut in_outstanding = false;
     let mut in_next_steps = false;
     let mut section = None;
     let mut fence = None;
@@ -46,10 +49,12 @@ pub(super) fn overview(text: &str, questions: &[super::decisions::Question], ans
             "検証結果" | "確認結果" | "今回の確認・検証" | "今回の実施内容・検証結果" => Some(3),
             "警告" | "注意点" | "残件と理由" => Some(4),
             "次の依頼" | "次のアクション" | "次のステップ" | "残作業" | "次にすること" | "Next steps" => Some(2),
+            "未決事項" | "保留事項" | "残件" => Some(4),
             _ => None,
         };
         if category.is_some() || trim.starts_with('#') || matches!(heading,"利用者が決めること"|"決めること") || (trim.starts_with("**") && trim.ends_with("**")) {
             in_next_steps = matches!(heading,"次にすること" | "次のアクション" | "次のステップ" | "Next steps");
+            in_outstanding = matches!(heading,"未決事項" | "保留事項" | "残件" | "残件と理由");
             section = category;
             continue;
         }
@@ -61,32 +66,22 @@ pub(super) fn overview(text: &str, questions: &[super::decisions::Question], ans
             else if item.starts_with("次は") || item.starts_with("次に") || item.ends_with("してください。") { Some(2) }
             else { None };
         if let Some(group) = group {
+            if in_outstanding && group == 4 { outstanding.push((item.to_owned(), source)); }
             if in_next_steps && group == 2 { explicit_steps.push((item.to_owned(), source)); }
             else { groups[group].push((item.to_owned(), source)); }
         }
     }
     if !explicit_steps.is_empty() { groups[2] = explicit_steps; }
     let mut overview = Overview::default();
-    let mut at = 0;
     let [done,questions,next,verified,warnings] = groups;
+    overview.pending.extend(questions.iter().filter(|(label,_)| label.starts_with("【未回答】"))
+        .chain(outstanding.iter()).chain(next.iter()).map(|(label,_)| label.clone()));
     for (heading,items) in [("完了事項",done),("検証結果",verified),("注意点・残件",warnings),("利用者が決めること",questions),("次にすること",next)] {
-        if items.is_empty() && matches!(heading,"検証結果"|"注意点・残件"){continue;}
-        overview.text.push_str(heading);
-        overview.text.push('\n');
-        at += heading.encode_utf16().count() as i32 + 1;
-        if items.is_empty() {
-            overview.text.push_str("記載なし\n");
-            at += "記載なし\n".encode_utf16().count() as i32;
+        if items.is_empty(){continue;}
+        for (label,source) in items {
+            overview.rows.push(vec![heading.into(),label]);
+            overview.links.push((0,0,source));
         }
-        for (label, source) in items {
-            let end = at + label.encode_utf16().count() as i32;
-            overview.links.push((at, end, source));
-            overview.text.push_str(&label);
-            overview.text.push('\n');
-            at = end + 1;
-        }
-        overview.text.push('\n');
-        at += 1;
     }
     overview
 }

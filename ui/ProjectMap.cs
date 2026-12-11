@@ -358,8 +358,7 @@ internal sealed partial class Desktop {
   }catch(IOException error){view.Content=PreviewLabel(error.Message);}catch(UnauthorizedAccessException error){view.Content=PreviewLabel(error.Message);}
   view.ScrollToTop();
  }
- void ShowProjectMap(string path,int index){
-  var dialog=new Window{Title=ProjectName(path)+" の関連図",Owner=window,Width=1160,Height=680,MinWidth=680,MinHeight=390,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+ FrameworkElement BuildProjectMap(ProjectGraphWindow dialog,string path,int index){
   var panel=new DockPanel{Margin=new Thickness(16)};
   var picker=new ComboBox{Margin=new Thickness(0,0,0,12),MaxDropDownHeight=360};
   DockPanel.SetDock(picker,Dock.Top);panel.Children.Add(picker);
@@ -389,7 +388,7 @@ internal sealed partial class Desktop {
   var split=new Grid();
   split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(3,GridUnitType.Star)});
   split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star),MinWidth=190,MaxWidth=330});
-  Grid.SetColumn(inspector,1);split.Children.Add(scroll);split.Children.Add(inspector);panel.Children.Add(split);dialog.Content=panel;
+  Grid.SetColumn(inspector,1);split.Children.Add(scroll);split.Children.Add(inspector);panel.Children.Add(split);
   related.SelectionChanged+=(s,e)=>{var choice=related.SelectedItem as ComboBoxItem;if(choice!=null)picker.SelectedItem=choice.Tag;};
   WholeMapView whole=null;bool overview=true,autoFit=false;double zoom=1;
   var tools=new StackPanel{Orientation=Orientation.Horizontal};
@@ -465,7 +464,9 @@ internal sealed partial class Desktop {
    open.Visibility=Visibility.Visible;
   };
   back.Click+=(s,e)=>{if(history.Count==0)return;returning=true;try{picker.SelectedItem=history.Pop();}finally{returning=false;}};
-  open.Click+=(s,e)=>{var n=picker.SelectedItem as MapNode;if(n==null)return;dialog.Close();
+  open.Click+=(s,e)=>{var n=picker.SelectedItem as MapNode;if(n==null)return;
+   if(n.Kind=="Markdown" && (index<0 || !(sections.SelectedItem is MapLocation))){dialog.OpenDocument(n.Path);return;}
+   dialog.Close();
    if((flags&8)!=0 && !Run(197))return;
    string full=Path.Combine(path,n.Path);
    var mark=sections.SelectedItem as MapLocation;
@@ -476,14 +477,17 @@ internal sealed partial class Desktop {
      var item=(ListBoxItem)list.Items[pos];var heading=item.Content as TextBlock;
      if(heading!=null && heading.Text==mark.Title){list.SelectedItem=item;list.ScrollIntoView(item);return;}
     }
+    return;
    }
    FileSystemInfo entry=n.Kind=="フォルダー" || n.Kind=="プロジェクト"?(FileSystemInfo)new DirectoryInfo(full):new FileInfo(full);
    if(mark==null){PreviewExplorerEntry(entry);return;}
    ShowMapSourceLine(full,mark.Line);
   };
-  dialog.Loaded+=async(s,e)=>{
+  bool started=false;
+  panel.Loaded+=async(s,e)=>{
+   if(started)return;started=true;
    try{
-    var snapshot=XElement.Parse(Marshal.PtrToStringUni(kagari_action(core,745,index,"")));
+    var snapshot=index<0?new XElement("tasks"):ReadDocumentTasks(path);
     if(snapshot.Name=="error")throw new InvalidOperationException(snapshot.Value);
     var map=await Task.Run(()=>{var result=ProjectMap.Read(path,cancel.Token);result.AddTasks(path,snapshot);return result;});
     if(cancel.IsCancellationRequested)return;
@@ -498,6 +502,6 @@ internal sealed partial class Desktop {
    }catch(OperationCanceledException){}catch(Exception ex){if(!cancel.IsCancellationRequested)status.Text="読み込みに失敗しました　"+ex.Message;}
 
   };
-  dialog.ShowDialog();
+  return panel;
  }
 }

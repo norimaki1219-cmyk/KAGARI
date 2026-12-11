@@ -25,6 +25,9 @@ internal sealed partial class Desktop {
   [DataMember(Name="name")] public string Name;
   [DataMember(Name="department")] public string Department;
   [DataMember(Name="agent")] public string Agent;
+  [DataMember(Name="current_action")] public string Action;
+  [DataMember(Name="issue")] public string Issue;
+  [DataMember(Name="next_step")] public string Next;
   [DataMember(Name="status",IsRequired=true)] public string Status;
  }
  [DataContract] sealed class KpiRow {
@@ -47,6 +50,7 @@ internal sealed partial class Desktop {
   [DataMember] public string CheckDate;
  }
  [DataContract] sealed class KpiSnapshot {
+  [DataMember(EmitDefaultValue=false)] public List<ReviewRequest> Reviews=new List<ReviewRequest>();
   [DataMember] public KpiRow All=new KpiRow();
   [DataMember] public Dictionary<string,KpiRow> Projects=new Dictionary<string,KpiRow>();
   [DataMember] public Dictionary<string,KpiRow> Agents=new Dictionary<string,KpiRow>();
@@ -69,11 +73,69 @@ internal sealed partial class Desktop {
    }
    string agent=item.Agent;
    switch(agent){case "claude_code":agent="Claude（このPC）";break;case "dots":agent="Dots";break;case "muse":agent="Muse";break;}
-   All.Count(item.Status);Count(Projects,project,item.Status);Count(Agents,String.IsNullOrEmpty(agent)?"未設定":agent,item.Status);
+   if(String.IsNullOrWhiteSpace(agent))agent="未設定";
+   All.Count(item.Status);Count(Projects,project,item.Status);Count(Agents,agent,item.Status);
+   if(item.Status=="waiting")Reviews.Add(new ReviewRequest{Agent=agent,Project=project,Name=item.Name,Id=item.Id,
+    Detail=String.Join("\n",new[]{item.Action,item.Issue,item.Next}.Where(s=>!String.IsNullOrWhiteSpace(s)).Distinct())});
   }
  }
- Button analyticsButton;
+ [DataContract] sealed class ReviewRequest {
+  [DataMember] public string Agent,Project,Name,Id,Detail;
+ }
+ void ReviewProjectResults(Button button,ReviewRequest review){
+  var menu=new ContextMenu{PlacementTarget=button};
+  var roots=data==null?new string[0]:DocumentRoots();
+  var matches=roots.Where(root=>new[]{review.Name,review.Project,review.Id}.Any(name=>
+   DocComparer.Equals(name,ProjectName(root)) || DocComparer.Equals(name,Path.GetFileName(root)))).ToArray();
+  Action<MenuItem,string> populate=(parent,root)=>{
+   parent.Items.Clear();
+   try{
+    var snapshot=ReadDocumentTasks(root);
+    if(snapshot.Name=="error")throw new IOException(snapshot.Value);
+    foreach(var task in snapshot.Elements("task").OrderByDescending(t=>Value(t,"state")=="2").ThenBy(t=>Value(t,"title"))){
+     string key=Value(task,"key");
+     var item=new MenuItem{Header=Value(task,"title")};
+     item.Click+=(s,e)=>{if(Run(746,0,key)){OpenWorkView(false);ShowTaskResourceTab(null);Run(177);}};
+     parent.Items.Add(item);
+    }
+    if(parent.Items.Count==0)parent.Items.Add(new MenuItem{Header="登録タスクはありません",IsEnabled=false});
+   }catch(Exception ex){parent.Items.Add(new MenuItem{Header=ex.Message,IsEnabled=false});}
+  };
+  foreach(string root in (matches.Length>0?matches:roots)){
+   var project=new MenuItem{Header=ProjectName(root),ToolTip=root};
+   project.Items.Add(new MenuItem());
+   project.SubmenuOpened+=(s,e)=>{if(e.OriginalSource==project)populate(project,root);};
+   menu.Items.Add(project);
+  }
+  if(menu.Items.Count==0)AddDocumentItem(menu,"登録プロジェクトはありません",null);
+  button.ContextMenu=menu;menu.IsOpen=true;
+ }
+ void RenderReviews(KpiSnapshot point){
+  var panel=At<StackPanel>("KpiReviews");panel.Children.Clear();
+  if(point==null || point.Reviews==null || point.Reviews.Count==0){
+   MaterialText(panel,point==null?"確認依頼は未取得です。":point.All.Waiting==0?"この時点の確認待ちは0件です。":
+    "この時点は集計のみです。最新の集計に切り替えて更新してください。");
+   return;
+  }
+  foreach(var group in point.Reviews.GroupBy(r=>r.Agent).OrderBy(g=>g.Key)){
+   var heading=Label(group.Key+"　"+group.Count()+"件",17);heading.FontWeight=FontWeights.SemiBold;panel.Children.Add(heading);
+   foreach(var row in group.OrderBy(r=>r.Project).ThenBy(r=>r.Name)){
+    var body=new StackPanel{Margin=new Thickness(12,4,0,12)};
+    MaterialText(body,row.Project+" › "+(String.IsNullOrWhiteSpace(row.Name)?row.Id:row.Name));
+    MaterialText(body,row.Detail);
+    foreach(string address in Regex.Matches(row.Detail??"",ResourceUrlPattern).Cast<Match>().Select(m=>m.Value).Distinct()){
+     Uri uri;
+     if(Uri.TryCreate(address,UriKind.Absolute,out uri) && (uri.Scheme=="http" || uri.Scheme=="https"))
+      ArtifactButton(body,address,()=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri){UseShellExecute=true}));
+    }
+    var results=new Button{Content="プロジェクトのタスク結果を開く",HorizontalAlignment=HorizontalAlignment.Left};
+    results.Click+=(s,e)=>ReviewProjectResults(results,row);body.Children.Add(results);panel.Children.Add(body);
+   }
+  }
+ }
+ const string ResourceUrlPattern=@"https?://[^\s<>""「」『』【】、。()（）]+";
  KpiSnapshot analyticsData;
+ KpiSnapshot previousAnalyticsData;
  bool updatingAnalytics;
  static readonly HttpClient metricsClient=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(15)};
  static string SavedAnalyticsKey(){
@@ -86,7 +148,15 @@ internal sealed partial class Desktop {
   try{return Encoding.Unicode.GetString(plain);}finally{Array.Clear(plain,0,plain.Length);}
  }
  void InitAnalytics(){
+  At<Button>("CheckPortfolio").Click+=(s,e)=>OpenAnalytics();
+  At<Button>("CheckProject").Click+=(s,e)=>OpenCyclePhase("Check");
   InitKpiHistory();
+  InitProposalMonitor();
+  At<Button>("CycleReplan").Click+=(s,e)=>{var proposal=At<Button>("ProposalNextAction").Tag==null?"":At<TextBlock>("ProposalNextTitle").Text;
+   ShowProjectOverview();
+   if(!At<Border>("HomePage").IsVisible)return;
+   var memo=At<TextBox>("KpiMemo");if(String.IsNullOrWhiteSpace(memo.Text))memo.Text=proposal;
+   At<CheckBox>("KpiGoalEditor").IsChecked=true;memo.Focus();};
   At<Button>("AnalyticsRefresh").Click+=(s,e)=>LoadAnalytics();
   At<Button>("AnalyticsConnect").Click+=(s,e)=>LoadAnalytics();
   At<RadioButton>("AnalyticsProject").Checked+=(s,e)=>ShowAnalyticsPies();
@@ -98,16 +168,26 @@ internal sealed partial class Desktop {
   HideCulture();
   At<Border>("Analytics").Visibility=Visibility.Collapsed;
   At<Grid>("Workspace").Visibility=Visibility.Visible;
-  Selector.SetIsSelected(analyticsButton,false);
  }
- void OpenAnalytics(bool reviewing=false){
+ void OpenAnalytics(bool reviewing=false,string area="EvaluationViews"){
+  if(!FlushProgress())return;
   HideNews();
   HideGuard();
   HideCulture();
   if(!reviewing){reviewPoint=null;At<TextBlock>("KpiEffect").Text="";}
-  foreach(var b in At<StackPanel>("Rail").Children.OfType<Button>())Selector.SetIsSelected(b,b==analyticsButton);
+  foreach(var b in At<Panel>("Rail").Children.OfType<Button>())Selector.SetIsSelected(b,false);
   At<Grid>("Workspace").Visibility=Visibility.Collapsed;
   At<Border>("Analytics").Visibility=Visibility.Visible;
+  foreach(var name in new[]{"HomePage","EvaluationViews","ImprovementArea"})At<FrameworkElement>(name).Visibility=Visible(name==area);
+  At<TextBlock>("PortfolioHeading").Text=area=="HomePage"?"プロジェクトと目標":area=="ImprovementArea"?"次に取り組むこと":"全体の実績";
+  var back=At<Button>("CheckProject");
+  back.Visibility=Visible(area=="EvaluationViews" && cycleProject!=null);
+  if(cycleProject!=null)back.Content=ProjectName(cycleProject)+" の評価に戻る";
+  PaintNavigation();
+  if(area=="HomePage"){
+   if(data!=null)RefreshHomeReview(data.Element("nextReview"));
+   PaintWorkHome();PaintPortfolioGoals();
+  }
   LoadAnalytics();
  }
  async void LoadAnalytics(bool record=false){
@@ -119,13 +199,15 @@ internal sealed partial class Desktop {
   updatingAnalytics=true;
   At<Button>("KpiSave").IsEnabled=false;
   var refresh=At<Button>("AnalyticsRefresh");refresh.IsEnabled=false;
-  var status=At<TextBlock>("AnalyticsTime");status.Text="共有進捗を集計中…";
+  var status=At<TextBlock>("KpiLoadStatus");status.Text="共有進捗を取得中…";
+  bool readingFeed=false;
   try{
    var key=At<PasswordBox>("AnalyticsKey").Password;
    if(String.IsNullOrWhiteSpace(key)){
     try{key=SavedAnalyticsKey();}catch(CryptographicException){key="";}catch(FormatException){key="";}
    }
    if(String.IsNullOrWhiteSpace(key))throw new UnauthorizedAccessException();
+   readingFeed=true;
    using(var request=new HttpRequestMessage(HttpMethod.Get,"https://progress.eda-edamap.workers.dev/api/projects")){
     request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key.Trim());
     using(var response=await metricsClient.SendAsync(request)){
@@ -136,23 +218,31 @@ internal sealed partial class Desktop {
       if(feed.Projects==null)throw new InvalidDataException();
       var snapshot=new KpiSnapshot{Received=DateTime.Now};
       foreach(var item in feed.Projects)snapshot.Add(item);
+      previousAnalyticsData=analyticsData;
       analyticsData=snapshot;
      }
     }
    }
+   readingFeed=false;
+   RecordSyncResult("取得成功",false);
+   status.Text=analyticsData.All.Total==0?"取得成功：共有進捗は0件":"取得成功："+DateTime.Now.ToString("MM/dd HH:mm");
    At<StackPanel>("AnalyticsLogin").Visibility=Visibility.Collapsed;
    if(record)SaveKpiPoint(analyticsData);
    RenderKpiPoint();
   }catch(Exception err){
    var login=err is UnauthorizedAccessException;
+   if(login)RecordSyncResult("認証待ち",false);
+   else if(readingFeed)RecordSyncResult("取得失敗",true);
    if(login)At<StackPanel>("AnalyticsLogin").Visibility=Visibility.Visible;
    status.Text=(login?"閲覧用合言葉を入力してください。":"共有進捗を取得できませんでした。更新して再試行してください。")+
-    (analyticsData==null?"":"　表示中の取得日時 "+analyticsData.Received.ToString("yyyy/MM/dd HH:mm"));
+    (DisplayPoint==null?"　表示できる集計はありません。":"　取得済みの集計を表示しています。");
   }finally{updatingAnalytics=false;refresh.IsEnabled=true;At<Button>("KpiSave").IsEnabled=true;}
  }
  KpiSnapshot DisplayPoint {get{return At<ComboBox>("KpiPoint").SelectedItem as KpiSnapshot ?? analyticsData;}}
  void RenderKpiPoint(){
+   if(At<StackPanel>("ProposalView").IsVisible)RenderSharedProposals();
    var point=DisplayPoint;
+   RenderReviews(point);
    if(point==null){
     At<StackPanel>("KpiTaskActions").Children.Clear();
     At<TextBlock>("KpiEffect").Text=reviewPoint==null?"":EffectText(null);
@@ -164,7 +254,7 @@ internal sealed partial class Desktop {
     At<ComboBox>("KpiObservation").ItemsSource=null;
     At<TextBlock>("KpiObservationDetail").Text="";
     foreach(string name in new[]{"KpiComparison","KpiChanges","KpiNotes","KpiGoalReview"})At<TextBlock>(name).Text="";
-    At<TextBlock>("AnalyticsTime").Text="最新の集計を取得してください。";
+    At<TextBlock>("AnalyticsTime").Text="集計未取得　／　0件とは区別して表示しています。";
     return;
    }
    At<TextBlock>("AnalyticsTime").Text=(At<ComboBox>("KpiPoint").SelectedIndex>0?"保存した集計　":"共有進捗　取得 ")+point.ToString();

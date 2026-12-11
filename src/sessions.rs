@@ -220,17 +220,22 @@ fn select(h: H, a: &mut App, root: &str, mut task: Task, ask: bool, handoff: boo
             next.projects.len() - 1
         });
     next.project = proj;
-    let owner = next
+    let owner = if !task.proposal_key.is_empty() {
+        next.tasks.iter().position(|t|t.project==task.project && t.proposal_key==task.proposal_key)
+            .or_else(||next.tasks.iter().position(|t|t.project==task.project && t.proposal_key.is_empty()
+                && t.session_title==task.title && (t.title==task.title || t.next_action==task.next_action)))
+    } else {next
         .tasks
         .iter()
         .position(|t| {
             t.project == task.project
                 && if task.session.is_empty() {
                     t.session.is_empty() && t.title == task.title
+                        && (task.next_action.is_empty() || t.next_action == task.next_action)
                 } else {
                     t.contains_session(task.agent,&task.session)
                 }
-        });
+        })};
     let i=if handoff {
         let target=a.task.filter(|i|a.indices().contains(i)).ok_or("引き継ぎ先のタスクを選択してください")?;
         if owner.is_some_and(|i|i!=target){return Err("このセッションは別のタスクに登録済みです".into());}
@@ -239,6 +244,8 @@ fn select(h: H, a: &mut App, root: &str, mut task: Task, ask: bool, handoff: boo
     if i==next.tasks.len() {
         task.session_title=task.title.clone();
         next.tasks.push(task);
+    } else if !task.proposal_key.is_empty() {
+        next.tasks[i].proposal_key=task.proposal_key;
     } else if !task.session.is_empty() {
         next.tasks[i].link_session(TaskSession{id:task.session,title:task.title,agent:task.agent,cwd:task.cwd,..Default::default()});
     }
@@ -246,7 +253,7 @@ fn select(h: H, a: &mut App, root: &str, mut task: Task, ask: bool, handoff: boo
     next.query.clear();
     next.agent_filter = 0;
     next.metric = 0;
-    next.queue_filter = QueueFilter::All;
+    next.queue_filter = QueueFilter::ALL;
     next.save()?;
     *a = next;
     set(h, 182, "");
@@ -272,6 +279,9 @@ pub fn own_source(p: &Path) -> bool {
     })
 }
 pub fn improve(h: H, a: &mut App) -> Result<()> {
+    improve_with(h,a,"","","")
+}
+pub fn improve_with(h: H, a: &mut App, title: &str, body: &str, source: &str) -> Result<()> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = exe
         .ancestors()
@@ -285,7 +295,10 @@ pub fn improve(h: H, a: &mut App) -> Result<()> {
         a,
         root.to_str().ok_or("パス変換エラー")?,
         Task {
-            title: "KAGARI自身の改善".into(),
+            title: if title.is_empty() {"KAGARI自身の改善".into()} else {format!("KAGARI改修　{title}")},
+            proposal_key: if title.is_empty(){String::new()}else{format!("{source}\n{title}")},
+            project: if title.is_empty(){String::new()}else{root.to_str().ok_or("パス変換エラー")?.into()},
+            next_action: body.into(),
             ..Default::default()
         },
         true,

@@ -1,0 +1,116 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<graph version="1" revision="4">
+  <node type="プロジェクト" id="kagari" parent="" name="KAGARI" document="docs/システム構成.md">
+    <summary>プロジェクト・タスク・AIへの依頼を管理するデスクトップアプリ。</summary>
+  </node>
+  <node type="システム" id="tasks" parent="kagari" name="タスク管理" document="README.md">
+    <summary>作業キューの親子関係、検索、一括変更、状態更新を管理する。</summary>
+  </node>
+  <node type="システム" id="requests" parent="kagari" name="AI依頼・セッション" document="README.md">
+    <summary>Codex・Claude Codeへの送信、承認待ち、回答の確認とセッションの再開を扱う。</summary>
+  </node>
+  <node type="システム" id="graph" parent="kagari" name="Project Graph" document="csi/kagari_project_graph/README.md">
+    <summary>プロジェクトの構成と、資料・モジュールの関係を二つのタブで参照する。</summary>
+  </node>
+  <node type="機能" id="task-status" parent="tasks" name="親子タスクの進捗" document="docs/02_機能仕様/タスク仕様/B1 親タスクに子タスクの進捗を集約する.md">
+    <summary>子タスクの完了状況を親タスクで確認する。</summary>
+  </node>
+  <node type="機能" id="task-id" parent="tasks" name="タスクの固定ID" document="docs/02_機能仕様/タスク仕様/B3 タスクを固定IDで関連付ける.md">
+    <summary>タスク名や並び順が変わっても同じIDで参照する。</summary>
+  </node>
+  <node type="機能" id="request-status" parent="requests" name="依頼の実行状態" document="docs/02_機能仕様/タスク仕様/A1 依頼の状態・原因・次の操作を表示する.md">
+    <summary>長時間実行・承認待ち・中断の区別と、状態に応じた次の操作を示す。</summary>
+    <relatedDoc>docs/02_機能仕様/タスク仕様/A7 長時間実行・承認待ち・プロセス終了を区別する.md</relatedDoc>
+  </node>
+  <node type="機能" id="request-approval" parent="requests" name="承認待ちの確認" document="docs/02_機能仕様/タスク仕様/A6 承認待ちの依頼へ一覧と通知から移動する.md">
+    <summary>一覧や通知から、許可が必要な依頼へ移動する。</summary>
+    <relatedDoc>docs/02_機能仕様/タスク仕様/コマンド許可.md</relatedDoc>
+  </node>
+  <node type="機能" id="graph-design" parent="graph" name="構成と属性の編集" document="csi/kagari_project_graph/SPEC.md">
+    <summary>構成親、ノードタイプ、概要、属性、関連資料を編集する。</summary>
+  </node>
+  <node id="kpi" parent="kagari" name="進捗・KPI履歴" type="システム" document="docs/02_機能仕様/タスク仕様/プロジェクト別の進捗の改善.md">
+    <summary>プロジェクトごとの観測値を比較し、改善策とその結果を追跡する。</summary>
+  </node>
+  <node id="external" parent="kagari" name="外部連携・取り込み" type="システム" document="README.md">
+    <summary>メール・Slackの連絡、AIニュース、SHIRANUIの監視情報を扱う。</summary>
+  </node>
+  <node id="ops" parent="kagari" name="使用状況・データ保守" type="システム" document="docs/システム構成.md">
+    <summary>AIの使用枠を確認し、タスクとKPI履歴の復元点を管理する。</summary>
+  </node>
+  <node id="filter" parent="tasks" name="検索時の親子表示" type="機能" document="docs/02_機能仕様/タスク仕様/B2 検索・絞り込み中も子タスクの親を表示する.md">
+    <summary>子タスクが検索に一致したとき、所属する親も表示する。</summary>
+  </node>
+  <node id="bulk" parent="tasks" name="タスクの一括変更" type="機能" document="docs/02_機能仕様/タスク仕様/B4 選択したタスクをまとめて変更する.md">
+    <summary>作業キューで選択した複数のタスクをまとめて変更する。</summary>
+  </node>
+  <node id="paths" parent="tasks" name="移行済みプロジェクト" type="機能" document="docs/02_機能仕様/タスク仕様/B6 移行済みプロジェクトの名前とパスを統一する.md">
+    <summary>旧名や旧パスを現在の作業先に対応付ける。</summary>
+  </node>
+  <node id="status-update" parent="tasks" name="外部からの状態更新" type="機能" document="docs/02_機能仕様/タスク仕様/タスク状態の自動更新.md">
+    <summary>固定IDで状態変更を受け付け、保存結果を返す。</summary>
+  </node>
+  <node id="queue" parent="requests" name="キューへの登録結果" type="機能" document="docs/02_機能仕様/タスク仕様/A5 作業キューへの登録結果を件数で確認する.md">
+    <summary>依頼を作業キューへ登録した結果を件数で確認する。</summary>
+  </node>
+  <node id="draft" parent="requests" name="依頼の下書き" type="機能" document="docs/02_機能仕様/タスク仕様/A2 下書きの画像と選択回答を復元する.md">
+    <summary>依頼を開き直したときに添付画像と選択回答を復元する。</summary>
+  </node>
+  <node id="branch" parent="requests" name="セッションの分岐と送信先" type="機能" document="docs/02_機能仕様/タスク仕様/A3 Codexの分岐元と現在の送信先を明示する.md">
+    <summary>Codexの分岐元と次の依頼を送るセッションを確認する。</summary>
+  </node>
+  <node id="dispatch" parent="requests" name="依頼の二重送信防止" type="機能" document="docs/02_機能仕様/タスク仕様/A4 連打・再表示による依頼の二重送信を防ぐ.md">
+    <summary>連打や画面の再表示による同じ依頼の重複送信を防ぐ。</summary>
+  </node>
+  <node id="reply" parent="requests" name="回答と未決事項" type="機能" document="docs/02_機能仕様/タスク仕様/B5 最新回答から完了事項と未回答の判断を確認する.md">
+    <summary>最新回答から完了した作業と判断が必要な項目を確認する。</summary>
+  </node>
+  <node id="history" parent="requests" name="セッション履歴" type="機能" document="docs/02_機能仕様/タスク仕様/D1 セッション履歴の差分読み込みで負荷を減らす.md">
+    <summary>ローカルの会話履歴を読み込み、タスクとして登録・再開する。</summary>
+  </node>
+  <node id="input" parent="requests" name="画像・音声・選択入力" type="機能" document="docs/02_機能仕様/タスク仕様/B8 画像・音声・長い選択肢の入力を改善する.md">
+    <summary>依頼に画像を添付し、音声入力や長い選択肢を扱う。</summary>
+  </node>
+  <node id="links" parent="requests" name="回答内の資料リンク" type="機能" document="docs/02_機能仕様/タスク仕様/B7 Markdownリンクを開けない理由と候補を表示する.md">
+    <summary>Markdownリンクの解決先や、開けない場合の理由を確認する。</summary>
+  </node>
+  <node id="graph-map" parent="graph" name="資料・モジュール関連図" type="機能" document="README.md">
+    <summary>ドキュメントと実装モジュールの関係を別タブでたどる。</summary>
+  </node>
+  <node id="targets" parent="kpi" name="改善策の目標設定" type="機能" document="docs/02_機能仕様/タスク仕様/C1 改善策に対象指標・目標値・確認日を設定する.md">
+    <summary>改善策に対象指標、目標値、次回の確認日を記録する。</summary>
+  </node>
+  <node id="compare" parent="kpi" name="観測値の比較" type="機能" document="docs/02_機能仕様/タスク仕様/C2 任意の2時点のKPIを比較する.md">
+    <summary>保存した二つの時点を選び、KPIの変化を確認する。</summary>
+  </node>
+  <node id="timeline" parent="kpi" name="改善策の実施日" type="機能" document="docs/02_機能仕様/タスク仕様/C3 KPIグラフ上に改善策の実施日を表示する.md">
+    <summary>推移グラフ上で施策の実施時点と前後の観測値を照合する。</summary>
+  </node>
+  <node id="issues" parent="kpi" name="課題・確認待ちの推移" type="機能" document="docs/02_機能仕様/タスク仕様/C4 課題増加と確認待ちの継続を見つける.md">
+    <summary>課題の増加や確認待ちの継続を観測履歴から見つける。</summary>
+  </node>
+  <node id="followup" parent="kpi" name="改善タスクの効果確認" type="機能" document="docs/02_機能仕様/タスク仕様/C5 KPIから改善タスクを起票し効果を追う.md">
+    <summary>KPIから改善タスクを起票し、結果を追跡する。</summary>
+  </node>
+  <node id="messages" parent="external" name="メール・Slackのタスク化" type="機能" document="docs/02_機能仕様/タスク仕様/mcpを作る。メールやSlack等の外部からの連絡を取り込んでタスク化できるようにする。.md">
+    <summary>取り込んだ連絡の差出元や内容からプロジェクトを振り分ける。</summary>
+  </node>
+  <node id="news" parent="external" name="AIニュースの収集" type="機能" document="README.md">
+    <summary>登録した情報源から記事を取り込み、要約と出典を確認してタスク化する。</summary>
+  </node>
+  <node id="guard" parent="external" name="SHIRANUIの監視・照合" type="機能" document="docs/02_機能仕様/タスク仕様/D4 SHIRANUIの検知とKAGARIの依頼を照合する.md">
+    <summary>監視側の検知とKAGARI側の依頼を照合する。</summary>
+    <relatedDoc>docs/02_機能仕様/タスク仕様/SHIRANUI統合.md</relatedDoc>
+    <relatedDoc>docs/99_記録/D4-照合結果.md</relatedDoc>
+  </node>
+  <node id="usage" parent="ops" name="AI使用枠の確認" type="機能" document="docs/02_機能仕様/タスク仕様/D2 AI使用枠の取得元・鮮度・失敗理由を表示する.md">
+    <summary>使用枠と取得元、情報の鮮度、取得失敗の理由を確認する。</summary>
+  </node>
+  <node id="recovery" parent="ops" name="バックアップと復元" type="機能" document="docs/02_機能仕様/タスク仕様/D3 タスクとKPI履歴のバックアップ・復元を検証する.md">
+    <summary>タスクとKPI履歴の復元点を作り、ハッシュを照合して復元する。</summary>
+  </node>
+  <node id="local-reconciliation" parent="tasks" name="ローカル棚卸照合" type="機能" document="csi/kagari-local-reconciliation-spec.md">
+    <summary>在庫台帳と棚卸実績をローカルで照合し、作業キューから判定結果とExcelを確認する。</summary>
+    <relatedDoc>csi/local-reconciliation-processor.md</relatedDoc>
+  </node>
+</graph>

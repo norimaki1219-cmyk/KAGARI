@@ -5,7 +5,7 @@ use markdown_preview::Preview;
 pub(super) struct Question {
     pub(super) title: String,
     pub(super) line: usize,
-    choices: Vec<String>,
+    pub(super) choices: Vec<String>,
 }
 pub(super) fn parse(text: &str) -> Vec<Question> {
     let mut out = Vec::<Question>::new();
@@ -231,6 +231,7 @@ impl Form {
         self.layout_choices(h,self.choice_rows.get(row).copied());
     }
     fn show(&mut self, h: H) {
+        set(h,688,&self.questions[self.active].title);
         let selected=self.questions[self.active].choices.iter().position(|c|c==&self.answers[self.active]);
         self.layout_choices(h,selected);
         set(h, 684, &self.answers[self.active]);
@@ -244,7 +245,8 @@ impl Form {
             msg(h, 681, 0x180, 0, wide(&q.title).as_ptr() as _);
         }
         visual::fit_list_width(h,681,form.questions.iter().map(|q|q.title.as_str()));
-        msg(h, 681, 0x186, 0, 0);
+        form.active=form.answers.iter().position(|a|a.trim().is_empty()).unwrap_or(0);
+        msg(h, 681, 0x186, form.active, 0);
         form.show(h);
         form
     }

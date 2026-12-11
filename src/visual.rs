@@ -133,7 +133,7 @@ pub(super) fn decision_font(dialog:H)->Option<DecisionFont>{
     let dpi=unsafe{GetDpiForWindow(dialog)}.max(96) as i32;
     let font=unsafe{CreateFontW(-((14*dpi+36)/72),0,0,0,400,0,0,0,1,0,0,5,0,wide("Yu Gothic UI").as_ptr())};
     if font==0{return None;}
-    for id in [403,421,439,681,683,684,685,686]{msg(dialog,id,0x30,font as usize,1);}
+    for id in [403,421,439,681,683,684,685,686,688]{msg(dialog,id,0x30,font as usize,1);}
     for id in [681,683]{msg(dialog,id,0x1a0,0,((28*dpi+48)/96) as isize);}
     Some(DecisionFont(font))
 }
@@ -181,6 +181,9 @@ pub(super) fn draw_choice(h:H,l:isize){
     }
 }
 pub fn init(h: H) {
+    button_tips(h,ACTIONS.iter().map(|a|a.0));
+}
+pub(super) fn button_tips(h:H, ids:impl Iterator<Item=i32>) {
     unsafe {
         let tip = CreateWindowExW(
             8,
@@ -196,7 +199,7 @@ pub fn init(h: H) {
             GetModuleHandleW(std::ptr::null()),
             0,
         );
-        for &(id, _, _) in ACTIONS {
+        for id in ids {
             let tool = Tool {
                 size: std::mem::size_of::<Tool>() as _,
                 flags: 0x11,
@@ -210,6 +213,13 @@ pub fn init(h: H) {
             };
             SendMessageW(tip, 0x432, 0, &tool as *const _ as _);
         }
+    }
+}
+pub(super) fn full_hint(l:isize,text:&[u16]){
+    unsafe{
+        let tip=&mut *(l as *mut Tip);
+        SendMessageW(tip.header.hwnd,0x418,0,480);
+        tip.text=text.as_ptr() as usize;
     }
 }
 pub fn hint(l: isize) {
@@ -289,7 +299,18 @@ pub(super) fn set_action_icon(h:H,id:i32,resource:usize){
     let (icon,_)=action_icon(h,resource);
     msg(h,id,0xF7,1,icon); // BM_SETIMAGE with the shared icon and the existing button label.
 }
-pub fn draw_send(h:H,l:isize){
+pub(super) fn draw_more(l:isize){
+    extern "system"{fn GetSysColor(index:i32)->u32;fn DrawFrameControl(dc:H,rect:*mut Rect,kind:u32,state:u32)->i32;}
+    let d=unsafe{&*(l as *const Draw)};
+    let mut rect=d.rect;
+    unsafe{
+        DrawFrameControl(d.dc,&mut rect,4,0x10 | if d.state&1!=0{0x200}else{0});
+        SetBkMode(d.dc,1);SetTextColor(d.dc,GetSysColor(18));
+        DrawTextW(d.dc,wide("•••").as_ptr(),-1,&mut rect,0x25);
+        if d.state&16!=0{rect.x+=3;rect.r-=3;rect.y+=3;rect.b-=3;DrawFocusRect(d.dc,&rect);}
+    }
+}
+pub fn draw_send(h:H,l:isize,icon_only:bool){
     let d=unsafe{&*(l as *const Draw)};
     let disabled=d.state&4!=0;
     let label=get(h,404);
@@ -302,6 +323,12 @@ pub fn draw_send(h:H,l:isize){
         let mut rect=d.rect;
         let resource=match label.as_str(){"実行中…"=>33,"再送する"=>32,_=>31};
         let (icon,size)=action_icon(d.hwnd,resource);
+        if icon_only{
+            DrawIconEx(d.dc,(rect.x+rect.r-size)/2,(rect.y+rect.b-size)/2,icon,size,size,0,0,3);
+            if d.state&16!=0{DrawFocusRect(d.dc,&rect);}
+            if old!=0{SelectObject(d.dc,old);}
+            return;
+        }
         let text=wide(&label);
         let mut bounds=Rect::default();
         DrawTextW(d.dc,text.as_ptr(),-1,&mut bounds,0x420);

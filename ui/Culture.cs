@@ -20,18 +20,39 @@ internal sealed partial class Desktop {
  readonly List<BitmapSource>[] cultureFrames={new List<BitmapSource>(),new List<BitmapSource>()};
  DispatcherTimer cultureMotion;
  int cultureIndex,cultureFrame;
+ // 0 番のモデルは、手元の設定（保存データのフォルダーの culture.json。リポジトリには入れない）で差し替えられる。設定がなければ既定のまま。
+ // 設定の項目：name（表示名）・folder（上の階層から探すフォルダー）・exe・target（exe を探す場所）・frames（歩く絵。{n} は 1〜8）・
+ // record（状態の記録）・summary（記録の出し方。{項目} は値、配列は件数、{項目:upper} は大文字）・missing（記録がないときの文）・window（個体管理の窓の題）
+ static Dictionary<string,object> cultureCustom;
+ static string ModelSetting(string key,string preset){
+  if(cultureCustom==null){
+   try{cultureCustom=ModelJson(Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA")??Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RustAIWorkspace","culture.json"));}
+   catch(Exception){cultureCustom=null;}
+   if(cultureCustom==null)cultureCustom=new Dictionary<string,object>();
+  }
+  object value;return cultureCustom.TryGetValue(key,out value) && value is string && ((string)value).Length>0?(string)value:preset;
+ }
+ static string ModelSummary(string template,Dictionary<string,object> doc){
+  return System.Text.RegularExpressions.Regex.Replace(template,@"\{([^{}:]+)(:upper)?\}",m=>{
+   object value;if(!doc.TryGetValue(m.Groups[1].Value,out value) || value==null)return "—";
+   var list=value as object[];
+   string text=list!=null?list.Length.ToString():Convert.ToString(value,System.Globalization.CultureInfo.InvariantCulture);
+   return m.Groups[2].Success?text.ToUpperInvariant():text;
+  });
+ }
  static string ModelRoot(int i){
-  string relative=i==0?@"mebae\ClaudeCode\mebae-l":@"dots\mebae-c";
+  string relative=i==0?ModelSetting("folder",@"mebae\ClaudeCode\mebae-l"):@"dots\mebae-c";
   for(var parent=new DirectoryInfo(folder).Parent;parent!=null;parent=parent.Parent){
    string candidate=Path.Combine(parent.FullName,relative);
    if(Directory.Exists(candidate))return candidate;
   }
   return Path.GetFullPath(Path.Combine(folder,"..",relative));
  }
- static string ModelName(int i){return i==0?"MEBAE-L":"MEBAE-C";}
+ static string ModelName(int i){return i==0?ModelSetting("name","MEBAE-L"):"MEBAE-C";}
  static string ModelExe(int i){
-  string name=i==0?"mebae-desktop.exe":"mebae-c-desktop.exe";
-  var paths=new[]{"release","debug"}.Select(mode=>Path.Combine(ModelRoot(i),"target",mode,name));
+  string name=i==0?ModelSetting("exe","mebae-desktop.exe"):"mebae-c-desktop.exe";
+  string target=Path.Combine(ModelRoot(i),i==0?ModelSetting("target","target"):"target");
+  var paths=new[]{"release","debug"}.Select(mode=>Path.Combine(target,mode,name));
   return paths.FirstOrDefault(File.Exists)??paths.First();
  }
  static BitmapSource ModelBitmap(string path){
@@ -43,7 +64,7 @@ internal sealed partial class Desktop {
  void LoadModelFrames(int i){
   var frames=cultureFrames[i];if(frames.Count>0)return;
   try{
-   if(i==0){for(int n=1;n<=8;n++)frames.Add(ModelBitmap(Path.Combine(ModelRoot(i),@"apps\desktop\src\assets","l-walkr-"+n+".png")));}
+   if(i==0){string art=ModelSetting("frames",@"apps\desktop\src\assets\l-walkr-{n}.png");for(int n=1;n<=8;n++)frames.Add(ModelBitmap(Path.Combine(ModelRoot(i),art.Replace("{n}",n.ToString()))));}
    else{
     var atlas=ModelBitmap(Path.Combine(ModelRoot(i),@"apps\dashboard\public\mascot-c-motion-v1.png"));
     for(int n=2;n<=5;n++){
@@ -73,7 +94,7 @@ internal sealed partial class Desktop {
    cultureMotion.Tick+=(s,e)=>{cultureFrame=(cultureFrame+1)%8;DrawModels();};
    window.Closed+=(s,e)=>cultureMotion.Stop();
   }
-  foreach(var b in At<StackPanel>("Rail").Children.OfType<Button>())Selector.SetIsSelected(b,b==cultureButton);
+  foreach(var b in At<Panel>("Rail").Children.OfType<Button>())Selector.SetIsSelected(b,b==cultureButton);
   At<Grid>("Workspace").Visibility=Visibility.Collapsed;At<Border>("Analytics").Visibility=Visibility.Collapsed;
   At<Border>("Culture").Visibility=Visibility.Visible;
   if(cultureChoices[cultureIndex].IsChecked==true){RefreshModel();ShowManager(false);}else cultureChoices[cultureIndex].IsChecked=true;
@@ -97,13 +118,17 @@ internal sealed partial class Desktop {
   At<TextBlock>("CultureTitle").Text=ModelName(i)+" の管理";
   At<TextBlock>("CultureInfo").Text=(cloud?"クラウド運用":"ローカル運用")+
    (cultureFrames[i].Count==0?"\nアバター素材を読み込めません。":"");
-  string path=Path.Combine(root,i==0?@"reports\blind_evaluation_latest.json":@"reports\resume-20261108.json");
+  string path=Path.Combine(root,i==0?ModelSetting("record",@"reports\blind_evaluation_latest.json"):@"reports\resume-20261108.json");
   string report;
   try{
-   var doc=ModelJson(path);
-   report=i==0?"評価対象　"+((object[])doc["agents"]).Length+" 個体　／　"+((object[])doc["experiments"]).Length+" 実験":
-    "復元検証　"+doc["restored_experiments_visible"]+" 実験　／　バックアップ整合性　"+doc["backup_integrity"];
-   report+="\n記録　"+Path.GetFileName(path)+"　"+File.GetLastWriteTime(path).ToString("yyyy/MM/dd HH:mm");
+   string missing=i==0?ModelSetting("missing",""):"";
+   if(missing.Length>0 && !File.Exists(path))report=missing;
+   else{
+    var doc=ModelJson(path);
+    report=i==0?ModelSummary(ModelSetting("summary","評価対象　{agents} 個体　／　{experiments} 実験"),doc):
+     "復元検証　"+doc["restored_experiments_visible"]+" 実験　／　バックアップ整合性　"+doc["backup_integrity"];
+    report+="\n記録　"+Path.GetFileName(path)+"　"+File.GetLastWriteTime(path).ToString("yyyy/MM/dd HH:mm");
+   }
   }catch(Exception){report="検証記録を読み込めません。";}
   At<TextBlock>("CultureReport").Text=report;
 
@@ -111,7 +136,7 @@ internal sealed partial class Desktop {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string title);
  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
  static IntPtr ManagerWindow(int i,string exe){
-  var h=FindWindow(null,i==0?"MEBAE-L 個体管理":"MEBAE-C · 個体管理");uint pid;
+  var h=FindWindow(null,i==0?ModelSetting("window","MEBAE-L 個体管理"):"MEBAE-C · 個体管理");uint pid;
   if(h==IntPtr.Zero || GetWindowThreadProcessId(h,out pid)==0)return IntPtr.Zero;
   using(var p=Process.GetProcessById((int)pid))
    return string.Equals(p.MainModule.FileName,exe,StringComparison.OrdinalIgnoreCase)?h:IntPtr.Zero;

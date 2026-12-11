@@ -2,8 +2,9 @@
 function Save-ProgressText($label, [string]$value, [bool]$tool){
  if([string]::IsNullOrWhiteSpace($value)){$value='（出力なし）'}
  [IO.File]::AppendAllText((Join-Path $dir 'partial.txt'),($label+"　"+$value+[Environment]::NewLine),$utf)
+ $line=($value.Substring(0,[Math]::Min(240,$value.Length)) -replace '\s+',' ').Trim()
+ [IO.File]::WriteAllText((Join-Path $dir 'latest-event.txt'),((Get-Date -Format 'HH:mm:ss')+'　'+$label+'　'+$line),$utf)
  if($tool){
-  $line=($value.Substring(0,[Math]::Min(240,$value.Length)) -replace '\s+',' ').Trim()
   [IO.File]::WriteAllText((Join-Path $dir 'last-tool.txt'),($label+"　"+$line),$utf)
  }
 }

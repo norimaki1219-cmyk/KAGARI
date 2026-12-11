@@ -19,14 +19,20 @@ internal sealed partial class Desktop {
  static readonly StringComparer DocComparer=StringComparer.OrdinalIgnoreCase;
  string contextFile="",contextRoot="";
  XElement[] contextTasks=new XElement[0];
+ XElement[] documentProjectTasks=new XElement[0];
  CancellationTokenSource relatedScan;
- static string EnsureMainDocument(string root){
+ static string FindMainDocument(string root){
   foreach(string sub in new[]{"","docs","design","設計","app/docs"}){
    foreach(string name in new[]{"システム構成.md","ARCHITECTURE.md","システム構成図.md","アーキテクチャ設計.md","設計_システム構成の再検討.md"}){
     string candidate=Path.Combine(root,sub,name);
     if(File.Exists(candidate))return candidate;
    }
   }
+  return null;
+ }
+ static string EnsureMainDocument(string root){
+  var existing=FindMainDocument(root);
+  if(existing!=null)return existing;
   var directory=new DirectoryInfo(root);
   var ignored=new HashSet<string>("target node_modules Library Temp Logs obj bin build dist __pycache__".Split(' '),DocComparer);
   var entries=directory.GetFileSystemInfos().Where(f=>!f.Name.StartsWith(".") && (f.Attributes&(FileAttributes.Hidden|FileAttributes.ReparsePoint))==0 && !ignored.Contains(f.Name)).OrderBy(f=>f.Name,DocComparer).ToList();
@@ -53,6 +59,48 @@ internal sealed partial class Desktop {
   try{File.WriteAllText(temp,body.ToString(),new UTF8Encoding(false));try{File.Move(temp,path);}catch(IOException){if(!File.Exists(path))throw;}}
   finally{if(File.Exists(temp))File.Delete(temp);}
   return path;
+ }
+ [DllImport("kagari_core")]
+ static extern IntPtr kagari_markdown_rtf(byte[] source,UIntPtr size,out int length);
+ static RichTextBox MarkdownPreview(string text){
+  var box=new RichTextBox{IsReadOnly=true,Padding=new Thickness(12),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,BorderThickness=new Thickness(0)};
+  if(text.Length==0)return box;
+  byte[] source=Encoding.UTF8.GetBytes(text);
+  int length;
+  IntPtr buffer=kagari_markdown_rtf(source,(UIntPtr)(uint)source.Length,out length);
+  if(buffer==IntPtr.Zero)throw new InvalidDataException("Markdownを表示できません。");
+  byte[] rtf=new byte[length];
+  Marshal.Copy(buffer,rtf,0,length);
+  using(var stream=new MemoryStream(rtf))new TextRange(box.Document.ContentStart,box.Document.ContentEnd).Load(stream,DataFormats.Rtf);
+  var tables=box.Document.Blocks.OfType<Table>().ToArray();
+  if(tables.Length>0){
+   double tableWidth=tables.Max(table=>table.Columns.Sum(c=>c.Width.IsAbsolute?c.Width.Value:0)+table.CellSpacing*(table.Columns.Count+1)+table.Margin.Left+table.Margin.Right);
+   var paragraphs=box.Document.Blocks.OfType<Paragraph>().Select(p=>new {Paragraph=p,Margin=p.Margin}).ToArray();
+   box.HorizontalScrollBarVisibility=ScrollBarVisibility.Auto;
+   Action fit=()=>{
+    if(box.ViewportWidth<=0 || Double.IsInfinity(box.ViewportWidth))return;
+    double page=Math.Max(box.ViewportWidth,tableWidth+box.Document.PagePadding.Left+box.Document.PagePadding.Right+4);
+    if(box.Document.PageWidth!=page)box.Document.PageWidth=page;
+    double extra=Math.Max(0,page-box.ViewportWidth);
+    foreach(var p in paragraphs)p.Paragraph.Margin=new Thickness(p.Margin.Left,p.Margin.Top,p.Margin.Right+extra,p.Margin.Bottom);
+   };
+   box.Loaded+=(s,e)=>fit();
+   box.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((s,e)=>{if(e.ViewportWidthChange!=0)fit();}));
+  }
+  return box;
+ }
+ static RichTextBox MarkdownFilePreview(string file){
+  using(var stream=File.OpenRead(file)){
+   if(stream.Length>512*1024)throw new IOException("文書の表示上限は512 KiBです。");
+   using(var reader=new StreamReader(stream,true))return MarkdownPreview(reader.ReadToEnd());
+  }
+ }
+ static void OpenMarkdownPreview(Window owner,string file,string title=null){
+  new Window{Owner=owner,Title=title??Path.GetFileName(file),Width=760,Height=540,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=MarkdownFilePreview(file)}.ShowDialog();
+ }
+ static void OpenMaterialFile(Panel panel,string path){
+  if(IsMarkdownFile(path))OpenMarkdownPreview(Window.GetWindow(panel),path);
+  else System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){UseShellExecute=true});
  }
  static bool IsMarkdownFile(string path){return DocComparer.Equals(Path.GetExtension(path),".md") || DocComparer.Equals(Path.GetExtension(path),".markdown");}
  string[] DocumentRoots(){return data.Elements("project").Select(p=>PathName(p.Value)).ToArray();}
@@ -100,31 +148,40 @@ internal sealed partial class Desktop {
   }
   return best;
  }
- void FocusTaskSection(string title){
-  var box=At<RichTextBox>("Preview");var ticket=TaskTicket(title);TextPointer start=null,end=null;int best=0;
-  for(var pos=box.Document.ContentStart;pos!=null;pos=pos.GetNextContextPosition(LogicalDirection.Forward)){
-   if(pos.GetPointerContext(LogicalDirection.Forward)!=TextPointerContext.Text)continue;
-   string text=pos.GetTextInRun(LogicalDirection.Forward);
-   int index=text.IndexOf(title,StringComparison.OrdinalIgnoreCase),length=title.Length,rank=2;
-   if(index<0){if(ticket==null)continue;var m=ticket.Match(text);if(!m.Success)continue;index=m.Index;length=m.Length;rank=1;}
-   if(rank<=best)continue;best=rank;start=pos.GetPositionAtOffset(index);end=start.GetPositionAtOffset(length);if(rank==2)break;
+ static void HighlightTaskPassage(RichTextBox box,string title,string note){
+  var blocks=box.Document.Blocks.ToList();var ticket=TaskTicket(title);
+  var section=Regex.Match(note??"", @"(?:^\s*|§\s*|第\s*)(\d+(?:\.\d+)+)(?![\d.])");
+  int best=-1,score=0;
+  for(int i=0;i<blocks.Count;i++){
+   var block=blocks[i];string text=new TextRange(block.ContentStart,block.ContentEnd).Text.Trim();
+   bool heading=DocumentHeadingLevel(block as Paragraph)>=0;
+   int rank=0;
+   if(heading && section.Success && Regex.IsMatch(text,@"^"+Regex.Escape(section.Groups[1].Value)+@"(?![\d.])"))rank=5;
+   else if(title.Length>0 && text.IndexOf(title,StringComparison.OrdinalIgnoreCase)>=0)rank=heading?4:3;
+   else if(ticket!=null && ticket.IsMatch(text))rank=heading?2:1;
+   if(rank>score){score=rank;best=i;}
   }
-  if(start!=null && start.Paragraph!=null){
-   new TextRange(start,end).ApplyPropertyValue(TextElement.BackgroundProperty,SystemParameters.HighContrast?SystemColors.HighlightBrush:Color("#FFE39A"));
-   if(SystemParameters.HighContrast)new TextRange(start,end).ApplyPropertyValue(TextElement.ForegroundProperty,SystemColors.HighlightTextBrush);
-   box.UpdateLayout();start.Paragraph.BringIntoView();
-  }else box.ScrollToHome();
+  if(best<0){box.ScrollToHome();return;}
+  int level=DocumentHeadingLevel(blocks[best] as Paragraph);
+  var brush=SystemParameters.HighContrast?SystemColors.HighlightBrush:Color("#FFE39A");
+  for(int i=best;i<blocks.Count;i++){
+   int next=DocumentHeadingLevel(blocks[i] as Paragraph);
+   if(i>best && (level<0 || (next>=0 && next<=level)))break;
+   blocks[i].Background=brush;
+   if(SystemParameters.HighContrast)blocks[i].Foreground=SystemColors.HighlightTextBrush;
+  }
+  box.UpdateLayout();blocks[best].BringIntoView();
  }
  async void NavigateTaskDocument(){
   var row=data.Elements("task").FirstOrDefault(t=>Value(t,"id")==Value(data,"task"));
-  if(row==null)return;
+  if(row==null||resourceTab!=null||workStageTab)return;
   string key=Value(row,"key"),title=Value(row,"title").Trim(),root=DocumentProject();
   if(title.Length==0 || !Directory.Exists(root))return;
   string current=Value(data.Element("preview"),"path");
-  if(current.Length>0 && File.Exists(FullTaskDoc(root,current))){FocusTaskSection(title);return;}
+  if(current.Length>0 && (bool?)data.Element("preview").Attribute("attach")==false && File.Exists(FullTaskDoc(root,current))){HighlightTaskPassage(At<RichTextBox>("Preview"),title,Value(row,"nextAction"));return;}
   var task=ReadDocumentTasks(root).Elements("task").FirstOrDefault(t=>Value(t,"key")==key);
   var registered=task==null?null:task.Elements("doc").FirstOrDefault(d=>File.Exists(FullTaskDoc(root,d.Value)));
-  if(registered!=null){OpenProjectFile(root,FullTaskDoc(root,registered.Value));FocusTaskSection(title);return;}
+  if(registered!=null){OpenProjectFile(root,FullTaskDoc(root,registered.Value));HighlightTaskPassage(At<RichTextBox>("Preview"),title,Value(row,"nextAction"));return;}
   var source=new CancellationTokenSource();taskDocumentSearch=source;
   try{
    var prefix=root.TrimEnd('\\')+"\\";
@@ -134,20 +191,107 @@ internal sealed partial class Desktop {
    if(!data.Elements("task").Any(t=>Value(t,"id")==Value(data,"task") && Value(t,"key")==key))return;
    string path=match!=null?match.Path:EnsureMainDocument(root);
    if(match==null)projectHomeFile=path;
-   OpenProjectFile(root,path);FocusTaskSection(title);
+   OpenProjectFile(root,path);HighlightTaskPassage(At<RichTextBox>("Preview"),title,Value(row,"nextAction"));
    var note=At<TextBlock>("CurrentRelation");note.Background=Brushes.Transparent;note.Foreground=SystemColors.ControlTextBrush;
    note.Text=match!=null?"「"+title+"」に一致する資料":"「"+title+"」の該当資料が見つからないため、システム構成を表示しています。";note.Visibility=Visibility.Visible;
   }catch(OperationCanceledException){}catch(IOException ex){At<TextBlock>("FileName").Text=ex.Message;}catch(UnauthorizedAccessException ex){At<TextBlock>("FileName").Text=ex.Message;}
   finally{if(taskDocumentSearch==source)taskDocumentSearch=null;source.Dispose();}
  }
  string projectHomeFile;
+ bool homeReviewVisible{get{return At<Border>("HomePage").IsVisible;}}
+ XElement homeReview;
+ void RefreshHomeReview(XElement next){
+  homeReview=next;
+  At<Border>("HomeReview").Visibility=Visible(homeReviewVisible);
+  if(!homeReviewVisible)return;
+  bool found=next!=null && Value(next,"key").Length>0;
+  var title=At<TextBlock>("HomeReviewTitle");
+  var reason=At<TextBlock>("HomeReviewReason");
+  var open=At<Button>("HomeReviewOpen");
+  title.Text=next==null?"確認待ちを取得できませんでした。":!found?"いま確認する作業はありません。":
+   ProjectName(PathName(Value(next,"project")))+" › "+Value(next,"title");
+  reason.Text=!found?"":"確認待ち "+Value(next,"count")+" 件のうち1件目"+
+   (Value(next,"pinned")=="true"?" ／ ピン留め":"")+
+   (Value(next,"reason")=="確認待ち"?"":" ／ "+Value(next,"reason"));
+  if(next==null)reason.Text="ゼロ件かどうかは未確認です。「再取得」で確認してください。";
+  else if(!found)reason.Text="確認待ちは0件です。ほかの作業は「作業一覧」で選べます。";
+  reason.Visibility=Visibility.Visible;
+  At<Button>("HomeNext").Visibility=Visible(!found);
+  open.Visibility=Visible(found || next==null);
+  open.Content=next==null?"再取得":!found || Value(next,"spec").Length==0?"作業を確認":"仕様書を読む";
+  var queueButton=At<Button>("HomeReviewQueue");
+  queueButton.Visibility=Visible(found);
+  queueButton.Content=found?"確認待ち一覧（"+Value(next,"count")+"件）":"確認待ち一覧";
+ }
+ void OpenHomeReview(){
+  var next=homeReview;
+  if(next==null){if(!Run(0))RefreshHomeReview(null);return;}
+  string key=Value(next,"key"),spec=Value(next,"spec");
+  if(key.Length==0)return;
+  string root=PathName(Value(next,"project"));
+  var dialog=new Window{Owner=window,Title=spec.Length==0?"確認する作業":"仕様書",Width=800,Height=560,MinWidth=420,MinHeight=300,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+  var layout=new DockPanel{Margin=new Thickness(14)};
+  var heading=new TextBlock{Text=ProjectName(root)+" › "+Value(next,"title")+(spec.Length==0?"":" › "+Path.GetFileName(spec)),
+   TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,8)};
+  DockPanel.SetDock(heading,Dock.Top);layout.Children.Add(heading);
+  var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};
+  var back=new Button{Content="ホームに戻る",IsCancel=true};
+  actions.Children.Add(back);DockPanel.SetDock(actions,Dock.Bottom);layout.Children.Add(actions);
+  string message=spec.Length==0?"仕様書が登録されていません。":"";
+  {
+   try{
+    if(nativeActionActive)throw new InvalidOperationException("読み込み中です。もう一度お試しください。");
+    var result=XElement.Parse(Marshal.PtrToStringUni(kagari_action(core,766,0,key+"\n"+spec)));
+    if(result.Name=="reviewChanged"){
+     if(!Run(0))RefreshHomeReview(null);
+     MessageBox.Show(window,"確認する作業か仕様書が更新されました。ホームに表示された最新の内容を選んでください。","KAGARI");
+     return;
+    }
+    if(result.Name=="error")message=result.Value;
+    else if(result.Name=="reviewTask"){message="仕様書が登録されていません。作業キューから詳細を確認できます。";}
+    else if(result.Name!="reviewSpec")message="仕様書を読み込めません。";
+    else if(Value(result,"empty")=="true")message="仕様書の本文は空です。";
+    else{
+     var body=new RichTextBox{IsReadOnly=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+     using(var stream=new MemoryStream(Encoding.UTF8.GetBytes(result.Value)))
+      new TextRange(body.Document.ContentStart,body.Document.ContentEnd).Load(stream,DataFormats.Rtf);
+     dialog.Loaded+=(sender,args)=>{
+      var task=data.Elements("task").FirstOrDefault(t=>Value(t,"key")==key);
+      HighlightTaskPassage(body,Value(next,"title"),task==null?"":Value(task,"nextAction"));
+     };
+     layout.Children.Add(body);
+    }
+   }catch(ArgumentException){message="仕様書を表示できません。";}
+    catch(System.Xml.XmlException){message="仕様書を読み込めません。";}
+    catch(InvalidOperationException ex){message=ex.Message;}
+  }
+  if(message.Length>0)layout.Children.Add(new TextBlock{Text=message+" 別の資料は開いていません。",TextWrapping=TextWrapping.Wrap});
+  bool queue=false;
+  var openTask=new Button{Content="作業キューでタスクを開く"};
+  openTask.Click+=(s,e)=>{queue=true;dialog.Close();};
+  actions.Children.Add(openTask);
+  dialog.Content=layout;
+  dialog.ShowDialog();
+  if(queue){if(Run(746,1,key+"\n"+spec))OpenWorkView(false);else if(!Run(0))RefreshHomeReview(null);}
+ }
+
  void SetDocumentTab(Button selected){
-  foreach(Button tab in At<WrapPanel>("Tabs").Children){
+  if(resourceTab!=null)selected=At<Button>(resourceTab);
+  foreach(var tab in At<WrapPanel>("Tabs").Children.OfType<Button>().Concat(At<WrapPanel>("DocumentResources").Children.OfType<Button>())){
    bool active=tab==selected;tab.Background=active?(SystemParameters.HighContrast?SystemColors.HighlightBrush:Color("#175E62")):Brushes.Transparent;
    tab.Foreground=active?(SystemParameters.HighContrast?SystemColors.HighlightTextBrush:Brushes.White):SystemColors.ControlTextBrush;
    tab.FontWeight=active?FontWeights.Bold:FontWeights.Normal;
    System.Windows.Automation.AutomationProperties.SetItemStatus(tab,active?"選択中":"");
   }
+ }
+ void OpenProjectSpecFallback(){
+  string root=DocumentProject();
+  if(String.IsNullOrEmpty(root))return;
+  string path=FindMainDocument(root);
+  if(path==null)return;
+  if(!Run(704,0,path.Substring(root.TrimEnd('\\').Length+1)))return;
+  At<TextBlock>("FileName").Text="プロジェクト共通資料　"+Value(data.Element("preview"),"path");
+  SetDocumentTab(At<WrapPanel>("Tabs").Children.OfType<Button>().FirstOrDefault(b=>Equals(b.Tag,175)));
  }
  void OpenProjectHome(){
   var roots=DocumentRoots();int index=(int)data.Attribute("project");
@@ -225,18 +369,115 @@ internal sealed partial class Desktop {
   }
  }
 
- void WireProjectDocuments(){
-  At<Button>("ProjectHome").Click+=(s,e)=>OpenProjectHome();
-  At<Button>("LinkedTasks").Click+=(s,e)=>{
-   var menu=new ContextMenu();
-   foreach(var task in contextTasks){
-    string key=Value(task,"key");
-    AddDocumentItem(menu,Value(task,"title"),()=>Run(746,0,key));
+ void OpenLinkedTask(string key){
+  if(!Run(746,0,key))return;
+  OpenWorkView(false);
+  var list=At<ListBox>("Tasks");var row=list.SelectedItem as ListBoxItem;
+  if(row!=null){list.ScrollIntoView(row);row.BringIntoView();row.Focus();}
+ }
+ void OpenSelectedProjectDocument(){
+  if(data==null)return;
+  if((flags&8)!=0 && !Run(197))return;
+  int selected=(int)data.Attribute("task");
+  if(selected>=0)OpenQueueTaskDocument(selected);
+  else{ShowTaskResourceTab(null);OpenProjectHome();}
+ }
+ void OpenQueueTaskDocument(int index){
+  if(resourceTab=="ProgressTab"){
+   if(Run(702,index) && (flags&8)!=0)Run(197);
+   return;
+  }
+  if(resourceTab!=null)ShowTaskResourceTab(null);
+  if(!Run(702,index))return;
+  // Some tasks have only a result or log. Open that slot when the last-used slot is empty.
+  if(String.IsNullOrEmpty(Value(data.Element("preview"),"path"))){
+   var selected=data.Elements("task").FirstOrDefault(t=>Value(t,"id")==Value(data,"task"));
+   if(selected!=null){
+    var task=ReadDocumentTasks(DocumentProject()).Elements("task").FirstOrDefault(t=>Value(t,"key")==Value(selected,"key"));
+    var first=task==null?null:task.Elements("doc").FirstOrDefault(d=>File.Exists(FullTaskDoc(DocumentProject(),d.Value)));
+    if(first!=null){
+     int slot=Array.IndexOf(new[]{"仕様書","作業ログ","結果"},Value(first,"kind"));
+     if(slot>=0)Run(175+slot);
+    }
    }
-   ShowDocumentMenu("LinkedTasks",menu);
+  }
+  if((flags&8)!=0)Run(197);
+ }
+ void RefreshTaskLinks(){
+  string root=DocumentProject(),path=explorerPath??Value(data.Element("preview"),"path");
+  if(explorerPath!=null)root=DocumentRoots().Where(p=>path.StartsWith(p.TrimEnd((char)92)+(char)92,StringComparison.OrdinalIgnoreCase)).OrderByDescending(p=>p.Length).FirstOrDefault()??"";
+  path=path.Length==0?"":FullTaskDoc(root,path);
+  var selected=data.Elements("task").FirstOrDefault(t=>Value(t,"id")==Value(data,"task"));
+  contextTasks=new XElement[0];documentProjectTasks=new XElement[0];
+  if(resourceTab!=null || path.Length==0){
+   if(selected!=null && (resourceTab!=null || (int?)data.Attribute("doc")==1 || (int?)data.Attribute("doc")==2))contextTasks=new[]{selected};
+  }else if(root.Length>0){
+   documentProjectTasks=ReadDocumentTasks(root).Elements("task").ToArray();
+   contextTasks=documentProjectTasks.Where(t=>t.Elements("doc").Any(d=>DocComparer.Equals(FullTaskDoc(root,d.Value),path))).ToArray();
+  }
+  var links=At<TextBlock>("DocumentTaskLinks");
+  links.Inlines.Clear();
+  if(contextTasks.Length==0){
+   if(path.Length>0)links.Inlines.Add("関連タスクなし");
+   links.Visibility=Visible(path.Length>0);return;
+  }
+  links.Visibility=Visibility.Visible;links.Inlines.Add("関連タスク　");
+  foreach(var task in contextTasks){
+   string key=Value(task,"key"),title=Value(task,"title");
+   if(contextTasks.Count(t=>Value(t,"title")==title)>1)title+=" ("+key+")";
+   var link=new Hyperlink(new Run(title)){ToolTip=title+" を作業一覧で開く"};
+   System.Windows.Automation.AutomationProperties.SetName(link,title);
+   link.Click+=(sender,args)=>{args.Handled=true;OpenLinkedTask(key);};
+   if(task!=contextTasks[0])links.Inlines.Add("　／　");
+   links.Inlines.Add(link);
+  }
+ }
+ void WireProjectDocuments(){
+  At<Button>("ResultProcessor").Click+=(s,e)=>{
+   try{
+    var record=LocalReconciliation.Read<Dictionary<string,string>>(Path.ChangeExtension(contextFile,".run.json"));
+    string root=Path.GetFullPath(contextRoot).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
+    string exe=LocalReconciliation.Local(Path.GetFullPath(Path.Combine(root,record["processor"])));
+    if(!exe.StartsWith(root,StringComparison.OrdinalIgnoreCase)||!String.Equals(Path.GetExtension(exe),".exe",StringComparison.OrdinalIgnoreCase)||!File.Exists(exe))throw new IOException("実行記録のEXEが見つかりません。");
+    if(!String.Equals(LocalReconciliation.Hash(exe),record["processor_sha256"],StringComparison.OrdinalIgnoreCase))throw new IOException("現在のEXEは実行時の版と異なります。結果本文のSHA-256を確認してください。");
+    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"/select,\""+exe+"\""){UseShellExecute=false});
+   }catch(Exception ex){MessageBox.Show(window,ex.Message,"実行EXEの場所");}
   };
+  At<Button>("ResultWorkbook").Click+=(s,e)=>{
+   try{var file=At<Button>("ResultWorkbook").Tag as string;if(file!=null)OpenLocalWorkbook(LocalReconciliation.Local(file));}
+   catch(Exception ex){MessageBox.Show(window,ex.Message,"Excelを開く");}
+  };
+  At<Button>("ProjectHome").Click+=(s,e)=>{ShowTaskResourceTab(null);OpenProjectHome();};
+  At<Button>("HomeReviewOpen").Click+=(s,e)=>OpenHomeReview();
+  At<Button>("HomeReviewQueue").Click+=(s,e)=>{OpenWorkView(false);if(Run(767))At<ListBox>("Tasks").Focus();};
   At<Button>("LinkedDocs").Click+=(s,e)=>ShowRelatedDocuments();
+  At<Button>("LinkedSessions").Click+=(s,e)=>{
+   var menu=new ContextMenu();
+   PopulateSessionMenu(menu,contextTasks,documentProjectTasks,OpenLinkedTask);
+   ShowDocumentMenu("LinkedSessions",menu);
+  };
   At<Button>("DocHistory").Click+=(s,e)=>ShowDocumentHistory();
+ }
+ static void PopulateSessionMenu(ContextMenu menu,XElement[] linked,XElement[] projectTasks,Action<string> openTask){
+  var bySession=projectTasks.SelectMany(t=>t.Elements("session"),(t,s)=>new {Task=t,Session=s})
+   .ToLookup(row=>Tuple.Create(Value(row.Session,"agent"),Value(row.Session,"id")));
+  foreach(var group in LinkedSessionGroups(linked)){
+   var title=group.Select(s=>Value(s,"title")).FirstOrDefault(t=>t.Length>0);
+   var tasks=bySession[group.Key].Select(row=>row.Task).Distinct().ToArray();
+   var item=new MenuItem{Header=new TextBlock{Text=group.Key.Item1+"　"+(title??group.Key.Item2)+"　("+tasks.Length+" タスク)"},ToolTip=group.Key.Item2};
+   foreach(var task in tasks){
+    string key=Value(task,"key");
+    string name=Value(task,"title");
+    if(tasks.Count(t=>Value(t,"title")==name)>1)name+="　("+key+")";
+    var entry=new MenuItem{Header=new TextBlock{Text=name},ToolTip=key};
+    entry.Click+=(sender,args)=>openTask(key);
+    item.Items.Add(entry);
+   }
+   menu.Items.Add(item);
+  }
+ }
+ static IEnumerable<IGrouping<Tuple<string,string>,XElement>> LinkedSessionGroups(XElement[] tasks){
+  return tasks.SelectMany(t=>t.Elements("session")).GroupBy(s=>Tuple.Create(Value(s,"agent"),Value(s,"id")));
  }
  static void AddDocumentItem(ContextMenu menu,string label,Action action){
   var item=new MenuItem{Header=new TextBlock{Text=label},IsEnabled=action!=null};
@@ -268,24 +509,36 @@ internal sealed partial class Desktop {
   At<TextBlock>("CurrentRelation").Visibility=Visibility.Collapsed;
   var tabs=At<WrapPanel>("Tabs");
   Button activeTab=DocComparer.Equals(projectHomeFile,path)?At<Button>("ProjectHome"):null;
+  if(activeTab==null && path.Length==0 && (int?)data.Attribute("task")>=0)
+   activeTab=tabs.Children.OfType<Button>().FirstOrDefault(b=>Equals(b.Tag,175+(int)data.Attribute("doc")));
   SetDocumentTab(activeTab);
+  var workbook=At<Button>("ResultWorkbook");workbook.Tag=null;workbook.Visibility=Visibility.Collapsed;
+  var processor=At<Button>("ResultProcessor");processor.Visibility=Visibility.Collapsed;
+  RefreshTaskLinks();
   if(!show)return;
-  var tasks=ReadDocumentTasks(root).Elements("task");
-  contextTasks=tasks.Where(t=>t.Elements("doc").Any(d=>DocComparer.Equals(FullTaskDoc(root,d.Value),path))).ToArray();
+  int sessionCount=LinkedSessionGroups(contextTasks).Count();
+  var sessions=At<Button>("LinkedSessions");
+  sessions.Content="AIセッション ("+sessionCount+")";
+  sessions.IsEnabled=sessionCount>0;
+  sessions.ToolTip=sessionCount>0?"セッションを選ぶと、その会話を使ったタスクを開けます":"この資料に関連するAIセッションはありません";
   var selected=data.Elements("task").FirstOrDefault(t=>Value(t,"id")==Value(data,"task"));
   var current=contextTasks.FirstOrDefault(t=>selected!=null && Value(t,"key")==Value(selected,"key"));
+  if(contextTasks.Any(t=>t.Elements("doc").Any(d=>Value(d,"kind")=="結果" && DocComparer.Equals(FullTaskDoc(root,d.Value),path)))){
+   processor.Visibility=Visible(File.Exists(Path.ChangeExtension(path,".run.json")));
+   string sibling=Path.ChangeExtension(path,".xlsx");
+   if(File.Exists(sibling)){workbook.Tag=sibling;workbook.Visibility=Visibility.Visible;}
+  }
   var badge=At<TextBlock>("CurrentRelation");
   badge.Text=current==null?(contextTasks.Length==0?"関連付けられたタスクはありません":"関連タスク　"+Value(contextTasks[0],"title")+(contextTasks.Length>1?"　ほか "+(contextTasks.Length-1)+" 件":"")):
    "選択中のタスク　"+Value(current,"title")+"　／　"+String.Join("・",current.Elements("doc").Where(d=>DocComparer.Equals(FullTaskDoc(root,d.Value),path)).Select(d=>Value(d,"kind")));
   if(activeTab==null && current!=null){
    var kinds=current.Elements("doc").Where(d=>DocComparer.Equals(FullTaskDoc(root,d.Value),path)).Select(d=>Value(d,"kind")).ToArray();
-   var matches=tabs.Children.OfType<Button>().Where(b=>b.Tag!=null && kinds.Contains(b.Content as string)).ToArray();
+   var matches=tabs.Children.OfType<Button>().Where(b=>b.Tag is int && kinds.Contains(new[]{"仕様書","作業ログ","結果"}[(int)b.Tag-175])).ToArray();
    SetDocumentTab(matches.FirstOrDefault(b=>Convert.ToInt32(b.Tag)==175+(int)data.Attribute("doc"))??matches.FirstOrDefault());
   }
-  badge.Visibility=Visible(contextTasks.Length>0);
+  badge.Visibility=Visibility.Visible;
   badge.Background=current==null?Brushes.Transparent:SystemParameters.HighContrast?SystemColors.HighlightBrush:Color("#E2F1EE");
   badge.Foreground=current==null?SystemColors.ControlTextBrush:SystemParameters.HighContrast?SystemColors.HighlightTextBrush:Color("#154D4C");
-  At<Button>("LinkedTasks").Content="関連タスク ("+contextTasks.Length+")";
   try{CaptureDocument(path);}catch(IOException ex){badge.Visibility=Visibility.Visible;badge.Text+="　履歴保存エラー　"+ex.Message;}catch(UnauthorizedAccessException ex){badge.Visibility=Visibility.Visible;badge.Text+="　履歴保存エラー　"+ex.Message;}
  }
  async void ShowRelatedDocuments(){
@@ -337,7 +590,7 @@ internal sealed partial class Desktop {
     DateTime date=DateTime.ParseExact(stamp,"yyyyMMddHHmmssfffffff",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.AssumeUniversal|System.Globalization.DateTimeStyles.AdjustToUniversal);
     string label=date.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss");
     AddDocumentItem(menu,label,()=>{
-     try{new Window{Owner=window,Title=Path.GetFileName(file)+"　履歴　"+label,Width=760,Height=540,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=new TextBox{Text=File.ReadAllText(snapshot),IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(12)}}.Show();}
+     try{OpenMarkdownPreview(window,snapshot,Path.GetFileName(file)+"　履歴　"+label);}
      catch(IOException ex){MessageBox.Show(window,ex.Message,"変更履歴");}
     });
    }

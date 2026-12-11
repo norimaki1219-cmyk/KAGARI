@@ -94,6 +94,7 @@ internal sealed partial class Desktop {
    return;
   }finally{if(temp!=null && File.Exists(temp)){try{File.Delete(temp);}catch(IOException){}}}
   observations.Add(point);observations.Sort((a,b)=>a.Received.CompareTo(b.Received));
+  PaintPortfolioGoals();
   At<ComboBox>("KpiPoint").Items.Insert(1,point);
   At<ComboBox>("KpiBaseline").Items.Insert(1,point);
   memo.Clear();
@@ -168,35 +169,76 @@ internal sealed partial class Desktop {
    string detail=GoalReview(saved,end);
    if(detail.Length==0)continue;
    panel.Children.Add(new TextBlock{Text=detail,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,2)});
-   var create=new Button{Content="この改善策からタスクを起票",HorizontalAlignment=HorizontalAlignment.Left};
-   create.Click+=(s,e)=>CreateImprovement(saved);panel.Children.Add(create);
+   string encoded=EncodeImprovement(saved);
+   var existing=data.Elements("improvement").Where(x=>Value(x,"goal")==encoded).ToArray();
+   var create=new Button{Content=existing.Length==0?"改修依頼の準備":"別の登録先を確認",HorizontalAlignment=HorizontalAlignment.Left};
+   create.Click+=(s,e)=>CreateImprovement(saved,encoded);panel.Children.Add(create);
+   foreach(var task in existing.GroupBy(x=>Value(x,"project"),StringComparer.OrdinalIgnoreCase).Select(g=>g.First())){
+    string path=PathName(Value(task,"project")), key=Value(task,"key");
+    var open=new Button{Content="登録済みタスクの依頼画面を開く："+ProjectName(path),ToolTip=path,HorizontalAlignment=HorizontalAlignment.Left};
+    open.Click+=(s,e)=>{if(Run(746,0,key)){ShowWorkspace();Run(115);}};
+    panel.Children.Add(open);
+   }
   }
  }
- void CreateImprovement(KpiSnapshot saved){
+ static string EncodeImprovement(KpiSnapshot saved){
+  var link=new KpiSnapshot{Goal=saved.Goal,Received=saved.Received,Memo=saved.Memo};
+  using(var buffer=new MemoryStream()){
+   new DataContractJsonSerializer(typeof(KpiSnapshot)).WriteObject(buffer,link);
+   return Convert.ToBase64String(buffer.ToArray());
+  }
+ }
+ void CreateImprovement(KpiSnapshot saved,string encoded){
   var goal=saved.Goal;
   var paths=data.Elements("project").Select(p=>PathName(p.Value)).ToArray();
   var layout=new StackPanel{Margin=new Thickness(16)};
   layout.Children.Add(new TextBlock{Text=GoalReview(saved,saved),TextWrapping=TextWrapping.Wrap});
   layout.Children.Add(Label("登録先プロジェクト",14));
-  var destination=new ComboBox{ItemsSource=paths};
+  var names=paths.Select(ProjectName).ToArray();
+  var destination=new ComboBox{ItemsSource=paths.Select((path,i)=>new ComboBoxItem{
+   Content=names.Count(n=>String.Equals(n,names[i],StringComparison.OrdinalIgnoreCase))>1?names[i]+"  ("+path+")":names[i],ToolTip=path
+  }).ToArray()};
   var matches=Enumerable.Range(0,paths.Length).Where(i=>String.Equals(ProjectPrefix+ProjectName(paths[i]),goal.Scope,StringComparison.OrdinalIgnoreCase)).ToArray();
   destination.SelectedIndex=matches.Length==1?matches[0]:goal.Scope.StartsWith(ProjectPrefix)?-1:(int)data.Attribute("project");
   layout.Children.Add(destination);layout.Children.Add(Label("タスク名",14));
   var title=new TextBox{Text=String.IsNullOrWhiteSpace(saved.Memo)?goal.Scope+" "+goal.Metric+"の改善":saved.Memo.Replace('\r',' ').Replace('\n',' '),MaxLength=300};
   layout.Children.Add(title);
-  var submit=new Button{Content="未着手で登録",HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,10,0,0)};
+  var guidance=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,0)};
+  layout.Children.Add(guidance);
+  var submit=new Button{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,10,0,0)};
+  Action updateSubmit=()=>{
+   int i=destination.SelectedIndex;
+   bool registered=i>=0 && RegisteredImprovementKey(encoded,paths[i]).Length>0;
+   title.IsEnabled=!registered;
+   submit.IsEnabled=i>=0&&(registered||!String.IsNullOrWhiteSpace(title.Text));
+   submit.Content=registered?"登録済みタスクの依頼画面を開く":"登録して依頼画面へ";
+   guidance.Text=i<0?"登録先のプロジェクトを選んでください。":registered?"すでに登録済みです。既存のタイトル・下書きは上書きしません。":"未着手で登録します。AIに送る前に、依頼画面で担当AIと内容を確認してください。";
+  };
+  destination.SelectionChanged+=(s,e)=>updateSubmit();
+  title.TextChanged+=(s,e)=>updateSubmit();
+  updateSubmit();
   layout.Children.Add(submit);
   var dialog=new Window{Owner=window,Title="改善タスクの起票",Width=510,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=layout};
   submit.Click+=(s,e)=>{
-   if(destination.SelectedIndex<0 || String.IsNullOrWhiteSpace(title.Text)){MessageBox.Show(dialog,"登録先とタスク名を指定してください。");return;}
-   var link=new KpiSnapshot{Goal=goal,Received=saved.Received,Memo=saved.Memo};
-   using(var buffer=new MemoryStream()){
-    new DataContractJsonSerializer(typeof(KpiSnapshot)).WriteObject(buffer,link);
-    string input=title.Text.Trim()+"\n"+goal.CheckDate+"\n"+Convert.ToBase64String(buffer.ToArray())+"\n"+GoalReview(saved,saved);
-    if(Run(763,destination.SelectedIndex,input)){dialog.DialogResult=true;}
-   }
+   if(destination.SelectedIndex<0)return;
+   string path=paths[destination.SelectedIndex];
+   string existingKey=RegisteredImprovementKey(encoded,path);
+   if(existingKey.Length>0){if(Run(746,0,existingKey))dialog.DialogResult=true;return;}
+   if(String.IsNullOrWhiteSpace(title.Text))return;
+   int project=Array.FindIndex(data.Elements("project").Select(p=>PathName(p.Value)).ToArray(),p=>String.Equals(p,path,StringComparison.OrdinalIgnoreCase));
+   if(project<0){MessageBox.Show(dialog,"登録先が変更されました。ダイアログを閉じて選び直してください。");return;}
+   string draft="変更内容："+title.Text.Trim()+"\n\n根拠・KPI目標（実装の完了条件とは別）：\n"+GoalReview(saved,saved)+"\n\n完了条件：変更後の動作を検証し、変更点と結果を報告する。";
+   string input=title.Text.Trim()+"\n"+goal.CheckDate+"\n"+encoded+"\n"+draft;
+   submit.IsEnabled=false;
+   try{if(Run(763,project,input)){dialog.DialogResult=true;}}
+   finally{submit.IsEnabled=true;}
   };
-  if(dialog.ShowDialog()==true)ShowWorkspace();
+  if(dialog.ShowDialog()==true){ShowWorkspace();Run(115);}
+ }
+ string RegisteredImprovementKey(string encoded,string path){
+  var task=data.Elements("improvement").FirstOrDefault(x=>Value(x,"goal")==encoded &&
+   String.Equals(PathName(Value(x,"project")),path,StringComparison.OrdinalIgnoreCase));
+  return task==null?"":Value(task,"key");
  }
  void OpenGoal(System.Xml.Linq.XElement task,string encoded){
   try{
@@ -206,7 +248,23 @@ internal sealed partial class Desktop {
     reviewPoint=saved;
    }
   }catch(Exception){MessageBox.Show(window,"このタスクのKPI記録を読み込めません。");return;}
-  reviewTask=Value(task,"title")+"　作業状態　"+states[(int)task.Attribute("state")];
+  ReviewPortfolioGoal(reviewPoint,Value(task,"title")+"　作業状態　"+states[(int)task.Attribute("state")]);
+ }
+ void PaintPortfolioGoals(){
+  var list=At<StackPanel>("PortfolioGoals");list.Children.Clear();
+  foreach(var item in observations.AsEnumerable().Reverse().Where(p=>p.Goal!=null)){
+   var saved=item;var goal=saved.Goal;
+   if(GoalReview(saved,saved).Length==0)continue;
+   var caption=goal.Scope+"　"+goal.Metric+" "+goal.Target+(goal.AtLeast?"以上":"以下")+"　確認日 "+goal.CheckDate;
+   if(!String.IsNullOrEmpty(saved.Memo))caption=saved.Memo+"　"+caption;
+   var link=new Button{Content=caption,ToolTip="この目標の実績と関連タスクを開く",HorizontalAlignment=HorizontalAlignment.Left};
+   link.Click+=(sender,args)=>ReviewPortfolioGoal(saved,"計画した目標");list.Children.Add(link);
+  }
+  At<TextBlock>("PortfolioGoalsHeading").Visibility=Visible(list.Children.Count>0);
+ }
+ void ReviewPortfolioGoal(KpiSnapshot point,string label){
+  reviewPoint=point;
+  reviewTask=label;
   At<TabItem>("KpiTrendTab").IsSelected=true;
   At<ComboBox>("KpiPoint").SelectedIndex=analyticsData==null && observations.Count>0?1:0;
   UpdateKpiScopes(DisplayPoint??reviewPoint);

@@ -55,6 +55,10 @@ internal sealed partial class Desktop {
   public string id {get;set;}
   public string channel {get;set;}
   public string ts {get;set;}
+  public string status {get;set;}
+  public int count {get;set;}
+  public string error {get;set;}
+  public string permalink {get;set;}
   public string[] replies {get;set;}
  }
  public sealed class NewsState {
@@ -64,6 +68,7 @@ internal sealed partial class Desktop {
   public Dictionary<string,string> jobFirstSeen;
   public Dictionary<string,string> lastPatrol=new Dictionary<string,string>();
   public Dictionary<string,NewsReceipt> patrolReceipts=new Dictionary<string,NewsReceipt>();
+  public Dictionary<string,NewsReceipt> patrolHistory=new Dictionary<string,NewsReceipt>();
   public List<string> readNewsUrls=new List<string>();
   public NewsReceipt pendingDots;
   public NewsReceipt pendingMuse;
@@ -168,28 +173,52 @@ internal sealed partial class Desktop {
  static string PatrolWho(string key){return key.Substring(key.LastIndexOf('/')+1);}
  static async System.Threading.Tasks.Task<bool> ReceivePatrol(string key,NewsReceipt receipt){
   string who=PatrolWho(key),partial;
-  var response=await SlackNewsCall("read",new {receipt.id,receipt.channel,receipt.ts,collector=who});
-  var items=CollectReply(response.replies??new string[0],who,out partial);
-  if(items==null)return false;
-  UpdateNews(s=>{
-   if(!s.patrolReceipts.Remove(key))return;
-   foreach(var item in items.AsEnumerable().Reverse()){
-    s.articles.RemoveAll(old=>old.ReadKey==item.ReadKey && old.collector==who);s.articles.Insert(0,item);
+  try{
+   var response=await SlackNewsCall("read",new {receipt.id,receipt.channel,receipt.ts,collector=who});
+   var items=CollectReply(response.replies??new string[0],who,out partial);
+   if(items==null){
+    NewsReceipt current;
+    if(LoadNews().patrolHistory.TryGetValue(key,out current) && current.status=="エラー")
+     UpdateNews(s=>{if(s.patrolReceipts.ContainsKey(key)){current=s.patrolHistory[key];current.status="返信待ち";current.error=null;}});
+    return false;
    }
-  });
-  return true;
+   UpdateNews(s=>{
+    if(!s.patrolReceipts.Remove(key))return;
+    foreach(var item in items.AsEnumerable().Reverse()){
+     s.articles.RemoveAll(old=>old.ReadKey==item.ReadKey && old.collector==who);s.articles.Insert(0,item);
+    }
+    receipt.status="取込完了";receipt.count=items.Count;receipt.error=null;s.patrolHistory[key]=receipt;
+   });
+   return true;
+  }catch(Exception ex){
+   UpdateNews(s=>{if(s.patrolReceipts.ContainsKey(key)){var current=s.patrolHistory[key];current.status="エラー";current.error=ex.Message;}});
+   throw;
+  }
  }
  static async System.Threading.Tasks.Task SendPatrol(string who,string date){
-  string key=date+"/"+who;bool reserved=false;
-  var state=UpdateNews(s=>{
-   string last;if(s.lastPatrol.TryGetValue(who,out last) && last==date)return;
-   s.lastPatrol[who]=date;reserved=true;
-  });
-  if(!reserved)return;
-  string id=Guid.NewGuid().ToString("N");
-  string prompt="KAGARI AIニュース定期巡回 "+key+" "+id+"。最近の更新を確認し、既報と同じ内容は除いてください。結果JSONはこのDMのスレッドへ。\n"+NewsRequest(who,state.sources);
-  var receipt=await SlackNewsCall("send",new {prompt=prompt,collector=who});
-  receipt.id=id;UpdateNews(s=>s.patrolReceipts[key]=receipt);
+  string key=date+"/"+who;
+  Directory.CreateDirectory(Path.GetDirectoryName(newsFile));
+  // A process exit releases the file handle. Reload the record after acquiring it.
+  using(LockNews(newsFile+"."+date+"."+who)){
+   var current=LoadNews();NewsReceipt record;
+   if(current.patrolHistory.TryGetValue(key,out record)){
+    if(!String.IsNullOrEmpty(record.ts) || record.status=="取込完了")return;
+   }else{
+    string last;if(current.lastPatrol.TryGetValue(who,out last) && last==date)return;
+    record=new NewsReceipt{id="KAGARI-NEWS-"+who.ToUpperInvariant()+"-"+date,status="受付"};
+    UpdateNews(s=>s.patrolHistory[key]=record);
+   }
+   string prompt="KAGARI AIニュース定期巡回 "+key+" "+record.id+"。最近の更新を確認し、既報と同じ内容は除いてください。結果JSONはこのDMのスレッドへ。\n"+NewsRequest(who,current.sources);
+   try{
+    var receipt=await SlackNewsCall("patrol",new {prompt,collector=who,record.id,day=date});
+    if(String.IsNullOrEmpty(receipt.ts) || String.IsNullOrEmpty(receipt.channel))throw new IOException("Slackの受付を確認できません。");
+    receipt.id=record.id;receipt.status="返信待ち";
+    UpdateNews(s=>{s.patrolReceipts[key]=receipt;s.patrolHistory[key]=receipt;s.lastPatrol[who]=date;});
+   }catch(Exception ex){
+    UpdateNews(s=>{record.status="エラー";record.error=ex.Message;s.patrolHistory[key]=record;});
+    throw;
+   }
+  }
  }
  static int ReceiveScheduledDots(string day){
   DateTime date;
@@ -211,8 +240,9 @@ internal sealed partial class Desktop {
   if(agents!="both" && agents!="muse" && agents!="dots")return 2;
   string day=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(9)).ToString("yyyy-MM-dd");
   var errors=new List<string>();
-  foreach(var who in agents=="both"?new[]{"muse","dots"}:new[]{agents}){
-   try{SendPatrol(who,day).GetAwaiter().GetResult();}catch(Exception ex){errors.Add(who+" "+ex.Message);}
+  // Dots posts from personal Slack. Older scheduled tasks can still pass "both".
+  if(agents!="dots"){
+   try{SendPatrol("muse",day).GetAwaiter().GetResult();}catch(Exception ex){errors.Add("muse "+ex.Message);}
   }
   try{
    var waiting=LoadNews().patrolReceipts.ToArray();
@@ -283,7 +313,12 @@ internal sealed partial class Desktop {
    using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
    using(var reader=new StreamReader(file)){
     var saved=new JavaScriptSerializer{MaxJsonLength=int.MaxValue}.Deserialize<NewsState>(reader.ReadToEnd());
-    if(path==jobsFile)NormalizeJobs(saved);return saved;
+    if(path==jobsFile)NormalizeJobs(saved);
+    else foreach(var pair in saved.patrolReceipts){
+     if(saved.patrolHistory.ContainsKey(pair.Key))continue;
+     pair.Value.status="返信待ち";saved.patrolHistory[pair.Key]=pair.Value;
+    }
+    return saved;
    }
   }
   var state=new NewsState();if(path==jobsFile)state.sources=new string[0];return state;
@@ -325,6 +360,9 @@ internal sealed partial class Desktop {
  Button newsButton;
  bool newsReady;
  void HideNews(){
+  At<Border>("CycleDashboard").Visibility=Visibility.Collapsed;
+  At<Border>("HomePage").Visibility=Visibility.Collapsed;
+  At<Border>("SkillSettingsPage").Visibility=Visibility.Collapsed;
   At<Border>("Jobs").Visibility=Visibility.Collapsed;
   System.Windows.Controls.Primitives.Selector.SetIsSelected(jobsButton,false);
   At<Border>("News").Visibility=Visibility.Collapsed;
@@ -339,7 +377,7 @@ internal sealed partial class Desktop {
   HideGuard();HideCulture();
   At<Grid>("Workspace").Visibility=Visibility.Collapsed;
   At<Border>("Analytics").Visibility=Visibility.Collapsed;
-  foreach(var b in At<StackPanel>("Rail").Children.OfType<Button>())
+  foreach(var b in At<Panel>("Rail").Children.OfType<Button>())
    System.Windows.Controls.Primitives.Selector.SetIsSelected(b,b==newsButton);
   host.Visibility=Visibility.Visible;
  }
@@ -370,6 +408,41 @@ internal sealed partial class Desktop {
   agent.SelectionChanged+=delegate{showEndpoint();};showEndpoint();
   var status=At<TextBlock>("NewsStatus");
   InitPatrol(status);
+  var history=At<Expander>("NewsHistory");
+  var rows=At<StackPanel>("NewsHistoryRows");
+  Action paintFreshness=delegate{
+   var entries=state.patrolHistory.OrderByDescending(p=>p.Key,StringComparer.Ordinal).ToList();
+   rows.Children.Clear();
+   var latestDay=entries.Select(p=>p.Key.Split('/')[0]).FirstOrDefault();
+   var summary=new List<string>();
+   foreach(var entry in entries){
+    var record=entry.Value;
+    string label=(PatrolWho(entry.Key)=="muse"?"Muse":"Dots")+"　"+record.status+(record.status=="取込完了"?" "+record.count+"件":"");
+    string day=entry.Key.Split('/')[0];
+    if(day==latestDay)summary.Add(label);
+    var line=new WrapPanel();
+    line.Children.Add(new TextBlock{Text=day+"　"+label,VerticalAlignment=VerticalAlignment.Center,ToolTip=record.error});
+    if(!String.IsNullOrEmpty(record.ts)){
+     var link=new Button{Content="スレッドを開く",Margin=new Thickness(8,0,0,0)};
+     link.Click+=async delegate{
+      try{
+       var reply=await SlackNewsCall("link",new {record.channel,record.ts});
+       System.Diagnostics.Process.Start(NewsUrl(reply.permalink));
+      }catch(Exception ex){status.Text=ex.Message;}
+     };
+     line.Children.Add(link);
+    }
+    rows.Children.Add(line);
+   }
+   history.Header=latestDay==null?"巡回履歴（まだありません）":latestDay+"　"+String.Join("　／　",summary)+"　履歴";
+   int waiting=state.patrolReceipts.Count+(state.pendingDots==null?0:1)+(state.pendingMuse==null?0:1);
+   var latest=state.articles.Select(a=>{
+    DateTimeOffset parsed;return DateTimeOffset.TryParse(a.collected,out parsed)?(DateTimeOffset?)parsed:null;
+   }).Where(t=>t.HasValue).OrderByDescending(t=>t).FirstOrDefault();
+   var freshness=At<TextBlock>("NewsFreshness");
+   freshness.Text=(latest.HasValue?"最新記事の取込 "+latest.Value.LocalDateTime.ToString("MM/dd HH:mm"):"取り込んだ記事はまだありません")+
+    (waiting>0?"　／　返信待ち "+waiting+" 件":"");
+  };
   var list=At<ListBox>("NewsList");
   var save=At<Button>("NewsSave");var fetch=At<Button>("NewsFetch");var copy=At<Button>("NewsCopy");
   var paste=At<Button>("NewsPaste");var stopWaiting=At<Button>("NewsStop");
@@ -380,6 +453,7 @@ internal sealed partial class Desktop {
    fetch.ToolTip=!api?"登録URLを"+name+"にSlackのDMで依頼し、返信を自動で取り込みます。":null;
    copy.Visibility=api?Visibility.Visible:Visibility.Collapsed;
    stopWaiting.Visibility=pending?Visibility.Visible:Visibility.Collapsed;
+   paintFreshness();
   };
   endpoint.TextChanged+=delegate{updateFetch();};agent.SelectionChanged+=delegate{updateFetch();};updateFetch();
   stopWaiting.Click+=delegate{
@@ -395,47 +469,85 @@ internal sealed partial class Desktop {
    At<ScrollViewer>("NewsScroll").ScrollToTop();
   };
   variant.SelectionChanged+=delegate{showSource();};
+  NewsItem displayedStory=null;
   Action select=delegate{
-   var i=list.SelectedItem as NewsItem;
+   var i=list.SelectedItem as NewsItem;displayedStory=i;
    variant.ItemsSource=i==null?null:i.Sources;variant.SelectedIndex=i==null?-1:0;variant.Visibility=i!=null && i.Sources.Count>1?Visibility.Visible:Visibility.Collapsed;showSource();reader.Visibility=i==null?Visibility.Collapsed:Visibility.Visible;
    At<TextBlock>("NewsEmpty").Visibility=i==null?Visibility.Visible:Visibility.Collapsed;
 
    At<ScrollViewer>("NewsScroll").ScrollToTop();
   };
-  var tabs=At<TabControl>("NewsTabs");
+  var categories=At<ListBox>("NewsCategories");
+  var toggle=At<Button>("NewsSidebarToggle");
+  toggle.Click+=delegate{
+   bool hide=categories.Visibility==Visibility.Visible;
+   categories.Visibility=hide?Visibility.Collapsed:Visibility.Visible;
+   toggle.Content=hide?"\uE76C":"\uE76B";toggle.ToolTip=hide?"分類を開く":"分類を折りたたむ";
+   System.Windows.Automation.AutomationProperties.SetName(toggle,(string)toggle.ToolTip);
+  };
+  var keyword=At<TextBox>("NewsKeyword");var unreadOnly=At<CheckBox>("NewsUnread");
   var markTabRead=At<Button>("NewsMarkTabRead");
+  var listPane=At<DockPanel>("NewsListPane");
+  var actions=At<Button>("NewsListActions");
+  var menu=new ContextMenu{PlacementTarget=actions,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+  var filter=new MenuItem{Header="未読のみ",IsCheckable=true};
+  var bulk=new MenuItem();
+  menu.Items.Add(filter);menu.Items.Add(bulk);
+  actions.ContextMenu=menu;
+  menu.Opened+=delegate{
+   filter.IsChecked=unreadOnly.IsChecked==true;
+   bulk.Header=markTabRead.Content;bulk.IsEnabled=markTabRead.IsEnabled;
+  };
+  actions.Click+=delegate{menu.IsOpen=true;};
+  filter.Click+=delegate{unreadOnly.IsChecked=filter.IsChecked;};
+  bulk.Click+=delegate{markTabRead.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
+  listPane.SizeChanged+=delegate{
+   bool compact=listPane.ActualHeight<290;
+   var full=compact?Visibility.Collapsed:Visibility.Visible;
+   At<TextBlock>("NewsCount").Visibility=full;At<Label>("NewsSearchLabel").Visibility=full;
+   unreadOnly.Visibility=full;markTabRead.Visibility=full;
+   actions.Visibility=compact?Visibility.Visible:Visibility.Collapsed;
+  };
+  root.SizeChanged+=delegate{
+   At<ScrollViewer>("NewsHistoryScroll").MaxHeight=Math.Min(152,Math.Max(44,root.ActualHeight-320));
+  };
   const string all="すべて";
-  foreach(string category in new[]{all}.Concat(newsCategories))tabs.Items.Add(new TabItem{Tag=category,Header="0"});
-  tabs.SelectedIndex=0;
+  var categoryIcons=new Dictionary<string,string>{
+   {all,"\uE80A"},{"モデル・研究","\uE721"},{"製品・機能","\uE7B8"},{"開発ツール","\uE943"},
+   {"安全性・ガバナンス","\uEA18"},{"産業・活用","\uEC06"},{"ニュースダイジェスト","\uE8A5"},{"その他","\uE712"}
+  };
+  var badges=new Dictionary<string,TextBlock>();
+  foreach(string category in new[]{all}.Concat(newsCategories)){
+   var line=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(3,4,3,4)};
+   line.Children.Add(new TextBlock{Text=categoryIcons[category],FontFamily=new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),FontSize=17,Width=24,VerticalAlignment=VerticalAlignment.Center});
+   var badge=new TextBlock{VerticalAlignment=VerticalAlignment.Center};line.Children.Add(badge);badges[category]=badge;
+   var item=new ListBoxItem{Tag=category,Content=line};
+   TextSearch.SetText(item,category);categories.Items.Add(item);
+  }
+  categories.SelectedIndex=0;
   var stories=new List<NewsItem>();
   bool updatingList=false;
   Func<NewsItem,string> categoryOf=i=>newsCategories.Contains(i.category)?i.category:"その他";
-  Action updateReadButton=delegate{
-   var tab=tabs.SelectedItem as TabItem;
-   if(tab==null)return;
-   string scope=(string)tab.Tag==all?"全分類":(string)tab.Tag;
-   markTabRead.IsEnabled=tab.Header!=null;
-   markTabRead.Content=tab.Header==null?"新着はありません":("新着 "+tab.Header+" 件を閲覧済みにする");
-   markTabRead.ToolTip=scope+"のニュースが対象です";
-  };
+  var scope=new List<NewsItem>();
   Action updateBadges=delegate{
    var seen=new HashSet<string>(state.readNewsUrls);
    foreach(var story in stories)story.SetUnread(!story.Sources.Any(i=>seen.Contains(i.ReadKey)));
    var unread=stories.Where(story=>story.IsUnread).ToList();
-   foreach(TabItem tab in tabs.Items){
+   foreach(ListBoxItem tab in categories.Items){
     string category=(string)tab.Tag;
     int count=category==all?unread.Count:unread.Count(i=>categoryOf(i)==category);
-    tab.Header=count==0?null:count.ToString();
+    badges[category].Text=count==0?"":count.ToString();
     tab.ToolTip=category+"：新着 "+count+"件";
     System.Windows.Automation.AutomationProperties.SetName(tab,category+"、新着 "+count+"件");
    }
-   updateReadButton();
+
   };
   const int pageSize=20;
   int pageIndex=0;
   var visible=new List<NewsItem>();
   var prevPage=At<Button>("NewsPrevPage");
   var nextPage=At<Button>("NewsNextPage");
+  bool keepArticle=false;
   Action showPage=delegate{
    int lastPage=Math.Max(0,(visible.Count-1)/pageSize);
    pageIndex=Math.Max(0,Math.Min(pageIndex,lastPage));
@@ -446,7 +558,7 @@ internal sealed partial class Desktop {
     list.ItemsSource=page;
     list.SelectedItem=previous==null?null:page.Find(i=>i.Sources.Any(a=>a.ReadKey==previous.ReadKey));
     if(page.Count>0)list.ScrollIntoView(list.SelectedItem??page[0]);
-    select();
+    if(!keepArticle)select();
    }finally{updatingList=false;}
    prevPage.IsEnabled=pageIndex>0;
    nextPage.IsEnabled=pageIndex<lastPage;
@@ -454,16 +566,30 @@ internal sealed partial class Desktop {
    At<StackPanel>("NewsPager").Visibility=lastPage>0?Visibility.Visible:Visibility.Collapsed;
   };
   Action applyTab=delegate{
-   var tab=tabs.SelectedItem as TabItem;if(tab==null)return;
-   updateReadButton();
+   var tab=categories.SelectedItem as ListBoxItem;if(tab==null)return;
+
    string category=(string)tab.Tag;
-   visible=category==all?stories:stories.Where(i=>categoryOf(i)==category).ToList();
+   scope=category==all?stories:stories.Where(i=>categoryOf(i)==category).ToList();
+   actions.Content=unreadOnly.IsChecked==true?"未読 ▾":"操作 ▾";
+   string query=keyword.Text.Trim();
+   visible=scope.Where(i=>(unreadOnly.IsChecked!=true || i.IsUnread) && (query.Length==0 ||
+    i.Sources.Any(a=>(a.title??"").IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0 || (a.summary??"").IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0))).ToList();
+   markTabRead.Content=category==all?"全分類の全記事を閲覧済みにする":"この分類の全記事を閲覧済みにする";
+   markTabRead.IsEnabled=scope.Any(i=>i.IsUnread);
     At<TextBlock>("NewsCount").Text=(category==all?"全分類":category)+"  ·  ニュース "+visible.Count+"件  ·  収集結果 "+visible.Sum(i=>i.Sources.Count)+"件";
-    At<TextBlock>("NewsEmpty").Text=visible.Count==0?"この分類にはまだニュースがありません。":"一覧からニュースを選択してください。";
+    At<TextBlock>("NewsEmpty").Text=visible.Count==0?"条件に一致する記事はありません。":"一覧からニュースを選択してください。";
    showPage();
   };
-  Action refresh=delegate{stories=NewsStories(state.articles);updateBadges();applyTab();};
-  tabs.SelectionChanged+=delegate{pageIndex=0;applyTab();};
+  Action refresh=delegate{
+   stories=NewsStories(state.articles);updateBadges();
+   keepArticle=unreadOnly.IsChecked==true && list.SelectedItem==null && displayedStory!=null;
+   try{applyTab();}finally{keepArticle=false;}
+   paintFreshness();
+  };
+  keyword.TextChanged+=delegate{pageIndex=0;applyTab();};
+  unreadOnly.Checked+=delegate{pageIndex=0;applyTab();};
+  unreadOnly.Unchecked+=delegate{pageIndex=0;applyTab();};
+  categories.SelectionChanged+=delegate{pageIndex=0;applyTab();};
   prevPage.Click+=delegate{if(pageIndex>0){pageIndex--;showPage();}};
   nextPage.Click+=delegate{if(nextPage.IsEnabled){pageIndex++;showPage();}};
   Action<IEnumerable<NewsItem>> markRead=delegate(IEnumerable<NewsItem> items){
@@ -475,13 +601,16 @@ internal sealed partial class Desktop {
      foreach(var key in keys)if(seen.Add(key))s.readNewsUrls.Add(key);
     });
     updateBadges();
+    if(unreadOnly.IsChecked==true)applyTab();else markTabRead.IsEnabled=scope.Any(i=>i.IsUnread);
    }catch(Exception ex){status.Text="既読の保存に失敗しました。"+ex.Message;}
   };
-  markTabRead.Click+=delegate{markRead(visible);};
+  markTabRead.Click+=delegate{markRead(scope);};
   list.SelectionChanged+=delegate{
    if(updatingList)return;
    select();var story=list.SelectedItem as NewsItem;
-   if(story!=null && !story.Sources.All(i=>state.readNewsUrls.Contains(i.ReadKey)))markRead(new[]{story});
+   if(story!=null && !story.Sources.All(i=>state.readNewsUrls.Contains(i.ReadKey))){
+    keepArticle=true;try{markRead(new[]{story});}finally{keepArticle=false;}
+   }
   };
   refresh();
   Action persist=delegate{
@@ -523,9 +652,9 @@ internal sealed partial class Desktop {
      refresh();updateFetch();
      report(who,items.Count==0?"収集完了（該当0件）":items.Count+"件を取り込みました。");return;
     }
-    if(partial!=null){report(who,partial);return;}
-    report(who,(replies.Length==0?"DM返信なし・開始未確認":"返信あり・記事一覧待ち")+" "+DateTime.Now.ToString("HH:mm:ss"));
-   }catch(Exception e){report(who,e.Message);}finally{checking.Remove(who);}
+    if(partial!=null){report(who,"返信の一部を受信・残り待ち： "+partial);return;}
+    report(who,(replies.Length==0?"返信待ち（まだ返信なし）":"返信受信・結果JSON待ち")+" "+DateTime.Now.ToString("HH:mm:ss"));
+   }catch(Exception){report(who,"返信を確認できませんでした。再確認してください。");}finally{checking.Remove(who);}
   };
   bool pollingPatrol=false;
   DateTime lastDiskChange=File.GetLastWriteTimeUtc(newsFile);
@@ -534,14 +663,17 @@ internal sealed partial class Desktop {
    pollingPatrol=true;
    try{
     var snapshot=LoadNews();
+    string today=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(9)).ToString("yyyy-MM-dd");
+    NewsReceipt interrupted;
+    if(snapshot.patrolHistory.TryGetValue(today+"/muse",out interrupted) && String.IsNullOrEmpty(interrupted.ts))
+     try{await SendPatrol("muse",today);}catch(Exception ex){report("muse",ex.Message);}
     foreach(var entry in snapshot.patrolReceipts){
-     try{await ReceivePatrol(entry.Key,entry.Value);}catch(Exception ex){report(PatrolWho(entry.Key),ex.Message);}
+     try{await ReceivePatrol(entry.Key,entry.Value);}catch(Exception){report(PatrolWho(entry.Key),"定期巡回の返信を確認できませんでした。");}
     }
     var modified=File.GetLastWriteTimeUtc(newsFile);
     if(modified!=lastDiskChange){state=LoadNews();refresh();updateFetch();lastDiskChange=modified;}
-    if(state.patrolReceipts.Count>0 && state.pendingDots==null && state.pendingMuse==null)
-     status.Text="定期巡回の返信待ち "+state.patrolReceipts.Count+"件";
-   }catch(Exception ex){status.Text=ex.Message;}finally{pollingPatrol=false;}
+    paintFreshness();
+   }catch(Exception){status.Text="定期巡回の結果を確認できませんでした。";}finally{pollingPatrol=false;}
   };
   var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(65)};
   timer.Tick+=async delegate{if(root.IsVisible)await System.Threading.Tasks.Task.WhenAll(checkReply("dots"),checkReply("muse"),checkPatrol());};
@@ -572,7 +704,7 @@ internal sealed partial class Desktop {
    openLink(e.Uri.OriginalString);
   }));
   open.Click+=delegate{var item=variant.SelectedItem as NewsItem;if(item!=null)openLink(item.url);};
-  task.Click+=delegate{var i=(NewsItem)list.SelectedItem;string note=String.Join("\n\n",i.Sources.Select(a=>a.summary+"\n\n重要な理由\n"+a.significance+"\n\n原文　"+a.url+(String.IsNullOrEmpty(a.source)?"":"\n登録ソース　"+a.source)+"\n収集担当　"+a.collector));Run(747,0,i.title+"\n"+note);};
+  task.Click+=delegate{var i=displayedStory;if(i==null)return;string note=String.Join("\n\n",i.Sources.Select(a=>a.summary+"\n\n重要な理由\n"+a.significance+"\n\n原文　"+a.url+(String.IsNullOrEmpty(a.source)?"":"\n登録ソース　"+a.source)+"\n収集担当　"+a.collector));Run(747,0,i.title+"\n"+note);};
 
  }
 }

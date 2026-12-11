@@ -4,7 +4,9 @@
 )
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-$assembly=[Reflection.Assembly]::LoadFrom((Resolve-Path (Join-Path $PSScriptRoot '..\KAGARI.exe')).Path)
+$workspaceExe=Join-Path $PSScriptRoot '..\KAGARI.Workspace.exe'
+if(!(Test-Path -LiteralPath $workspaceExe)){ $workspaceExe=Join-Path $PSScriptRoot '..\KAGARI.exe' }
+$assembly=[Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $workspaceExe).Path)
 $type=$assembly.GetType('Desktop',$true)
 $flags=[Reflection.BindingFlags]'NonPublic,Static'
 $today=[DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9)).ToString('yyyy-MM-dd')
@@ -20,26 +22,35 @@ if($Action -eq 'prepare'){
  $params=New-Object 'object[]' 2
  $params[0]='dots';$params[1]=$state.sources
  $spec=$request.Invoke($null,$params)
- $out=@{day=$Day;id=$id;channel=$target;registered=($state.lastPatrol['dots'] -eq $Day -or $state.patrolReceipts.ContainsKey($key));message=("<@U0CDNM1HTNX> KAGARIの定期巡回 "+$id+"。登録ソースの新着で前回と重複しない内容を調査し、このスレッドに結果JSONを返信してください。依頼IDも返信に添えてください。"+[Environment]::NewLine+$spec)}
+ $update={param($s)
+  if(!$s.patrolHistory.ContainsKey($key) -and $s.lastPatrol['dots'] -ne $Day){
+   $record=[Activator]::CreateInstance($type.GetNestedType('NewsReceipt'))
+   $record.id=$id;$record.status='受付';$s.patrolHistory[$key]=$record
+  }
+ }
+ $dt=[Action[int]].GetGenericTypeDefinition().MakeGenericType($type.GetNestedType('NewsState'))
+ $cb=[System.Management.Automation.LanguagePrimitives]::ConvertTo($update,$dt)
+ $state=$type.GetMethod('UpdateNews',$flags).Invoke($null,@($cb))
+ $out=@{day=$Day;id=$id;channel=$target;registered=($state.lastPatrol['dots'] -eq $Day -or $state.patrolHistory[$key].ts);message=("<@U0CDNM1HTNX> KAGARIの定期巡回 "+$id+"。登録ソースの新着で前回と重複しない内容を調査し、このスレッドに結果JSONを返信してください。依頼IDも返信に添えてください。"+[Environment]::NewLine+$spec)}
  [Console]::Write(($out|ConvertTo-Json -Compress));exit 0
 }
 if($Channel -cne $target -or $MessageTs -notmatch '^\d{10,}\.\d{6}$'){throw 'Slack送信結果の #news チャンネルIDと親投稿tsを指定してください。'}
 $new=[Activator]::CreateInstance($type.GetNestedType('NewsReceipt'))
-$new.channel=$target;$new.ts=$MessageTs;$new.id=$id
+$new.channel=$target;$new.ts=$MessageTs;$new.id=$id;$new.status="返信待ち"
 $update={param($s)
- if($s.patrolReceipts.ContainsKey($key)){
-  if($s.patrolReceipts[$key].ts -cne $MessageTs){throw '同日の別スレッドが登録済みです。'}
+ if($s.patrolHistory[$key].ts){
+  if($s.patrolHistory[$key].ts -cne $MessageTs){throw '同日の別スレッドが登録済みです。'}
   return
  }
  if($s.lastPatrol['dots'] -eq $Day){return}
- $s.patrolReceipts[$key]=$new
+ $s.patrolHistory[$key]=$new;$s.patrolReceipts[$key]=$new
  if(!$s.lastPatrol['dots'] -or $s.lastPatrol['dots'] -lt $Day){$s.lastPatrol['dots']=$Day}
 }
 $dt=[Action[int]].GetGenericTypeDefinition().MakeGenericType($type.GetNestedType('NewsState'))
 $cb=[System.Management.Automation.LanguagePrimitives]::ConvertTo($update,$dt)
 $result=$type.GetMethod('UpdateNews',$flags).Invoke($null,@($cb))
-if(!$result.patrolReceipts.ContainsKey($key) -and $result.lastPatrol['dots'] -ne $Day){throw '依頼記録の保存を確認できません。'}
+if(!$result.patrolHistory[$key].ts -and $result.lastPatrol['dots'] -ne $Day){throw '依頼記録の保存を確認できません。'}
 if($result.patrolReceipts.ContainsKey($key)){
- Start-Process -FilePath (Join-Path $PSScriptRoot '..\KAGARI.exe') -ArgumentList @('--news-receive',$Day) -WindowStyle Hidden
+ Start-Process -FilePath $workspaceExe -ArgumentList @('--news-receive',$Day) -WindowStyle Hidden
 }
 [Console]::Write('registered')

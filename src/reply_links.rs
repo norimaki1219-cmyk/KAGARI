@@ -148,7 +148,7 @@ pub fn style_ranges<T>(h:H,id:i32,ranges:&[(i32,i32,T)]) {
 }
 #[derive(Debug)]
 pub(super) enum LinkError {
-    Missing(PathBuf),
+    Missing { scope: PathBuf, project: PathBuf },
     Outside,
     Read(String),
 }
@@ -195,7 +195,7 @@ pub(super) fn resolve(task: &Task, target: &str) -> std::result::Result<PathBuf,
         }
     }
     if let Some(e) = error { Err(LinkError::Read(e)) }
-    else if inside { Err(LinkError::Missing(scope.to_owned())) }
+    else if inside { Err(LinkError::Missing { scope: scope.to_owned(), project }) }
     else { Err(LinkError::Outside) }
 }
 
@@ -221,8 +221,27 @@ fn moved_files(scope: &Path, name: &std::ffi::OsStr, cancel: &std::sync::atomic:
     (files, incomplete)
 }
 
+fn candidate_label(project: &Path, scope: &Path, file: &Path) -> String {
+    let relation = if file.starts_with(project) { "現在のプロジェクト" } else { "別のフォルダー" };
+    format!("[{}] {}", relation, file.strip_prefix(scope).unwrap_or(file).display())
+}
+
+fn chosen_markdown(scope: &Path, path: &Path) -> Result<PathBuf> {
+    let file = path.canonicalize().map_err(|_| "選んだ資料を開けません。場所を確認してください。".to_owned())?;
+    if !file.starts_with(scope) {
+        return Err("選んだ資料は参照範囲外です。".into());
+    }
+    if !file.is_file() || !file.extension().is_some_and(|e|
+        e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown")) {
+        return Err("参照範囲内のMarkdownファイルを選んでください。".into());
+    }
+    Ok(file)
+}
+
 struct Candidates {
     scope: PathBuf,
+    project: PathBuf,
+    selected: Option<PathBuf>,
     target: String,
     results: std::sync::mpsc::Receiver<(Vec<PathBuf>, bool)>,
     files: Vec<PathBuf>,
@@ -230,6 +249,8 @@ struct Candidates {
 #[link(name="user32")]
 extern "system" {
     fn SetTimer(h: H, id: usize, ms: u32, cb: usize) -> usize;
+    #[cfg(test)]
+    fn IsWindowEnabled(h: H) -> i32;
     fn KillTimer(h: H, id: usize) -> i32;
 }
 extern "system" fn candidate_dialog(h: H, m: u32, w: usize, l: isize) -> isize {
@@ -237,10 +258,13 @@ extern "system" fn candidate_dialog(h: H, m: u32, w: usize, l: isize) -> isize {
         native::round_fields(h);
         let state = unsafe { &*(l as *const Candidates) };
         set(h, 674, &state.target);
+        set(h, 678, &format!("現在のプロジェクト：{}", state.project.display()));
         unsafe {
             SetWindowLongPtrW(h,-21,l);
             EnableWindow(GetDlgItem(h,1),0);
-            SetTimer(h,1,80,0);
+            if SetTimer(h,1,80,0)==0 {
+                set(h,675,"候補検索を開始できません。ファイルを選ぶか、元の画面へ戻ってください。");
+            }
         }
         return 1;
     }
@@ -256,12 +280,12 @@ extern "system" fn candidate_dialog(h: H, m: u32, w: usize, l: isize) -> isize {
         let mut message = if state.files.is_empty() {
             "ファイルが見つかりません。同名の移動候補は見つかりませんでした。".to_owned()
         } else {
-            format!("元の場所にファイルがありません。移動候補 {} 件から資料を選んでください。", state.files.len())
+            format!("移動候補 {} 件。同名だけでは同じ資料と判断できません。場所を確認して選んでください。", state.files.len())
         };
         if incomplete { message.push_str(" 一部のフォルダーを検索できませんでした。"); }
         set(h,675,&message);
         for file in &state.files {
-            let label = file.strip_prefix(&state.scope).unwrap_or(file).display().to_string();
+            let label = candidate_label(&state.project, &state.scope, file);
             msg(h,676,0x180,0,wide(&label).as_ptr() as _);
         }
         #[cfg(test)]
@@ -271,13 +295,35 @@ extern "system" fn candidate_dialog(h: H, m: u32, w: usize, l: isize) -> isize {
     if m == 0x111 && w & 65535 == 676 && w >> 16 == 1 {
         let state = unsafe { &*(GetWindowLongPtrW(h,-21) as *const Candidates) };
         let chosen = state.files.get(msg(h,676,0x188,0,0) as usize);
-        if let Some(file) = chosen { set(h,677,&file.display().to_string()); }
-        unsafe { EnableWindow(GetDlgItem(h,1),chosen.is_some() as i32); }
+        set(h,677,&chosen.map(|file| file.display().to_string()).unwrap_or_default());
+        unsafe {
+            EnableWindow(GetDlgItem(h,1),chosen.is_some() as i32);
+            SendMessageW(h,0x401,if chosen.is_some(){1}else{2},0); // DM_SETDEFID
+        }
+        return 1;
+    }
+    if m == 0x111 && w == 679 {
+        let state = unsafe { &mut *(GetWindowLongPtrW(h,-21) as *mut Candidates) };
+        match picker::markdown(h, &state.project) {
+            Ok(Some(path)) => match chosen_markdown(&state.scope, &path) {
+                Ok(file) => { state.selected = Some(file); unsafe { EndDialog(h,1); } }
+                Err(e) => notice(h,&e),
+            },
+            Ok(None) => {},
+            Err(e) => notice(h,&e),
+        }
         return 1;
     }
     if m == 0x111 && (w & 65535 == 1 || w == (2 << 16 | 676)) {
+        let state = unsafe { &mut *(GetWindowLongPtrW(h,-21) as *mut Candidates) };
         let index = msg(h,676,0x188,0,0);
-        if index >= 0 { unsafe { EndDialog(h,index+1); } }
+        if let Some(path) = state.files.get(index as usize) {
+            match chosen_markdown(&state.scope, path) {
+                Ok(file) if file == *path => { state.selected=Some(file); unsafe { EndDialog(h,1); } }
+                Ok(_) => notice(h,"選んだ資料の場所が変わりました。「ファイルを選ぶ」で指定し直してください。"),
+                Err(e) => notice(h,&e),
+            }
+        }
         return 1;
     }
     if m == 0x10 || m == 0x111 && w & 65535 == 2 {
@@ -287,25 +333,19 @@ extern "system" fn candidate_dialog(h: H, m: u32, w: usize, l: isize) -> isize {
     0
 }
 
-fn select_candidate(h: H, scope: PathBuf, target: &str) -> Option<PathBuf> {
+fn select_candidate(h: H, scope: PathBuf, project: PathBuf, target: &str) -> Option<PathBuf> {
     let name = Path::new(target).file_name()?.to_owned();
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stop = cancel.clone();
     let root = scope.clone();
     let (send,results) = std::sync::mpsc::channel();
     std::thread::spawn(move || { let _ = send.send(moved_files(&root,&name,&stop)); });
-    let mut state = Candidates { scope, target: target.to_owned(), results, files: Vec::new() };
+    let mut state = Candidates { scope, project, selected: None, target: target.to_owned(), results, files: Vec::new() };
     let index = unsafe { DialogBoxParamW(GetModuleHandleW(std::ptr::null()), 651 as Ptr, h,
         candidate_dialog, &mut state as *mut _ as isize) };
     cancel.store(true,std::sync::atomic::Ordering::Relaxed);
     if index == -1 { notice(h,"移動候補の画面を開けませんでした。"); }
-    let chosen = state.files.get((index-1) as usize)?;
-    match chosen.canonicalize() {
-        Ok(file) if !file.starts_with(&state.scope) => notice(h,"選んだ資料は参照範囲外です。"),
-        Ok(file) if file.is_file() => return Some(file),
-        _ => notice(h,"選んだ資料を開けません。ファイルの場所を確認してください。"),
-    }
-    None
+    if index == 1 { state.selected } else { None }
 }
 #[repr(C, packed(4))]
 struct LinkEvent {
@@ -345,21 +385,18 @@ pub fn click(h: H, l: isize, task: &Task, rendered:&[(i32,i32,String)]) -> isize
     let line=target.strip_prefix(file).and_then(|s|s.strip_prefix(':')).and_then(|n|n.parse::<usize>().ok());
     let path = match resolve(task,file) {
         Ok(path) => Some(path),
-        Err(LinkError::Missing(scope)) => select_candidate(h,scope,file),
-        Err(LinkError::Outside) => { notice(h,&format!("参照範囲外のMarkdownリンクです。\n{target}")); None }
-        Err(LinkError::Read(err)) => { notice(h,&format!("リンク先を確認できません。\n{target}\n{err}")); None }
+        Err(LinkError::Missing { scope, project }) => select_candidate(h,scope,project,file),
+        Err(LinkError::Outside) => { notice(h,&format!("この資料は、このプロジェクトで参照できる範囲の外にあります。\nリンクを開かず、移動先の検索も行いません。資料の場所を確認し、参照できる場所を指すリンクに直してください。\n\n{target}")); None }
+        Err(LinkError::Read(err)) => { notice(h,&format!("リンク先を確認できません。\n資料の保存先に接続できるか、Windowsで読み取れるか確認してから、リンクを開き直してください。\n\n{target}\n{err}")); None }
     };
     if let Some(path) = path {
-        unsafe {
-            let mut state = (path, native::Layout::default(),line);
-            DialogBoxParamW(
-                GetModuleHandleW(std::ptr::null()),
-                650 as Ptr,
-                h,
-                preview,
-                &mut state as *mut _ as isize,
-            );
-        }
+        let mut state = DocumentPreview {
+            path, project: PathBuf::from(&task.project), line,
+            layout: native::Layout::default(), read: None, status: PreviewStatus::Loading,
+        };
+        let result = unsafe { DialogBoxParamW(GetModuleHandleW(std::ptr::null()), 650 as Ptr,
+            h, preview, &mut state as *mut _ as isize) };
+        if result == -1 { notice(h,"資料のプレビュー画面を開けませんでした。"); }
     }
     msg(h,id,0x4de,0,scroll.as_ptr() as isize); // EM_SETSCROLLPOS
     1
@@ -368,25 +405,163 @@ pub fn click(h: H, l: isize, task: &Task, rendered:&[(i32,i32,String)]) -> isize
 thread_local! {pub(super) static TEST_CANDIDATES:RefCell<Option<fn(H)>>=const{RefCell::new(None)};}
 #[cfg(test)]
 thread_local! {pub(super) static TEST_PREVIEW:std::cell::RefCell<Option<fn(H)>>=const{std::cell::RefCell::new(None)};}
+#[derive(PartialEq, Eq)]
+enum PreviewStatus { Loading, Loaded, Missing, Empty, Failed, Unavailable }
+type PreviewRead = std::result::Result<String, PreviewStatus>;
+
+fn current_preview_path(path: &Path) -> std::result::Result<PathBuf, PreviewStatus> {
+    match path.canonicalize() {
+        Ok(file) if file == path && file.is_file() => Ok(file),
+        Ok(_) => Err(PreviewStatus::Unavailable),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(PreviewStatus::Missing),
+        Err(_) => Err(PreviewStatus::Unavailable),
+    }
+}
+
+fn read_preview(path: &Path) -> PreviewRead {
+    let file = current_preview_path(path)?;
+    let file = fs::File::open(file).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound {
+        PreviewStatus::Missing
+    } else { PreviewStatus::Unavailable })?;
+    let mut bytes = Vec::new();
+    file.take(512 * 1024 + 1).read_to_end(&mut bytes).map_err(|_| PreviewStatus::Unavailable)?;
+    if bytes.len() > 512 * 1024 { return Err(PreviewStatus::Failed); }
+    let body = String::from_utf8(bytes).map_err(|_| PreviewStatus::Failed)?;
+    let body = body.strip_prefix('\u{feff}').unwrap_or(&body);
+    if body.trim().is_empty() { return Err(PreviewStatus::Empty); }
+    Ok(body.to_owned())
+}
+
+struct DocumentPreview {
+    path: PathBuf,
+    project: PathBuf,
+    line: Option<usize>,
+    layout: native::Layout,
+    read: Option<std::sync::mpsc::Receiver<PreviewRead>>,
+    status: PreviewStatus,
+}
+
+fn set_preview_status(h:H, s:&mut DocumentPreview, status:PreviewStatus) {
+    let (text, retry, find, original) = match status {
+        PreviewStatus::Loading => ("読み込み中…", false, false, false),
+        PreviewStatus::Loaded => ("読み取り専用のプレビューです。元のリンクは変更しません。", false, false, true),
+        PreviewStatus::Missing => ("ファイルが見つかりません。移動先を探すか、再試行してください。", true, true, false),
+        PreviewStatus::Empty => ("本文が空です。", true, false, true),
+        PreviewStatus::Failed => ("プレビューを表示できません（UTF-8または512 KiB以内か確認）。", true, false, true),
+        PreviewStatus::Unavailable => ("読み込めません。保存先とWindowsの読み取り権限を確認し、再試行してください。", true, false, false),
+    };
+    s.status = status;
+    set(h,670,text);
+    unsafe {
+        for (id,on) in [(680,retry),(682,find),(687,original)] {
+            EnableWindow(GetDlgItem(h,id),on as i32);
+        }
+    }
+}
+
+fn begin_preview_read(h:H, state:&mut DocumentPreview) {
+    set(h,673,&state.path.display().to_string());
+    unsafe { SetWindowTextW(h,wide(&format!("{} — KAGARI",
+        state.path.file_name().unwrap_or_default().to_string_lossy())).as_ptr()); }
+    set(h,120,"");
+    msg(h,672,0x184,0,0); // LB_RESETCONTENT: don't keep a previous table of contents.
+    msg(h,672,0x194,0,0); // LB_SETHORIZONTALEXTENT
+    set_preview_status(h,state,PreviewStatus::Loading);
+    let path=state.path.clone();
+    let (tx,rx)=std::sync::mpsc::channel();
+    if unsafe { SetTimer(h,1,80,0) } == 0 {
+        state.read=None;
+        set_preview_status(h,state,PreviewStatus::Unavailable);
+        return;
+    }
+    state.read=Some(rx);
+    if std::thread::Builder::new().spawn(move || { let _ = tx.send(read_preview(&path)); }).is_err() {
+        unsafe { KillTimer(h,1); }
+        state.read=None;
+        set_preview_status(h,state,PreviewStatus::Unavailable);
+    }
+    // The worker only sends bytes. It cannot paint a closed or replaced dialog.
+}
+
+fn finish_preview_read(h:H, state:&mut DocumentPreview, result:PreviewRead) {
+    let status = match result {
+        Ok(body) => {
+            let view=markdown_preview::Preview::document(&body,native::document_width(h,120));
+            view.show(h,120);
+            if unsafe { GetWindowTextLengthW(GetDlgItem(h,120)) } == 0 {
+                PreviewStatus::Failed
+            } else {
+                view.populate_contents(h);
+                if let Some(line)=state.line.filter(|n|*n>0) {
+                    let mut start=0;
+                    for (i,text) in body.lines().enumerate(){
+                        let end=start+text.encode_utf16().count() as i32;
+                        if i==line-1 {markdown_preview::Preview::select_source_line(h,120,&body,start,end);break;}
+                        start=end+1;
+                    }
+                }
+                PreviewStatus::Loaded
+            }
+        }
+        Err(status)=>status,
+    };
+    set_preview_status(h,state,status);
+}
+
 extern "system" fn preview(h: H, m: u32, w: usize, l: isize) -> isize {
     if m == 0x110 {
-        let (path, layout,line) = unsafe { &mut *(l as *mut (PathBuf,native::Layout,Option<usize>)) };
-        *layout = native::Layout::capture(h);
+        let state = unsafe { &mut *(l as *mut DocumentPreview) };
+        state.layout = native::Layout::capture(h);
         unsafe { SetWindowLongPtrW(h,-21,l); }
-        unsafe {
-            SetWindowTextW(
-                h,
-                wide(&format!(
-                    "{} — KAGARI",
-                    path.file_name().unwrap_or_default().to_string_lossy()
-                ))
-                .as_ptr(),
-            );
-        }
-        display_document_at_line(h, Ok(path.clone()),*line);
+        begin_preview_read(h,state);
+        return 1;
+    }
+    if m == 0x113 && w == 1 {
+        let state = unsafe { &mut *(GetWindowLongPtrW(h,-21) as *mut DocumentPreview) };
+        let Some(receive)=state.read.as_ref() else { return 1; };
+        let result=match receive.try_recv() {
+            Ok(result)=>result,
+            Err(std::sync::mpsc::TryRecvError::Empty)=>return 1,
+            Err(_)=>Err(PreviewStatus::Unavailable),
+        };
+        unsafe { KillTimer(h,1); }
+        state.read=None;
+        finish_preview_read(h,state,result);
         #[cfg(test)]
-        if let Some(action) = TEST_PREVIEW.with(|cb| cb.borrow_mut().take()) {
-            action(h);
+        if let Some(action) = TEST_PREVIEW.with(|cb| cb.borrow_mut().take()) { action(h); }
+        return 1;
+    }
+    if m == 0x111 && matches!(w,680|682|687) {
+        let state = unsafe { &mut *(GetWindowLongPtrW(h,-21) as *mut DocumentPreview) };
+        match w {
+            680 if state.status != PreviewStatus::Loading => begin_preview_read(h,state),
+            682 if state.status == PreviewStatus::Missing => {
+                let (path,project)=(state.path.clone(),state.project.clone());
+                if let Ok(project)=project.canonicalize() {
+                    let scope=reference_scope(&project).to_owned();
+                    if let Some(chosen)=select_candidate(h,scope,project,&path.to_string_lossy()) {
+                        state.path=chosen;
+                        state.line=None;
+                        begin_preview_read(h,state);
+                    }
+                } else { notice(h,"現在のプロジェクトを確認できません。"); }
+            }
+            687 if matches!(state.status,PreviewStatus::Loaded|PreviewStatus::Empty|PreviewStatus::Failed) => {
+                match current_preview_path(&state.path) {
+                    Ok(file) => {
+                        let null=std::ptr::null();
+                        if unsafe { ShellExecuteW(h,wide("open").as_ptr(),wide(&file.to_string_lossy()).as_ptr(),null,null,1) } <= 32 {
+                            notice(h,"既定のアプリで原本を開けませんでした。");
+                        }
+                    }
+                    Err(status)=>{
+                        set(h,120,"");
+                        msg(h,672,0x184,0,0);
+                        set_preview_status(h,state,status);
+                    },
+                }
+            }
+            _=>{},
         }
         return 1;
     }
@@ -404,9 +579,9 @@ extern "system" fn preview(h: H, m: u32, w: usize, l: isize) -> isize {
         return 1;
     }
     if matches!(m,5|0x24) {
-        let ptr = unsafe {GetWindowLongPtrW(h,-21)} as *const (PathBuf,native::Layout,Option<usize>);
-        if let Some((_,layout,_)) = unsafe {ptr.as_ref()} {
-            if m==5 {layout.resize_task(h,true);} else {layout.minimum(l);}
+        let ptr = unsafe {GetWindowLongPtrW(h,-21)} as *const DocumentPreview;
+        if let Some(state) = unsafe {ptr.as_ref()} {
+            if m==5 {state.layout.resize_task(h,true);} else {state.layout.minimum(l);}
         }
     }
     if m == 0x10 || m == 0x111 && w & 65535 == 2 {
@@ -424,14 +599,17 @@ mod tests {
     #[test]
     fn moved_link_picker_opens_selected_file_and_preserves_scroll() {
         let root = std::env::temp_dir().join(format!("kagari-b7-{}", TaskId::default().0));
-        let project = root.join("project");
+        let project = root.join(".company").join("project");
         for (dir, body) in [("first", "資料その一"), ("second", "資料その二")] {
             fs::create_dir_all(project.join(dir)).unwrap();
             fs::write(project.join(dir).join("report.md"), body).unwrap();
         }
+        let sibling = root.join(".company").join("inventory").join("docs");
+        fs::create_dir_all(&sibling).unwrap();
+        fs::write(sibling.join("設計.md"), "在庫の設計").unwrap();
         let task = Task { project: project.display().to_string(), ..Default::default() };
         let missing = "old/report.md";
-        assert!(matches!(resolve(&task, missing), Err(LinkError::Missing(_))));
+        assert!(matches!(resolve(&task, missing), Err(LinkError::Missing { .. })));
         fs::write(root.join("report.md"), "範囲外").unwrap();
         for target in [root.join("report.md"), root.join("absent/report.md")] {
             assert!(matches!(resolve(&task, target.to_str().unwrap()), Err(LinkError::Outside)));
@@ -476,7 +654,30 @@ mod tests {
                 unsafe { EndDialog(dialog,0); }
             }));
             click(h,&event as *const _ as isize,task,&[(0,8,"absent.md".into())]);
-            unsafe { EndDialog(h,(passed && CHECK.with(|ok| ok.get()) && offset()==before) as isize); }
+            let no_candidates = CHECK.with(|ok| ok.get()) && offset()==before;
+            TEST_CANDIDATES.with(|cb| *cb.borrow_mut() = Some(|dialog| {
+                let one = msg(dialog,676,0x18b,0,0)==1;
+                let unselected = msg(dialog,676,0x188,0,0)==-1
+                    && unsafe { IsWindowEnabled(GetDlgItem(dialog,1)) }==0;
+                let size=msg(dialog,676,0x18a,0,0);
+                let label=if size>0 {
+                    let mut label=vec![0u16; size as usize+1];
+                    let n=msg(dialog,676,0x189,0,label.as_mut_ptr() as isize);
+                    String::from_utf16_lossy(&label[..n.max(0) as usize])
+                } else { String::new() };
+                CHECK.with(|ok| ok.set(one && unselected && label.contains("別のフォルダー")
+                    && label.contains(r"inventory\docs\設計.md")));
+                unsafe { SendMessageW(dialog,0x111,2,0); }
+            }));
+            TEST_PREVIEW.with(|cb| *cb.borrow_mut() = Some(|dialog| {
+                CHECK.with(|ok| ok.set(false));
+                unsafe { EndDialog(dialog,0); }
+            }));
+            let old_link = vec![(0,8,"old/設計.md".to_owned())];
+            click(h,&event as *const _ as isize,task,&old_link);
+            let no_preview = TEST_PREVIEW.with(|cb| cb.borrow_mut().take().is_some());
+            unsafe { EndDialog(h,(passed && no_candidates && CHECK.with(|ok| ok.get())
+                && no_preview && offset()==before && old_link[0].2=="old/設計.md") as isize); }
             1
         }
         native::controls();
@@ -486,6 +687,101 @@ mod tests {
         };
         fs::remove_dir_all(root).unwrap();
         assert_eq!(outcome,1);
+    }
+    #[test]
+    fn preview_reads_current_file_and_distinguishes_failures() {
+        let root = std::env::temp_dir().join(format!("kagari-ux03-{}", TaskId::default().0));
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let file = root.join("設計.md");
+        assert!(matches!(read_preview(&file),Err(PreviewStatus::Missing)));
+        fs::write(&file, "\u{feff}  \r\n").unwrap();
+        assert!(matches!(read_preview(&file),Err(PreviewStatus::Empty)));
+        fs::write(&file,[0xff]).unwrap();
+        assert!(matches!(read_preview(&file),Err(PreviewStatus::Failed)));
+        fs::write(&file,vec![b'A';512*1024+1]).unwrap();
+        assert!(matches!(read_preview(&file),Err(PreviewStatus::Failed)));
+        fs::write(&file,"\u{feff}最新版").unwrap();
+        assert!(matches!(read_preview(&file),Ok(body) if body=="最新版"));
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(matches!(read_preview(&file),Err(PreviewStatus::Unavailable)));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn manual_choice_stays_in_scope_and_requires_markdown() {
+        let root = std::env::temp_dir().join(format!("kagari-ux03-{}", TaskId::default().0));
+        let project=root.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let scope=project.canonicalize().unwrap();
+        let valid=scope.join("設計.Markdown");
+        let outside=root.join("設計.md");
+        let invalid=scope.join("設計.txt");
+        for file in [&valid,&outside,&invalid] { fs::write(file,"text").unwrap(); }
+        assert_eq!(chosen_markdown(&scope,&valid).unwrap(),valid);
+        assert!(chosen_markdown(&scope,&outside).is_err());
+        assert!(chosen_markdown(&scope,&invalid).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a dedicated Windows fixture supplied via KAGARI_CHROMARCH_REGRESSION_ROOT"]
+    fn chromarch_external_report_resolves_and_previews_only_for_the_registered_project() {
+        let bundle = PathBuf::from(std::env::var_os("KAGARI_CHROMARCH_REGRESSION_ROOT").expect("fixture root"));
+        assert!(bundle.file_name().is_some_and(|n| n.to_string_lossy().starts_with("CHROMARCH-KAGARI-Regression-")));
+        let test_project = bundle.join("fixtures").join(".company").join(r"dots\game_creator\TurfWars");
+        let other_project = bundle.join("fixtures").join(".company").join("TestOther");
+        let permitted = bundle.join("QUEUE-ALL-CITIES-KAGARI-TEST.md");
+        let wrong_name = bundle.join("unrelated.md");
+        let nested = bundle.join("nested").join("QUEUE-ALL-CITIES-KAGARI-TEST.md");
+        let expected = "# CHROMARCH fixture\n\nOnly synthetic content.\n";
+        let task = Task {project:test_project.to_string_lossy().into_owned(),..Default::default()};
+        let other = Task {project:other_project.to_string_lossy().into_owned(),..Default::default()};
+        let approved = resolve(&task, permitted.to_str().unwrap()).expect("approved external reply link");
+        assert_eq!(approved, permitted.canonicalize().unwrap());
+        assert!(matches!(read_preview(&approved),Ok(body) if body==expected));
+        assert!(external_task_doc(&task.project,&approved));
+        // The WPF task-document command calls doc_path rather than the reply-link resolver.
+        assert_eq!(crate::doc_path(&task.project, permitted.to_str().unwrap()).unwrap(), permitted);
+        assert!(crate::doc_path(&other.project, permitted.to_str().unwrap()).is_err());
+        assert!(crate::doc_path(&task.project, wrong_name.to_str().unwrap()).is_err());
+        assert!(crate::doc_path(&task.project, nested.to_str().unwrap()).is_err());
+        assert!(matches!(resolve(&other, permitted.to_str().unwrap()),Err(LinkError::Outside)));
+        assert!(matches!(resolve(&task, wrong_name.to_str().unwrap()),Err(LinkError::Outside)));
+        assert!(matches!(resolve(&task, nested.to_str().unwrap()),Err(LinkError::Outside)));
+        // Exercise the native dialog with synthetic content, without starting the main KAGARI process.
+        struct Scenario { task: Task, target: String }
+        thread_local! { static PREVIEW_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+        extern "system" fn exercise(h: H, message: u32, _: usize, data: isize) -> isize {
+            if message != 0x110 { return 0; }
+            let scenario = unsafe { &*(data as *const Scenario) };
+            PREVIEW_OK.with(|ok| ok.set(false));
+            TEST_PREVIEW.with(|cb| *cb.borrow_mut() = Some(|dialog| {
+                PREVIEW_OK.with(|ok| ok.set(
+                    get(dialog, 120).contains("Only synthetic content.")
+                    && get(dialog, 673).ends_with("QUEUE-ALL-CITIES-KAGARI-TEST.md")
+                    && get(dialog, 670).contains("読み取り専用")
+                    && unsafe { IsWindowEnabled(GetDlgItem(dialog, 687)) } != 0
+                ));
+                unsafe { EndDialog(dialog, 0); }
+            }));
+            let mut event: LinkEvent = unsafe { std::mem::zeroed() };
+            event.id = 414;
+            event.code = 0x70b;
+            event.message = 0x202;
+            let handled = click(h, &event as *const _ as isize, &scenario.task, &[(0, 1, scenario.target.clone())]);
+            let callback_ran = TEST_PREVIEW.with(|cb| cb.borrow_mut().take().is_none());
+            unsafe { EndDialog(h, (handled == 1 && callback_ran && PREVIEW_OK.with(|ok| ok.get())) as isize); }
+            1
+        }
+        let scenario = Scenario { task, target: permitted.to_string_lossy().into_owned() };
+        native::controls();
+        let outcome = unsafe {
+            LoadLibraryW(wide("Msftedit.dll").as_ptr());
+            DialogBoxParamW(GetModuleHandleW(std::ptr::null()), 300 as Ptr, 0, exercise, &scenario as *const _ as isize)
+        };
+        assert_eq!(outcome, 1, "external link should show the native read-only preview");
     }
     #[test]
     fn external_reports_must_be_direct_children_of_a_bundle_on_the_project_drive() {

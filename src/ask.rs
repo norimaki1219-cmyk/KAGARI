@@ -3,6 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(super) const DEFAULT: &str = "CLIの既定";
 #[cfg(test)]
 thread_local! {pub(super) static TEST_ACTION:RefCell<Option<fn(H)>>=const{RefCell::new(None)};}
+const VISUAL_REPORT: &str = "回答の冒頭に、今回の判断に役立つMarkdown表を必ず入れてください。比較なら選択肢と差、作業なら工程・結果・次の行動、チェックなら確認項目・根拠・判定を整理してください。2列以上の見出し、--- の区切り、実際の内容を持つデータ行を使い、表はコードフェンスの外に置いてください。数値・結果を推測せず、未確認は明記してください。";
 const WORKER: &str = concat!(r#"
 $ErrorActionPreference='Stop'
 $dir=$env:KAGARI_RUN
@@ -44,13 +45,21 @@ function Notify-Task($title,$suffix){
 function recordActivity($stage) {
  [IO.File]::WriteAllText((Join-Path $dir 'activity.txt'),$stage,$utf)
 }
-"#, include_str!("subagent_status.ps1"), "\n", include_str!("run_progress.ps1"), r#"
+"#, include_str!("subagent_status.ps1"), "\n", include_str!("run_progress.ps1"), "\n", include_str!("visual_report.ps1"), r#"
 try {
  $agent=$env:KAGARI_AGENT
  $cli=$env:KAGARI_CLI
  $flags=@()
  if($env:KAGARI_MODEL){$flags+=@('--model',$env:KAGARI_MODEL)}
  $prompt=[IO.File]::ReadAllText((Join-Path $dir 'prompt.txt'))
+ if($env:KAGARI_PLAN_TASK){
+  try{
+   $script=[scriptblock]::Create([IO.File]::ReadAllText((Join-Path $dir 'execution-plan.ps1')))
+   $plan=(& $script -Project $env:KAGARI_PROJECT -TaskKey $env:KAGARI_PLAN_TASK) -join [Environment]::NewLine
+   if($plan){$prompt+=([Environment]::NewLine+'この実行に対応する期間計画'+[Environment]::NewLine+$plan)}
+   [IO.File]::WriteAllText((Join-Path $dir 'execution-plan.md'),[string]$plan,$utf)
+  }catch{[IO.File]::WriteAllText((Join-Path $dir 'execution-plan-error.txt'),$_.Exception.Message,$utf)}
+ }
  if($env:KAGARI_PROJECT_ALIAS -eq 'chromarch'){
   $extra=& ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $dir 'chromarch-progress.ps1'))))
   $prompt+=([Environment]::NewLine+($extra -join [Environment]::NewLine))
@@ -90,6 +99,9 @@ try {
  $argv+=@('--json','-')
  $prompt | & $cli @argv 2>$diag | ForEach-Object {
   $event=$_ | ConvertFrom-Json -ErrorAction SilentlyContinue
+  if($event.type -eq 'thread.started' -and $event.thread_id -match '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'){
+   [IO.File]::WriteAllText((Join-Path $dir 'session-id.txt'),$event.thread_id,$utf)
+  }
   if($fork -and $event.type -eq 'thread.started' -and $event.thread_id -match '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'){
    $ErrorActionPreference='Stop'
    $route=$env:KAGARI_BRANCH_FILE
@@ -148,6 +160,7 @@ try {
  if($script:runnerFailure){throw ("ローカル実行環境を起動できませんでした。コマンドは未実行です。 "+$script:runnerFailure+[Environment]::NewLine+$reply)}
  if([string]::IsNullOrWhiteSpace($reply)){throw 'AIの回答を受け取れませんでした。'}
  . ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $dir 'queue-result.ps1'))))
+ $reply=Format-KagariVisualReport $reply
  $file='reply.md'
 }catch{$reply=$_.Exception.Message}
 $tmp=Join-Path $dir 'result.tmp'
@@ -180,11 +193,11 @@ fn base() -> Result<PathBuf> {
 pub(super) fn draft_image_root() -> Result<PathBuf> {
     Ok(state_path()?.with_file_name("draft-images"))
 }
-pub(super) fn latest_reply(task: &Task) -> Option<Reply> {
-    if task.history_key.is_empty() {
+pub(super) fn latest_reply(history_key: &str) -> Option<Reply> {
+    if history_key.is_empty() {
         return None;
     }
-    let entries = fs::read_dir(base().ok()?.join(&task.history_key)).ok()?;
+    let entries = fs::read_dir(base().ok()?.join(history_key)).ok()?;
     let mut replies: Vec<_> = entries.flatten().filter_map(|entry| {
         let path = message_path(&entry.path(), "reply");
         let stamp = fs::metadata(&path).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
@@ -196,7 +209,7 @@ pub(super) fn latest_reply(task: &Task) -> Option<Reply> {
     let previous = answers.find(|(_,answer)| answer != &text).map(|(_,answer)|answer).unwrap_or_default();
     Some(Reply{time,text,previous})
 }
-fn message_path(dir: &Path, stem: &str) -> PathBuf {
+pub(super) fn message_path(dir: &Path, stem: &str) -> PathBuf {
     let md = dir.join(format!("{stem}.md"));
     if md.is_file() {
         md
@@ -298,17 +311,24 @@ pub(super) fn awaiting_followup(task: &Task) -> bool {
 }
 
 fn awaiting_followup_in(task: &Task, root: &Path) -> bool {
+    followup_reply_in(task, root).is_some()
+}
+
+pub(super) fn followup_reply(task: &Task) -> Option<PathBuf> {
+    followup_reply_in(task, &base().ok()?)
+}
+
+fn followup_reply_in(task: &Task, root: &Path) -> Option<PathBuf> {
+    if task.status != 0 { return None; }
     let runs: Vec<_> = std::iter::once(&task.history_key)
         .chain(task.other_sessions.iter().map(|session| &session.history_key))
         .filter(|key| !key.is_empty())
         .flat_map(|key| recent(&root.join(key)))
         .collect();
-    let Some(latest) = runs.iter().max_by(|a, b| a.file_name().cmp(&b.file_name())) else {
-        return false;
-    };
-    !latest.join("error.txt").is_file()
-        && message_path(latest, "reply").is_file()
-        && !runs.iter().any(|run| running(run))
+    let latest = runs.iter().max_by(|a, b| a.file_name().cmp(&b.file_name()))?;
+    let reply = message_path(latest, "reply");
+    (!latest.join("error.txt").is_file() && reply.is_file()
+        && !runs.iter().any(|run| running(run))).then_some(reply)
 }
 #[link(name="kernel32")]
 extern "system" {
@@ -395,10 +415,10 @@ impl CodexRoute {
             .env("KAGARI_SESSION", &self.target);
     }
 }
-pub(super) fn reply_session(task: &Task) -> String {
-    if task.agent != 0 || task.history_key.is_empty() { return task.session.clone(); }
-    let folder = base().ok().map(|root| root.join(&task.history_key));
-    CodexRoute::load(folder.as_deref(), &task.session).target
+pub(super) fn reply_session_id(agent:usize,key:&str,id:&str)->String {
+    if agent!=0 || key.is_empty(){return id.into();}
+    let folder=base().ok().map(|root|root.join(key));
+    CodexRoute::load(folder.as_deref(),id).target
 }
 struct RequestStatus {
     label: &'static str,
@@ -425,6 +445,38 @@ impl RequestStatus {
             else {format!("［設定・履歴］で［{}］",if fork {"分岐して再送"} else {self.send})};
         let when = if self.label == "使用枠到達" {"枠の回復後に"} else {""};
         format!("次の操作　{when}{action}\r\n{}",self.detail)
+    }
+}
+fn progress_header(state: usize, agent: &str, request: &str, questions: usize, check: Option<&str>) -> String {
+    let next = match (request, check) {
+        ("承認待ち", _) => "あなた：コマンドの許可・拒否を選択".into(),
+        ("実行中", _) => format!("{agent} が作業中"),
+        (_, Some(name)) => format!("{name} がチェック中"),
+        _ if state == 3 => "待ちなし".into(),
+        ("使用枠到達", _) => format!("{agent} の使用枠回復待ち"),
+        ("実行失敗" | "中断" | "状態不明" | "セッション使用中", _) => format!("あなた：{request}の詳細を確認"),
+        ("回答受信", _) if questions > 0 => format!("あなた：質問 {questions} 件に回答"),
+        ("回答受信", _) => format!("あなた：{agent} の回答を確認"),
+        _ if state == 2 => "あなた：成果を確認".into(),
+        ("未依頼", _) => "待ちなし（AI未依頼）".into(),
+        _ => request.into(),
+    };
+    format!("{}　│　{next}", STATES[state])
+}
+#[cfg(test)]
+#[test]
+fn progress_header_identifies_next_actor() {
+    for (state, request, questions, check, expected) in [
+        (1,"回答受信",0,None,"あなた：Codex の回答を確認"),
+        (1,"回答受信",2,None,"あなた：質問 2 件に回答"),
+        (1,"実行中",2,None,"Codex が作業中"),
+        (1,"承認待ち",0,None,"あなた：コマンドの許可・拒否を選択"),
+        (1,"回答受信",0,Some("Claude Code"),"Claude Code がチェック中"),
+        (3,"回答受信",1,None,"待ちなし"),
+        (2,"未依頼",0,None,"あなた：成果を確認"),
+        (1,"実行失敗",0,None,"実行失敗の詳細を確認"),
+    ] {
+        assert!(progress_header(state,"Codex",request,questions,check).contains(expected));
     }
 }
 fn request_status(dir: &Path, live: bool, approval: Option<&Approval>) -> RequestStatus {
@@ -497,22 +549,50 @@ fn selected_run(task: &Task) -> Option<(Option<usize>, PathBuf, bool)> {
     }
     latest
 }
+// Compare only the sessions attached to this task and the requested agent.
+pub(super) fn select_session(task:&mut Task,agent:usize){
+    task.select_agent(agent);
+    let Ok(root)=base() else{return;};
+    let rank=|key:&str|{
+        if key.is_empty(){return (false,None);}
+        let runs=recent_n(&root.join(key),usize::MAX);
+        (runs.iter().any(|p|running(p)),runs.last().and_then(|p|p.file_name()).map(|n|n.to_owned()))
+    };
+    let mut best=(rank(&task.history_key),!task.session.is_empty());
+    let mut selected=None;
+    for (i,s) in task.other_sessions.iter().enumerate().filter(|(_,s)|s.agent==agent){
+        let value=(rank(&s.history_key),!s.id.is_empty());
+        if value>best{best=value;selected=Some(i);}
+    }
+    if let Some(i)=selected{task.activate(i);}
+}
+pub(super) fn session_runs(key:&str)->Vec<PathBuf>{
+    if key.is_empty() || !key.bytes().all(|b|b.is_ascii_digit() || b==b'-'){return Vec::new();}
+    base().map(|root|recent_n(&root.join(key),usize::MAX)).unwrap_or_default()
+}
+pub(super) fn recorded_id(run:&Path)->Option<String>{
+    ["session-id.txt","codex-child.txt","codex-target.txt"].iter().find_map(|name|{
+        let id=fs::read_to_string(run.join(name)).ok()?.trim().to_owned();
+        session_id(&id).then_some(id)
+    })
+}
 pub(super) fn active_session(task: &Task) -> Option<usize> {
     let (session, _, live) = selected_run(task)?;
     live.then_some(session).flatten()
 }
 pub(super) fn queue_filter(task: &Task) -> QueueFilter {
+    if task.status == 3 { return QueueFilter::DONE; }
     let run = selected_run(task);
     if run.as_ref().is_some_and(|(_, _, live)| *live) {
-        return QueueFilter::AiRunning;
+        return QueueFilter::AI_RUNNING;
     }
     match task.status {
-        2 => QueueFilter::Reviewing,
+        2 => QueueFilter::REVIEWING,
         1 if run.is_some_and(|(_, dir, _)| {
             message_path(&dir, "reply").is_file() && !dir.join("error.txt").is_file()
-        }) => QueueFilter::Reviewing,
-        1 => QueueFilter::Working,
-        _ => QueueFilter::All,
+        }) => QueueFilter::REVIEWING,
+        1 => QueueFilter::WORKING,
+        _ => QueueFilter::PENDING,
     }
 }
 pub(super) fn queue_status(task: &Task) -> (String,String) {
@@ -694,7 +774,7 @@ fn reported_outcomes(root:&Path,task:&Task)->String {
     blocks.join("\n\n")
 }
 fn prompt(t: &Task, request: &str, previous: &str) -> String {
-    format!("回答はMarkdown形式で記述してください。着手前に、依頼全体（検証を含む）で追加の許可が必要なコマンドを整理してください。利用者の判断が必要なものは、処理を開始する前に、各コマンド・実行ディレクトリ・目的・影響を列挙して一度に確認してください。許可不要のタスクはそのまま進めてください。承認待ちの実行要求をまとめて提示できる環境では実際の承認画面を使用し、チャットで同じ確認を重ねないでください。先行結果に依存する操作は順序を守り、後から実行先や内容が変わった場合は追加分だけ確認してください。作業の依頼では、依頼された範囲で実行可能な作業と検証をすべて行ってから最終回答を返してください。途中経過は進捗として伝え、そのまま作業を続けてください。調査や計画の後に実装・実行・検証が残っていれば、利用者の継続指示を待たずに行ってください。失敗時は原因を調べ、安全に再試行できる工程と独立して進められる工程を済ませてください。同じ作業票の前回報告と今回の証拠を照合し、通常は追加・変更・訂正だけを報告してください。変化が確認できない場合は確認対象と結果を一文で示し、過去の集計表を再掲しないでください。全件の再掲を明示された場合はその依頼に従ってください。通知や公開は対象の依頼番号・日付・宛先を照合し、受領返信や完了記録がある対象を再送したり残件に戻したりしないでください。確認不能は未実施と区別し、新しい証拠があれば過去回答を訂正してください。最終回答には今回実施したこと、検証結果、なお残ったこととその具体的な理由を記載してください。残件がある場合は「## 次にすること」を設け、優先順に1項目1行の箇条書きで、各残件の担当（AI・利用者など）、対象、次に取る具体的な操作、完了を判断する証拠を簡潔に示してください。前提が不足する場合は何をどこで確認すれば再開できるかを書いてください。実行可能な作業は先に実施し、残件がなければこの節は不要です。実行環境の障害は原因を報告し、通常の手順や再試行の判断を利用者に差し戻さないでください。依頼範囲を超える操作や権限の承認など、利用者の判断がなければ進めない場合に限り、ID・決めること・選択肢の列を持つMarkdown表に項目をまとめ、各候補を同じセル内で<br>で分けてください。自由入力だけの項目は選択肢を空欄にしてください。\n\nタスク: {}\n仕様書: {}\n作業ログ: {}\n結果: {}\n\nこれまでのやり取り（参考）:\n{}\n\n今回の依頼:\n{}",t.title,t.docs[0],t.docs[1],t.docs[2],previous,request)
+    format!("回答はMarkdown形式で記述してください。着手前に、依頼全体（検証を含む）で追加の許可が必要なコマンドを整理してください。利用者の判断が必要なものは、処理を開始する前に、各コマンド・実行ディレクトリ・目的・影響を列挙して一度に確認してください。許可不要のタスクはそのまま進めてください。承認待ちの実行要求をまとめて提示できる環境では実際の承認画面を使用し、チャットで同じ確認を重ねないでください。先行結果に依存する操作は順序を守り、後から実行先や内容が変わった場合は追加分だけ確認してください。作業の依頼では、依頼された範囲で実行可能な作業と検証をすべて行ってから最終回答を返してください。途中経過は進捗として伝え、そのまま作業を続けてください。調査や計画の後に実装・実行・検証が残っていれば、利用者の継続指示を待たずに行ってください。失敗時は原因を調べ、安全に再試行できる工程と独立して進められる工程を済ませてください。同じ作業票の前回報告と今回の証拠を照合し、通常は追加・変更・訂正だけを報告してください。変化が確認できない場合は確認対象と結果を一文で示し、過去の集計表を再掲しないでください。全件の再掲を明示された場合はその依頼に従ってください。通知や公開は対象の依頼番号・日付・宛先を照合し、受領返信や完了記録がある対象を再送したり残件に戻したりしないでください。確認不能は未実施と区別し、新しい証拠があれば過去回答を訂正してください。最終回答には今回実施したこと、検証結果、なお残ったこととその具体的な理由を記載してください。残件がある場合は「## 次にすること」を設け、優先順に1項目1行の箇条書きで、各残件の担当（AI・利用者など）、対象、次に取る具体的な操作、完了を判断する証拠を簡潔に示してください。前提が不足する場合は何をどこで確認すれば再開できるかを書いてください。実行可能な作業は先に実施し、残件がなければこの節は不要です。実行環境の障害は原因を報告し、通常の手順や再試行の判断を利用者に差し戻さないでください。依頼範囲を超える操作や権限の承認など、利用者の判断がなければ進めない場合に限り、ID・決めること・選択肢の列を持つMarkdown表に項目をまとめ、各候補を同じセル内で<br>で分けてください。判断表には「課題」列も加え、判断が必要な理由を一文で書いてください。選択肢は短い操作名にし、根拠のある推奨案だけ先頭に「おすすめ：」を付けてください。自由入力だけの項目は選択肢を空欄にしてください。\n\nタスク: {}\n固定ID: {}\n共通スキルの開発依頼で外部実行を検証した場合は、実行ファイルと入力・結果を保存し、プロジェクトの .kagari/skill-packages/{}.json に取り込み用定義を作成してください。skill は skill_id（32桁16進）, name, processor, processor_version（EXEのSHA-256小文字）, timeout_seconds, output, triggers, definitions（role,label,filename,optional,columns,options）の共通定義、runs は案件ごとの name, request, result の配列です。request と result はプロジェクト相対パスでschema_version 2の実行記録を指定し、request.json と同じ階層の input に元ファイルを保存します。回答には取り込み状況を記載してください。\n仕様書: {}\n作業ログ: {}\n結果: {}\n\nこれまでのやり取り（参考）:\n{}\n\n今回の依頼:\n{}",t.title,t.id,t.id,t.docs[0],t.docs[1],t.docs[2],previous,request)
 }
 #[derive(PartialEq, Eq)]
 pub(super) struct Approval {
@@ -755,6 +835,10 @@ pub(super) fn task_approvals(task: &Task) -> Vec<(String, Approval)> {
 }
 #[derive(Default)]
 pub(super) struct Ask {
+    pub(super) inline_editor: bool,
+    pub(super) unanswered: usize,
+    pub(super) reply_agent: Option<usize>,
+    check_folder: Option<PathBuf>,
     codex_session: Option<String>,
     folder: Option<PathBuf>,
     last: String,
@@ -795,7 +879,7 @@ impl Ask {
         }
         if let Some(dir) = self.paste_dir.take() { let _ = fs::remove_dir_all(dir); }
     }
-    fn add_image(&mut self, source: PathBuf) -> Result<()> {
+    pub(super) fn add_image(&mut self, source: PathBuf) -> Result<()> {
         if self.picked.contains_key(&source) || self.images.contains(&source) { return Ok(()); }
         let name = source.file_name().ok_or("画像名が不正です")?;
         let dir = unique_dir(&draft_image_root()?)?;
@@ -895,12 +979,13 @@ impl Ask {
     fn busy(&self) -> bool {
         self.folder.as_ref().is_some_and(|p| recent(p).iter().any(|dir| running(dir)))
     }
+    pub(super) fn awaiting_approval(&self) -> bool { self.approval.is_some() && !self.answered }
     pub(super) fn approval_controls(&self, h: H, summary_page: bool) {
         let visible = summary_page && self.approval.is_some();
         unsafe {
             ShowWindow(GetDlgItem(h,445),if !summary_page || self.failed {5} else {0});
             for id in [440,441,442,443] { ShowWindow(GetDlgItem(h,id), if visible {5} else {0}); }
-            for id in [414,420,435] { ShowWindow(GetDlgItem(h,id), if summary_page && !visible {5} else {0}); }
+            for id in [414,420,435] { ShowWindow(GetDlgItem(h,id), if summary_page && !visible && (id!=435 || !self.inline_editor) {5} else {0}); }
             for id in [442,443] { EnableWindow(GetDlgItem(h,id), (visible && !self.answered) as i32); }
         }
     }
@@ -935,7 +1020,18 @@ impl Ask {
         set(h,445,if fork {"分岐して再送"} else {"再送する"});
         let detail = state.guidance(retry_dir.is_some(),fork);
         let status = if detail.is_empty() {state.label.into()} else {format!("{}　{detail}",state.label)};
-        let header=format!("タスク：{}　│　AI：{}",STATES[choice(h,109).min(3)],state.label);
+        let header=if self.inline_editor {
+            let check=self.check_folder.as_ref().and_then(|p| recent_n(p,1).pop())
+                .filter(|p|running(p)).and_then(|p| fs::read_to_string(p.join("meta.txt")).ok());
+            let received=self.reply_agent.filter(|_|matches!(state.label,"未依頼"|"回答受信"));
+            progress_header(choice(h,109).min(3),AGENTS[received.unwrap_or(choice(h,108).min(1))],if received.is_some(){"回答受信"}else{state.label},self.unanswered,check.as_deref())
+        }else{format!("タスク：{}　│　{}：{}",STATES[choice(h,109).min(3)],AGENTS[choice(h,108).min(1)],state.label)};
+        if self.inline_editor {
+            let latest=active.filter(|_|self.approval.is_none()).map(|dir|snippet(dir.join("latest-event.txt"),280)).unwrap_or_default();
+            let detail=if latest.is_empty(){&state.detail}else{&latest};
+            let value=format!("処理ログ　{}　{}　{}",AGENTS[choice(h,108).min(1)],state.label,detail.split_whitespace().collect::<Vec<_>>().join(" "));
+            if get(h,459)!=value {set(h,459,&value);}
+        }
         if get(h,447)!=header {set(h,447,&header);}
         if get(h,433)!=status {set(h,433,&status);}
         let value = self
@@ -980,9 +1076,40 @@ impl Ask {
         }
         false
     }
-    pub(super) fn execute(&mut self, h: H, app: &mut App, index: &mut Option<usize>, draft: &mut Task, retry: bool) -> Result<()> {
-        if self.busy() { return Ok(()); }
-        let request = get(h,403);
+    pub(super) fn execute(&mut self, h: H, app: &mut App, index: &mut Option<usize>, draft: &mut Task, retry: bool, followup: bool) -> Result<()> {
+        let request=get(h,403);
+        let model=get(h,402);
+        let agent=choice(h,108);
+        let effort=efforts(agent)[choice(h,408)];
+        self.dispatch(app,index,draft,retry,followup,&request,agent,model.trim(),effort,msg(h,406,0xf0,0,0)==1)?;
+        msg(h,109,0x14e,draft.status,0);
+        self.update_send(h);
+        self.show(h);
+        Ok(())
+    }
+    pub(super) fn start_registered(app:&mut App, row:usize)->Result<()>{
+        let mut draft=app.tasks[row].clone();
+        let request=draft.next_action.clone();
+        let agent=draft.agent;
+        Ask::default().dispatch(app,&mut Some(row),&mut draft,false,false,&request,agent,DEFAULT,DEFAULT,false)
+    }
+    pub(super) fn desktop_reply(app:&mut App,row:usize,body:&str,images:Vec<PathBuf>)->Result<()> {
+        let mut draft=app.tasks[row].clone();
+        let agent=draft.agent;
+        select_session(&mut draft,agent);
+        let mut ask=Ask::default();
+        if !draft.history_key.is_empty(){ask.folder=Some(base()?.join(&draft.history_key));}
+        if ask.busy(){return Err("前の依頼を実行中です".into());}
+        ask.images=images;
+        let model=if draft.model.is_empty(){DEFAULT.to_string()}else{draft.model.clone()};
+        let effort=if draft.effort.is_empty(){DEFAULT.to_string()}else{draft.effort.clone()};
+        draft.next_action=body.to_string();
+        draft.draft_images.clear();
+        ask.dispatch(app,&mut Some(row),&mut draft,false,true,body,agent,&model,&effort,false)
+    }
+    fn dispatch(&mut self, app:&mut App, index:&mut Option<usize>, draft:&mut Task, retry:bool, followup:bool,
+                request:&str, a:usize, model:&str, effort:&str, include_history:bool)->Result<()> {
+        if self.busy() {return Ok(());}
         let (prior_request_id, retry_dir) = match (retry,self.submitted_run(&request)) {
             (false,None) if !request.trim().is_empty() || !self.images.is_empty() => (None,None),
             (true,Some(key)) => {
@@ -996,9 +1123,6 @@ impl Ask {
             }
             _ => return Ok(()),
         };
-        let a = choice(h, 108);
-        let model = get(h, 402);
-        let model = model.trim();
         if model != DEFAULT
             && (model.len() > 128
                 || !model
@@ -1008,7 +1132,6 @@ impl Ask {
         {
             return Err("モデル名を確認してください".into());
         }
-        let effort = efforts(a)[choice(h, 408)];
         let cli = client::find(a)?;
         let root = base()?;
         let folder = match &self.folder {
@@ -1035,7 +1158,7 @@ impl Ask {
         } else {
             model.to_owned()
         };
-        let prev = if msg(h, 406, 0xf0, 0, 0) == 1 {
+        let prev = if include_history {
             transcript(&folder, true)
         } else {
             String::new()
@@ -1053,9 +1176,23 @@ impl Ask {
         let unity_check = if Path::new(&t.project).join("ProjectSettings/ProjectVersion.txt").is_file() {
             "\nUnityの実行・動作検証が残る依頼では、今回対象のプロジェクト・シーンまたは指定のビルドを実際に起動し、検証項目と今回得た結果を記録してください。Editorでの確認が必要なら対象シーンを開いて確認してください。過去のログだけを確認した場合や起動できなかった場合は、未検証の項目を明記して作業中のままにしてください。"
         } else { "" };
-        let body = format!("{context}\n\n{}\n\n{}",prompt(t, &request, &prev),queue_import::AGENT_INSTRUCTIONS)+docs_hint+completion+unity_check;
+        let materials="\nすべての依頼で、作業ログ・結果・使用したスキル・インプットをタスク資料に記録します。最終回答に kagari-materials のJSONコードブロックを1つ含めてください。log と result は実施内容と結果（未実施・失敗も明記）の文字列、skills は実際に使ったスキル名の配列、inputs と outputs は実際に使った入力と生成した成果物の配列です。ファイルは可能ならプロジェクト相対パスで記し、ファイル以外の入力は説明を記してください。該当なしは空配列にしてください。完了通知行が必要な場合はブロックの後に置いてください。";
+        let body = format!("{context}\n\n{}\n\n{}",prompt(t, &request, &prev),queue_import::AGENT_INSTRUCTIONS)+docs_hint+materials+completion+unity_check+"\n\n"+VISUAL_REPORT;
+        if t.session.is_empty(){
+            if let Some(id)=session_runs(&t.history_key).iter().rev().find_map(|run|recorded_id(run)){t.session=id;}
+        }
         let route = CodexRoute::load(Some(&folder), &t.session);
         let fork = a == 0 && route.needs_fork(retry_dir.as_deref());
+        let claude_id=(a==1 && session_id(&t.session)).then(||t.session.clone());
+        let group_parent = retry_dir.clone().or_else(|| if followup { recent_n(&folder,1).pop() } else { None });
+        let group_id = group_parent.as_ref().and_then(|run|{
+            for name in ["request-group.id","request.id"] {
+                if let Ok(id)=fs::read_to_string(run.join(name)){
+                    if valid_run_key(id.trim()){return Some(id.trim().to_owned());}
+                }
+            }
+            Some(format!("{}/{}",folder.file_name()?.to_str()?,run.file_name()?.to_str()?))
+        });
         let dir = unique_dir(&folder)?;
         t.submitted_action_run = format!("{}/{}", t.history_key, dir.file_name().unwrap().to_string_lossy());
         let request_id = prior_request_id.unwrap_or_else(|| t.submitted_action_run.clone());
@@ -1077,9 +1214,12 @@ impl Ask {
             }
             write("queue-result.ps1",include_str!("queue_result.ps1"))?;
             write("request.id",&request_id)?;
+            write("request-group.id",group_id.as_deref().unwrap_or(&request_id))?;
             save_request(&dir, &request, &self.images)?;
+            write("execution-plan.ps1", include_str!("execution_plan.ps1"))?;
             write("prompt.txt", &body)?;
             write("meta.txt", &meta)?;
+            if let Some(id)=&claude_id{write("session-id.txt",id)?;}
             if a == 0 && !route.target.is_empty() {
                 write("codex-target.txt", &route.target)?;
                 if fork { write("codex-fork", "")?; }
@@ -1125,6 +1265,7 @@ impl Ask {
             .env("KAGARI_COMPANY_ROOT", company_read_root(cwd).unwrap_or_default())
             .env("KAGARI_PROJECT_ALIAS", project_alias(project).unwrap_or(""))
             .env("KAGARI_PROJECT", project)
+            .env("KAGARI_PLAN_TASK", app.tasks[i].id.to_string())
             .env("KAGARI_EDIT", if edit_rule.is_some() { "1" } else { "0" })
             .env("KAGARI_PROJECT_EDIT_RULE", edit_rule.unwrap_or_default())
             .env("KAGARI_CLI", cli)
@@ -1146,7 +1287,6 @@ impl Ask {
                 if draft.status == 0 {
                     draft.status = 1;
                     app.tasks[i].status = draft.status;
-                    msg(h, 109, 0x14e, draft.status, 0);
                     app.save()?;
                 }
                 worker_id.transpose()?;
@@ -1156,8 +1296,6 @@ impl Ask {
                 return Err(e.to_string());
             }
         }
-        self.update_send(h);
-        self.show(h);
         Ok(())
     }
 }
@@ -1245,6 +1383,7 @@ impl Ask {
     }
     pub(super) fn bind(&mut self, h: H, task: &Task) {
         self.older=None; self.history_limit=5; self.last.clear();
+        self.check_folder=state_path().ok().map(|p|p.with_file_name("checks").join(task.id.to_string()));
         self.codex_session = (task.agent == 0).then(|| task.session.clone());
         self.track_submission(task);
         self.folder = if task.history_key.is_empty() { None } else { base().ok().map(|p|p.join(&task.history_key)) };
@@ -1525,4 +1664,57 @@ mod image_tests {
         );
         fs::remove_dir_all(dir).unwrap();
     }
+}
+pub(super) fn check_runs(task:&Task)->Result<Vec<PathBuf>>{
+    let folder=state_path()?.with_file_name("checks").join(task.id.to_string());
+    Ok(recent_n(&folder,usize::MAX))
+}
+pub(super) fn check_status(task:&Task,run:&str)->Result<()>{
+    if run.is_empty() || !run.bytes().all(|b|b.is_ascii_digit() || b==b'-'){return Err("チェック記録が不明です".into());}
+    let dir=state_path()?.with_file_name("checks").join(task.id.to_string()).join(run);
+    if running(&dir) || dir.join("reply.md").exists() || dir.join("error.txt").exists(){Ok(())}
+    else{Err("チェックは結果を保存する前に終了しました。再度「チェック開始」を押してください。".into())}
+}
+pub(super) fn start_manual_check(task:&Task)->Result<PathBuf>{
+    for run in check_runs(task)?.into_iter().rev(){
+        if running(&run){return Ok(run);}
+    }
+    let agent=task.check_agent.unwrap_or(1-task.agent);
+    let cli=client::find(agent)?;
+    let mut work=std::iter::once(&task.history_key).chain(task.other_sessions.iter().map(|s|&s.history_key))
+        .flat_map(|key|session_runs(key)).filter(|dir|message_path(dir,"reply").is_file() && !dir.join("error.txt").is_file()).collect::<Vec<_>>();
+    work.sort_by(|a,b|a.file_name().cmp(&b.file_name()));
+    let mut prompt=format!("次のタスクのチェック担当です。仕様と成果を照合し、確認できたこと、問題点、未確認の項目を日本語で報告してください。変更は行わないでください。\nタスク：{}\n完了条件：{}\n関連資料：{}\n",task.title,task.completion_condition,task.docs.join("　"));
+    if let Some(run)=work.last(){
+        for (stem,title) in [("request","直近の作業依頼"),("reply","作業担当の回答")]{
+            let value=fs::read_to_string(message_path(run,stem)).map_err(|e|e.to_string())?;
+            prompt.push_str(&format!("\n{title}\n{value}\n"));
+        }
+    }else{prompt.push_str("\n作業回答はまだ記録されていません。現在の資料と確認可能な成果を対象にしてください。");}
+    prompt.push_str(VISUAL_REPORT);
+    let root=state_path()?.with_file_name("checks").join(task.id.to_string());
+    fs::create_dir_all(&root).map_err(|e|e.to_string())?;
+    let dir=unique_dir(&root)?;
+    let launch=||->Result<()>{
+        if let Some(run)=work.last(){
+            let folder=run.parent().and_then(Path::file_name).and_then(|n|n.to_str()).ok_or("実行元が不明です")?;
+            let stamp=run.file_name().and_then(|n|n.to_str()).ok_or("実行IDが不明です")?;
+            fs::write(dir.join("source-run.txt"),format!("{folder}/{stamp}")).map_err(|e|e.to_string())?;
+            if let Ok(plan)=fs::read_to_string(run.join("execution-plan.md")){
+                if !plan.is_empty(){prompt.push_str("\n実行の基になった期間計画と達成条件も照合してください。\n");prompt.push_str(&plan);}
+            }
+        }else{fs::write(dir.join("source-run.txt"),"task").map_err(|e|e.to_string())?;}
+        fs::write(dir.join("request.md"),prompt).map_err(|e|e.to_string())?;
+        fs::write(dir.join("meta.txt"),AGENTS[agent]).map_err(|e|e.to_string())?;
+        let shell=PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windowsの場所が不明です")?).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let mut child=Command::new(shell).args(["-NoProfile","-NonInteractive","-Command",concat!(include_str!("visual_report.ps1"), "\n", include_str!("manual_check.ps1"))])
+            .env("KAGARI_CHECK_DIR",&dir).env("KAGARI_CLI",cli).env("KAGARI_CHECK_AGENT",agent.to_string())
+            .current_dir(&task.project).creation_flags(0x08000000).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+            .spawn().map_err(|e|e.to_string())?;
+        if let Some(created)=process_creation(child.id()){fs::write(dir.join("worker.id"),format!("{} {created}",child.id())).map_err(|e|e.to_string())?;}
+        else if child.try_wait().ok().flatten().is_none(){return Err("チェックの実行状態を確認できません".into());}
+        Ok(())
+    };
+    if let Err(e)=launch(){let _=fs::write(dir.join("error.txt"),&e);return Err(e);}
+    Ok(dir)
 }
