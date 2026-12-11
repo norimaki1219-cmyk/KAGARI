@@ -160,3 +160,17 @@ header>button .ai-badge{position:absolute;top:4px;right:10px}
 .proposals .proposal details{width:100%}
 .proposals .proposal .prose{white-space:pre-wrap}
 .proposals .proposal-made{font-size:.9em}
+
+/* タスクの資料（プロジェクト › 種類 › 場所で見分ける。プレビューは読み取り専用） */
+.materials .material-list{display:grid;gap:8px;margin-top:6px}
+.materials .material{border:1px solid var(--line);border-radius:6px;padding:8px 10px;display:grid;gap:4px}
+.materials .material-head{display:grid;gap:2px}
+.materials .material-head strong{overflow-wrap:anywhere}
+.materials .material-state{color:#8a4b00;font-size:.9em}
+.materials .material-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.materials .material-candidates{border-left:3px solid var(--line);padding-left:8px;display:grid;gap:4px}
+.materials .material-note{color:var(--muted)}
+.materials .material-view{max-height:320px;overflow:auto}
+.materials .material-view:empty{display:none}
+.materials pre.material-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 0;font-size:12px}
+.materials .source-path{overflow-wrap:anywhere}

@@ -1,0 +1,49 @@
+// タスクの資料（旧版の「タスク資料」の移し替え。改善点の整理 B2）。
+// そのタスクに記録されている資料を、プロジェクト › 種類 › 場所 で見分けて出す。読み取り専用のプレビュー、「原本を開く」、「保存場所を開く」。
+// 見つからない資料は移動先の候補を出すだけで、自動では開かない。参照できる範囲の外は開かない。
+let opened='';   // 資料の一覧を開いているタスク（詳細を描き直しても開いたままにする）
+const stateText=m=>m.state==='ok'?'':m.state==='missing'?(m.candidates.length?'見つかりません（移動先の候補 '+m.candidates.length+'件。自動では開きません）':'見つかりません（移動先の候補はありません）')
+ :m.state==='outside'?'このプロジェクトで参照できる範囲の外にあります（開きません。移動先も探しません）':'読み取れません（保存先と読み取り権限を確かめてください）';
+const previewText={missing:'ファイルが見つかりません。',empty:'本文が空です。',failed:'プレビューを表示できません（UTF-8 または 512 KiB 以内か確認）。',unavailable:'読み込めません。保存先と読み取り権限を確認してください。'};
+export function materialsFold({task,doc,btn,invoke,markdown,projName,taskName}){
+ const fold=doc('details','map-fold materials'),list=doc('div','material-list');
+ fold.append(doc('summary','','タスクの資料'),list);
+ async function load(){
+  list.replaceChildren(doc('p','muted','読み込み中…'));
+  let items;
+  try{items=await invoke('task_materials',{key:task.key})}catch(e){list.replaceChildren(doc('p','ai-error','資料の一覧を読み取れませんでした：'+String(e)));return}
+  if(!fold.isConnected)return;
+  fold.querySelector('summary').textContent='タスクの資料　'+items.length+'件';
+  list.replaceChildren(doc('p','muted material-context','選択中のタスク　'+projName(task.project)+' › '+taskName(task)));
+  if(!items.length)list.append(doc('p','muted','このタスクに記録されている資料はありません。'));
+  for(const m of items){
+   const row=doc('div','material'),head=doc('div','material-head'),actions=doc('div','material-actions'),view=doc('div','material-view'),note=doc('small','material-note');
+   row.dataset.state=m.state;
+   head.append(doc('small','muted',projName(task.project)+' › '+m.kind),doc('strong','',m.label));
+   const state=stateText(m);if(state)head.append(doc('span','material-state',state));
+   if(m.state!=='outside')head.append(doc('small','source-path',m.path));
+   const act=(label,action,glyph)=>{const b=btn(label,async()=>{b.disabled=true;note.textContent='';try{await action()}catch(e){note.textContent=String(e)}finally{b.disabled=false}},glyph);return b};
+   async function preview(candidate){
+    const r=await invoke('material_text',{key:task.key,kind:m.kind,label:m.label,candidate});
+    view.replaceChildren(doc('small','muted',r.status==='loaded'?'読み取り専用のプレビューです。元の資料は変更しません。　'+r.path:previewText[r.status]||'プレビューを表示できません。'));
+    if(r.status==='loaded')view.append(/\.(md|markdown)$/i.test(r.path)?markdown(r.body,'',null,invoke):doc('pre','material-text',r.body));
+   }
+   const open=(how,candidate)=>invoke('material_open',{key:task.key,kind:m.kind,label:m.label,candidate,how}).then(()=>{note.textContent=how==='original'?'既定のアプリで開きました':'保存場所を開きました'});
+   if(m.state==='ok'){
+    actions.append(act('プレビュー',()=>preview(null),'document'));
+    if(m.openable)actions.append(act('原本を開く',()=>open('original',null),'external'));
+    actions.append(act('保存場所を開く',()=>open('folder',null),'folder'));
+   }
+   row.append(head,actions);
+   if(m.candidates.length){
+    const box=doc('div','material-candidates');box.append(doc('small','muted','移動先の候補（選んだものだけを開きます）'));
+    for(const c of m.candidates){const line=doc('div','material-actions');line.append(doc('span','source-path',c),act('この候補をプレビュー',()=>preview(c),'document'),act('この候補の保存場所を開く',()=>open('folder',c),'folder'));box.append(line)}
+    row.append(box);
+   }
+   row.append(note,view);list.append(row);
+  }
+ }
+ fold.ontoggle=()=>{if(fold.open){opened=task.key;load()}else if(opened===task.key)opened=''};
+ if(opened===task.key)fold.open=true;
+ return fold;
+}

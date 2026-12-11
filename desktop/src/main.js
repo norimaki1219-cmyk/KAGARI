@@ -1,6 +1,7 @@
 import {modulePage} from './modules.js';
 import {toolDialog} from './tool-dialog.js';
 import {aiLabel} from './ai-view.js';
+import {materialsFold} from './materials-view.js';
 import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
@@ -427,6 +428,7 @@ function drawDetail(){
   }
   diagram.append(fold);
  }
+ if(!t.key.startsWith('old-'))diagram.append(materialsFold({task:t,doc,btn,invoke,markdown,projName,taskName}));
  const panel=runPanel({task:t,turn,summary:turn?rowSummary(turn):[],when:turn?startTime(turn.stamp):'',tab:runTab,invoke,doc,btn,onTab:tab=>{runTab=tab;drawDetail()},onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
  }});
