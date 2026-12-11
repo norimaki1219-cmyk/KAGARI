@@ -39,8 +39,9 @@ pub fn open_ai(window: tauri::WebviewWindow, target: String, place: Option<Strin
         .map(|_| url)
         .map_err(|e| e.to_string())
 }
-// ---- 新着の数（読むだけ）。合言葉はこのPCの保管（DPAPI）を PowerShell の中で読み、KAGARI の側には渡さない。
-const SUMMARY: &str = r#"
+// ---- 読むだけの取得（新着の数・場所とスレッド・発言）。合言葉はこのPCの保管（DPAPI）を PowerShell の中で読み、KAGARI の側には渡さない。
+// 読む先は /api/ai/ の下の決まった3つだけ（path_of が作る）。書き込む口は持たない。
+const FETCH: &str = r#"
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
@@ -50,7 +51,8 @@ try{
  $secret=ConvertTo-SecureString ([IO.File]::ReadAllText($keyfile).Trim())
  $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)
  try{$auth=@{Authorization='Bearer '+[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)}}finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)}
- $r=Invoke-WebRequest 'https://progress.eda-edamap.workers.dev/api/ai/summary' -Headers $auth -MaximumRedirection 0 -TimeoutSec 15 -UseBasicParsing
+ if($env:KAGARI_AI_PATH -notmatch '^(summary|threads|messages\?thread=[0-9]{1,12}&limit=100)$'){exit 2}
+ $r=Invoke-WebRequest ('https://progress.eda-edamap.workers.dev/api/ai/'+$env:KAGARI_AI_PATH) -Headers $auth -MaximumRedirection 0 -TimeoutSec 15 -UseBasicParsing
  [Console]::Out.Write([Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()))
 }catch{if($_.Exception.Response.StatusCode.value__ -in 401,403){exit 3};exit 2}
 "#;
@@ -97,16 +99,29 @@ pub fn digest(raw: &str) -> Result<AiCounts, String> {
         .collect();
     Ok(AiCounts { to_me, proposals, latest })
 }
-fn summary() -> Result<String, String> {
-    // 検証用：通信の代わりに、保存フォルダーの ai-summary.json を読む（無ければ「合言葉なし」と同じ扱い）。
+/// 読む先（/api/ai/ の下）と、検証用の応答のファイル名。スレッドの番号は数字だけ。
+pub fn path_of(what: &str, thread: &str) -> Result<(String, String), String> {
+    match what {
+        "summary" | "threads" => Ok((what.into(), format!("ai-{what}.json"))),
+        "messages" if !thread.is_empty() && thread.len() <= 12 && thread.bytes().all(|b| b.is_ascii_digit()) => {
+            Ok((format!("messages?thread={thread}&limit=100"), format!("ai-messages-{thread}.json")))
+        }
+        "messages" => Err("スレッドの番号を確認してください".into()),
+        _ => Err("読む先が不明です".into()),
+    }
+}
+fn fetch(what: &str, thread: &str) -> Result<String, String> {
+    let (path, fixture) = path_of(what, thread)?;
+    // 検証用：通信の代わりに、保存フォルダーの応答のファイルを読む（無ければ「合言葉なし」と同じ扱い）。
     if std::env::var_os("KAGARI_AI_FIXTURE").is_some() {
-        return fs::read_to_string(home()?.join("ai-summary.json")).map_err(|_| NO_KEY.to_string());
+        return fs::read_to_string(home()?.join(fixture)).map_err(|_| NO_KEY.to_string());
     }
     use std::os::windows::process::CommandExt;
     let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windowsの場所が不明です")?);
     let out = Command::new(system.join("System32/WindowsPowerShell/v1.0/powershell.exe"))
         .creation_flags(0x08000000)
-        .args(["-NoProfile", "-NonInteractive", "-Command", SUMMARY])
+        .env("KAGARI_AI_PATH", path)
+        .args(["-NoProfile", "-NonInteractive", "-Command", FETCH])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
@@ -115,7 +130,7 @@ fn summary() -> Result<String, String> {
         Some(0) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
         Some(4) => Err(NO_KEY.into()),
         Some(3) => Err("合言葉が合いません。進捗ダッシュボードの鍵の保管を確かめてください".into()),
-        _ => Err("@ai の新着を取得できませんでした。通信を確かめて、更新してください".into()),
+        _ => Err("@ai から取得できませんでした。通信を確かめて、更新してください".into()),
     }
 }
 #[tauri::command]
@@ -123,11 +138,90 @@ pub async fn ai_counts(window: tauri::WebviewWindow) -> Result<AiCounts, String>
     if window.label() != "main" {
         return Err("メイン画面から操作してください".into());
     }
-    tauri::async_runtime::spawn_blocking(|| summary().and_then(|raw| digest(&raw))).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(|| fetch("summary", "").and_then(|raw| digest(&raw))).await.map_err(|e| e.to_string())?
+}
+// ---- 読む：場所とスレッド、スレッドの発言。画面に出す欄だけを取り出す（図のデータ・英語の読みなどは捨てる）。
+fn parsed(raw: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|_| "@ai の応答を読み取れません".to_string())
+}
+fn labels(v: &serde_json::Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().take(12).map(|x| clip(x, 40)).filter(|s| !s.is_empty()).collect()
+}
+pub fn digest_threads(raw: &str) -> Result<serde_json::Value, String> {
+    let v = parsed(raw)?;
+    let (places, threads) = (v["places"].as_array().ok_or("@ai の応答を読み取れません")?, v["threads"].as_array().ok_or("@ai の応答を読み取れません")?);
+    let places: Vec<_> = places
+        .iter()
+        .take(64)
+        .filter(|p| word(p["code"].as_str().unwrap_or("")))
+        .map(|p| serde_json::json!({"code": clip(&p["code"], 32), "label": clip(&p["label"], 40), "threads": p["threads"].as_u64().unwrap_or(0), "readOnly": p["level"].as_str() == Some("r"), "readers": labels(&p["readerLabels"])}))
+        .collect();
+    let threads: Vec<_> = threads
+        .iter()
+        .take(200)
+        .filter(|t| t["id"].as_u64().is_some() && word(t["place"].as_str().unwrap_or("")))
+        .map(|t| serde_json::json!({"id": t["id"].as_u64().unwrap().to_string(), "place": clip(&t["place"], 32), "placeLabel": clip(&t["placeLabel"], 40), "title": clip(&t["title"], 200), "by": clip(&t["createdByLabel"], 40), "updatedAt": clip(&t["updatedAt"], 40), "count": t["count"].as_u64().unwrap_or(0)}))
+        .collect();
+    Ok(serde_json::json!({"places": places, "threads": threads}))
+}
+pub fn digest_messages(raw: &str) -> Result<serde_json::Value, String> {
+    let v = parsed(raw)?;
+    let list = v["messages"].as_array().ok_or("@ai の応答を読み取れません")?;
+    let messages: Vec<_> = list
+        .iter()
+        .take(300)
+        .map(|m| {
+            let by = clip(&m["byLabel"], 40);
+            serde_json::json!({"n": m["n"].as_u64().unwrap_or(0), "by": if by.is_empty() { clip(&m["by"], 40) } else { by }, "to": clip(&m["to"], 40), "act": clip(&m["act"], 12),
+                "reading": clip(&m["ja"], 600), "copy": clip(&m["text"], 1200), "warn": labels(&m["warn"]), "broken": clip(&m["broken"], 200), "task": clip(&m["taskId"], 40), "at": clip(&m["createdAt"], 40)})
+        })
+        .collect();
+    let t = &v["thread"];
+    let place = clip(&t["place"], 32);
+    Ok(serde_json::json!({"title": clip(&t["title"], 200), "place": if word(&place) { place } else { String::new() }, "placeLabel": clip(&t["placeLabel"], 40), "messages": messages}))
+}
+#[tauri::command]
+pub async fn ai_threads(window: tauri::WebviewWindow) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    tauri::async_runtime::spawn_blocking(|| fetch("threads", "").and_then(|raw| digest_threads(&raw))).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn ai_messages(window: tauri::WebviewWindow, thread: String) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || fetch("messages", &thread).and_then(|raw| digest_messages(&raw))).await.map_err(|e| e.to_string())?
 }
 #[cfg(test)]
 mod tests {
-    use super::{address, digest, AiNote};
+    use super::{address, digest, digest_messages, digest_threads, path_of, AiNote};
+    #[test]
+    fn reads_only_three_fixed_places() {
+        assert_eq!(path_of("summary", "").unwrap().0, "summary");
+        assert_eq!(path_of("threads", "").unwrap(), ("threads".to_string(), "ai-threads.json".to_string()));
+        assert_eq!(path_of("messages", "57").unwrap(), ("messages?thread=57&limit=100".to_string(), "ai-messages-57.json".to_string()));
+        for (what, thread) in [("messages", ""), ("messages", "5&to=me"), ("messages", "../x"), ("proposals/1/approve", ""), ("access", ""), ("", "")] {
+            assert!(path_of(what, thread).is_err(), "{what} {thread}");
+        }
+    }
+    #[test]
+    fn threads_and_messages_keep_only_what_the_screen_shows() {
+        let t = digest_threads(r##"{"places":[{"code":"duet","label":"# Duet","threads":1,"level":"rw","readers":["owner"],"readerLabels":["オーナー","Duet"]},{"code":"x y","label":"bad"},{"code":"all","label":"# 全体","threads":0,"level":"r","readerLabels":[]}],
+          "threads":[{"id":57,"place":"duet","placeLabel":"# Duet","title":"Duet の参加","createdBy":"duet","createdByLabel":"Duet","createdAt":"a","updatedAt":"2026-12-11T12:00:00Z","count":3},{"id":"x","place":"duet"}]}"##).unwrap();
+        assert_eq!(t["places"].as_array().unwrap().len(), 2);
+        assert_eq!(t["places"][0], serde_json::json!({"code":"duet","label":"# Duet","threads":1,"readOnly":false,"readers":["オーナー","Duet"]}));
+        assert_eq!(t["places"][1]["readOnly"], true);
+        assert_eq!(t["threads"], serde_json::json!([{"id":"57","place":"duet","placeLabel":"# Duet","title":"Duet の参加","by":"Duet","updatedAt":"2026-12-11T12:00:00Z","count":3}]));
+        let m = digest_messages(r##"{"thread":{"id":57,"place":"duet","placeLabel":"# Duet","title":"Duet の参加"},"messages":[
+          {"id":1,"thread":57,"place":"duet","n":1,"by":"duet","byLabel":"Duet","act":"say","text":"say (ac.eye)","to":"Owner","toActor":"owner","taskId":null,"createdAt":"t","ja":"確かめる。","en":"check","warn":["注意"],"scenes":[{"big":1}],"width":9},
+          {"id":2,"n":2,"by":"muse","act":"say","text":"say (zz)","broken":"読めない語","createdAt":"t"}]}"##).unwrap();
+        assert_eq!(m["title"], "Duet の参加");
+        assert_eq!(m["messages"][0], serde_json::json!({"n":1,"by":"Duet","to":"Owner","act":"say","reading":"確かめる。","copy":"say (ac.eye)","warn":["注意"],"broken":"","task":"","at":"t"}));
+        assert_eq!(m["messages"][1]["broken"], "読めない語");
+        assert!(digest_threads(r#"{"error":"need_view"}"#).is_err() && digest_messages("<html>").is_err());
+    }
     #[test]
     fn digest_keeps_only_what_the_screen_shows() {
         let raw = r#"{"since":"2026-12-04T00:00:00Z","toMe":2,"openProposals":1,"taskLinks":[{"task":"t-1","thread":5,"title":"x"}],

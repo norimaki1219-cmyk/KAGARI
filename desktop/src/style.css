@@ -142,3 +142,7 @@ header>button .ai-badge{position:absolute;top:4px;right:10px}
 .ai-pair .ai-label{display:block;color:var(--muted);font-size:12px}
 .ai-pair pre.ai-copy{margin:2px 0 6px;font-size:13px}
 .ai-pair blockquote.ai-reading{margin:0;padding:0;border:0;color:var(--text)}.ai-pair blockquote.ai-reading p{margin:0}
+.ai-read{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+.ai-read .feed-list button{flex-wrap:wrap}.ai-read .feed-list button small{flex-basis:100%;font-weight:400}
+.ai-read .feed-filters{margin-bottom:8px}.ai-read .feed-filters select{flex:0 1 auto}
+.ai-note pre.ai-copy{margin:0;font-size:12px;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
