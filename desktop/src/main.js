@@ -1,6 +1,6 @@
 import {modulePage} from './modules.js';
 import {toolDialog} from './tool-dialog.js';
-import {aiLabel} from './ai-view.js';
+import {aiLabel,askFold} from './ai-view.js';
 import {materialsFold} from './materials-view.js';
 import {projectTree,savedLayout,saveLayout} from './project-tree.js';
 import wasmUrl from './generated/view.wasm?url';
@@ -429,6 +429,8 @@ function drawDetail(){
   }
   diagram.append(fold);
  }
+ // @ai に新しいスレッドで依頼して、そのスレッドをこのタスクに結ぶ（結べるのは番号のあるタスクだけ）。
+ if(/^[0-9a-f]{32}$/.test(t.key))diagram.append(askFold({task:t,title:taskName(t),doc,btn,selector,invoke,msg,onSent:sent=>{if(sent.links){aiLinks=sent.links;aiLinksError=''}drawDetail()}}));
  if(!t.key.startsWith('old-'))diagram.append(materialsFold({task:t,doc,btn,invoke,markdown,projName,taskName}));
  const panel=runPanel({task:t,turn,summary:turn?rowSummary(turn):[],when:turn?startTime(turn.stamp):'',tab:runTab,invoke,doc,btn,onTab:tab=>{runTab=tab;drawDetail()},onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
