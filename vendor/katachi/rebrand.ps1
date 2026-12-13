@@ -55,8 +55,13 @@ function Edit-ShownLines([string]$text, [bool]$docs, [bool]$cli) {
 Push-Location $Source
 $ErrorActionPreference = 'Continue'
 try {
-    $tree = cargo tree --locked -p solidcraft-cli -e normal --prefix none --format '{p}' 2>$null
-    $code = $LASTEXITCODE
+    # The CLI and the desktop app (the crates only the desktop app links are never built for the CLI).
+    $tree = @()
+    $code = 0
+    foreach ($package in 'solidcraft-cli', 'solidcraft') {
+        $tree += cargo tree --locked -p $package -e normal --prefix none --format '{p}' 2>$null
+        if ($LASTEXITCODE) { $code = $LASTEXITCODE }
+    }
 } finally { Pop-Location; $ErrorActionPreference = 'Stop' }
 if ($code) { throw "cargo tree failed ($code)" }
 $root = (Resolve-Path $Source).Path.TrimEnd('\') + '\'
@@ -74,6 +79,19 @@ foreach ($crate in $crates) {
         if (-not (Select-String -LiteralPath $file.FullName -Pattern $pattern -CaseSensitive -Quiet)) { continue }
         $docs = [bool](Select-String -LiteralPath $file.FullName -Pattern 'JsonSchema' -CaseSensitive -Quiet)
         Update-Text $file.FullName { param($t) Edit-ShownLines $t $docs $cli }
+    }
+}
+
+# The desktop app's build script writes the product name into the exe's version resource.
+Update-Text (Join-Path $Source 'apps\solidcraft\build.rs') { param($t) Edit-ShownLines $t $false $false }
+
+# The message catalogs: the English text is the message id (the build checks every tr! id against
+# the English catalog), so ids and translations get the same rename as the sources.
+foreach ($dir in 'assets\locales', 'crates\ui-text\locales') {
+    $full = Join-Path $Source $dir
+    if (!(Test-Path $full)) { continue }
+    foreach ($file in Get-ChildItem $full -Recurse -File -Filter *.json) {
+        Update-Text $file.FullName { param($t) Edit-Names $t $false }
     }
 }
 
@@ -106,11 +124,19 @@ Update-Text (Join-Path $Source 'apps\solidcraft-cli\build.rs') {
     $t.Replace("    build_stamp::stamp();$nl", "    build_stamp::stamp();$nl$add$nl")
 }
 
+# 5. The desktop app never updates itself: SolidCraft's updater would replace KATACHI with a
+#    SolidCraft release. A copy with a manager leaves updates to it; KAGARI is this copy's manager.
+Update-Text (Join-Path $Source 'crates\ui-egui\src\update.rs') {
+    param($t) $t.Replace('    managed_by(std::env::consts::OS, &env, std::env::current_exe().ok().as_deref(), kind, &read)',
+        '    managed_by(std::env::consts::OS, &env, std::env::current_exe().ok().as_deref(), kind, &read).or_else(|| Some("KAGARI".to_string()))')
+}
+
 # Every edit above must have landed (a new upstream release may move the code they look for).
 $checks = @(
     @('crates\mcp\src\server.rs', 'Info { name: "katachi", title: "KATACHI"'),
     @('crates\engine\src\cmd\file.rs', 'concat!("Solid", "Craft")'),
     @('apps\solidcraft-cli\build.rs', 'KATACHI_RES'),
+    @('crates\ui-egui\src\update.rs', 'or_else(|| Some("KAGARI".to_string()))'),
     @('apps\solidcraft-cli\src\lib.rs', 'println!("katachi-cli {}"')
 )
 foreach ($c in $checks) {

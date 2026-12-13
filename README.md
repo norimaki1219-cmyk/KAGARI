@@ -105,6 +105,36 @@ SolidCraft の名前・ロゴ・アプリのアイコン・UI のアイコンの
 - 残すもの：小文字のファイル形式の目印（`.sc` など）。そのため SolidCraft の設計ファイルとの互換は保たれます。
 - 絵：SolidCraft のロゴ・アイコンの絵は、CLI に入っていません。KATACHI のマーク・ロゴ・アイコンは `assets/katachi/` に置きます（Issue #27 で依頼中）。
 
+### CAD の画面（KATACHI のデスクトップ版）
+
+AI が作った設計を自分の目で見て直すための、CAD の画面です。SolidCraft のデスクトップ版と同じ機能を、KATACHI の名前で組み立てます。
+
+`build-katachi.ps1` のあとに `build-katachi-desktop.ps1` を実行すると、`KAGARI.exe` の隣に `katachi.exe` を置きます（組み立ての途中の物は CLI と同じフォルダーを使い回します。メモリ・`-Jobs`・`-TargetDirectory` は CLI と同じ）。
+
+| 項目 | 内容 |
+|---|---|
+| 開き方 | タスクの詳細の「タスクの資料」で、設計（`.sc`）・STEP（`.step`・`.stp`）の行の「CAD の画面で開く」。`katachi.exe` を直接起動してもよい |
+| 開けるもの | そのタスクに記録されている資料だけ（「原本を開く」と同じ決まり。範囲の外・タスクにない資料は開かない） |
+| 画面の探し方 | `KAGARI.exe` の隣 → `%LOCALAPPDATA%\RustAIWorkspace\katachi\katachi.exe` |
+| 名前 | 画面に組み込まれるクレートにも、CLI と同じ置き換えをする（`rebrand.ps1`） |
+| 絵 | SolidCraft の画面のアイコン（`LICENSE-BRAND` の対象の 510 個）・マーク・アプリのアイコンは、組み立ての前に `vendor/katachi/replace-art.ps1` がすべて差し替える |
+
+| コードで描くマーク | ウィンドウのアイコンと CLI の `icon` コマンドは、SolidCraft のマークをコードで描いている（`crates/viewport/src/app_icon.rs`）。これも `replace-art.ps1` が、アプリのアイコンから作る物に替える |
+| 利用統計 | 送らない（`usage-stats` を外して組み立てる。数える処理・知らせ・送信のコードが入らない） |
+| 自動更新 | しない（SolidCraft の正式版に置き換わってしまうので、「KAGARI が管理する写し」として組み立てる。新しい版は submodule を進めて組み立て直す） |
+
+SolidCraft の側へつながる機能（不具合の報告・寄付・Discord・手引きのページ）は、SolidCraft のままです。**作り替えた版なので、KATACHI の不具合を SolidCraft へ報告しないでください**（KAGARI の Issue へ）。
+
+差し替える絵は `assets/katachi/` にあればそれを使い、なければ仮の絵（枠と、名前の頭文字）を作ります。
+
+| 絵 | 置き場所 | 依頼 |
+|---|---|---|
+| 画面のアイコン（510 個。一覧は `vendor/katachi/icons-to-replace.csv`） | `assets/katachi/icons/<family>/<name>.svg` | Issue #32 |
+| マーク | `assets/katachi/katachi-mark.svg` | Issue #27 |
+| アプリのアイコン | `assets/katachi/katachi.ico` | Issue #27 |
+
+素材が届くまでは、道具のボタンが仮の絵（頭文字）で出ます。道具の名前は、ボタンに重ねると出る説明で確かめられます。
+
 ## ソースからビルド
 Rust stable x86_64-pc-windows-msvc、Visual Studio C++ Build Tools、Windows 10 SDKを使用。build-ui.ps1 を実行すると、RustコアとWPF画面の両方をビルドします。UIにはWindowsの.NET Framework 4.xを使います。KAGARI のコアに外部Rustクレートは不要です。同梱の KATACHI は `build-katachi.ps1` で別に組み立てます（上の節）。ソースを取得するときは `git clone --recurse-submodules`、取得済みなら `git submodule update --init --depth 1` を実行してください。
 

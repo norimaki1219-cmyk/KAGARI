@@ -28,9 +28,10 @@ export function materialsFold({task,doc,btn,invoke,markdown,projName,taskName}){
     view.replaceChildren(doc('small','muted',r.status==='loaded'?'読み取り専用のプレビューです。元の資料は変更しません。　'+r.path:previewText[r.status]||'プレビューを表示できません。'));
     if(r.status==='loaded')view.append(/\.(md|markdown)$/i.test(r.path)?markdown(r.body,'',null,invoke):doc('pre','material-text',r.body));
    }
-   const open=(how,candidate)=>invoke('material_open',{key:task.key,kind:m.kind,label:m.label,candidate,how}).then(()=>{note.textContent=how==='original'?'既定のアプリで開きました':'保存場所を開きました'});
+   const open=(how,candidate)=>invoke('material_open',{key:task.key,kind:m.kind,label:m.label,candidate,how}).then(()=>{note.textContent=how==='original'?'既定のアプリで開きました':how==='cad'?'CAD の画面（KATACHI）で開きました':'保存場所を開きました'});
    if(m.state==='ok'){
-    actions.append(act('プレビュー',()=>preview(null),'document'));
+    if(m.cad)actions.append(act('CAD の画面で開く',()=>open('cad',null),'external'));
+    else actions.append(act('プレビュー',()=>preview(null),'document'));
     if(m.openable)actions.append(act('原本を開く',()=>open('original',null),'external'));
     actions.append(act('保存場所を開く',()=>open('folder',null),'folder'));
    }

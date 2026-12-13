@@ -32,7 +32,8 @@ if (!(Test-Path (Join-Path $src 'Cargo.toml'))) {
 }
 $rev = (git -C $src rev-parse HEAD).Trim()
 if ($LASTEXITCODE -or $rev -notmatch '^[0-9a-f]{40}$') { throw 'cannot read the SolidCraft revision' }
-$inputs = @($rebrand, $PSCommandPath) + @(if (Test-Path $icon) { $icon })
+$replaceArt = Join-Path $PSScriptRoot 'vendor\katachi\replace-art.ps1'
+$inputs = @($rebrand, $replaceArt, $PSCommandPath) + @(if (Test-Path $icon) { $icon })
 $stampText = (@($rev) + @($inputs | ForEach-Object { (Get-FileHash $_ -Algorithm SHA256).Hash })) -join ' '
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $exe = Join-Path $OutputDirectory 'katachi-cli.exe'
@@ -43,6 +44,8 @@ if (!$Force -and (Test-Path $exe) -and (Test-Path $stamp) -and ((Get-Content $st
 }
 
 & $rebrand -Source $src
+# SolidCraft's brand artwork (the mark the "icon" command draws; the desktop app's icons) is replaced too.
+& $replaceArt -Source $src -Assets (Join-Path $PSScriptRoot 'assets\katachi')
 
 # Windows resource: product name, version and (when present) the icon.
 $target = $TargetDirectory
