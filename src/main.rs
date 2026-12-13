@@ -3,6 +3,7 @@ mod action_summary;
 mod phase_links;
 use action_summary::Reply;
 mod ask;
+mod cad;
 mod queue_import;
 mod brand;
 mod chart;

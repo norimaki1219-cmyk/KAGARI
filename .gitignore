@@ -3,6 +3,9 @@
 *.dll
 *.zip
 /kaname.ico
+# build-solidcraft.ps1 の生成物（solidcraft-cli.exe は *.exe で除く）
+/solidcraft-cli.exe.rev
+/licenses/
 .env
 .env.*
 workspace.tsv

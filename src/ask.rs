@@ -87,6 +87,8 @@ try {
    }
   }
  }
+ # SolidCraft (bundled CAD): the paths are checked in cad.rs to fit TOML literal strings.
+ if($env:KAGARI_CAD_CLI){$argv+=@('-c',("mcp_servers.solidcraft.command='"+$env:KAGARI_CAD_CLI+"'"),'-c',("mcp_servers.solidcraft.args=['mcp','--headless','--allow-path','"+$env:KAGARI_CAD_OUT+"','--require-allow-path']"),'-c','mcp_servers.solidcraft.default_tools_approval_mode="approve"')}
  $session=$env:KAGARI_SESSION
  $fork=$env:KAGARI_FORK -eq '1'
  if($session){
@@ -134,7 +136,11 @@ try {
  $runnerHint+=(' 会社全体の進捗を確認する際は、追加の作業ディレクトリ '+$env:KAGARI_COMPANY_ROOT+' 配下を Read、Glob、Grep で参照できます。書き込み対象のプロジェクトは '+$env:KAGARI_PROJECT+'。それ以外のプロジェクトは参照用です。')
  }
  $flags+=@('--append-system-prompt',$runnerHint)
- if($env:KAGARI_PROJECT_EDIT_RULE){$flags+=@('--allowedTools',$env:KAGARI_PROJECT_EDIT_RULE,'Bash','PowerShell','WebFetch','WebSearch')}
+ $allowed=@()
+ if($env:KAGARI_PROJECT_EDIT_RULE){$allowed+=@($env:KAGARI_PROJECT_EDIT_RULE,'Bash','PowerShell','WebFetch','WebSearch')}
+ # SolidCraft (bundled CAD) writes only to the task's .kagari\cad folder, so its tools need no prompt.
+ if($env:KAGARI_CAD_CONFIG){$flags+=@('--mcp-config',$env:KAGARI_CAD_CONFIG);$allowed+='mcp__solidcraft'}
+ if($allowed.Count){$flags+=@('--allowedTools')+$allowed}
  if($images.Count){
  $mime=@{'.png'='image/png';'.jpg'='image/jpeg';'.gif'='image/gif';'.webp'='image/webp'}
  $parts=@(@{type='text';text=$prompt})
@@ -167,7 +173,7 @@ $tmp=Join-Path $dir 'result.tmp'
 [IO.File]::WriteAllText($tmp,$reply,$utf)
 [IO.File]::Move($tmp,(Join-Path $dir $file))
 if($file -eq 'reply.md'){[IO.File]::Delete((Join-Path $dir 'prompt.txt'))}
-foreach($leaf in @('diagnostic.tmp','last.tmp','approval-settings.json','chromarch-progress.ps1','approval-context.ps1','claude-approval.ps1')){[IO.File]::Delete((Join-Path $dir $leaf))}
+foreach($leaf in @('diagnostic.tmp','last.tmp','approval-settings.json','chromarch-progress.ps1','approval-context.ps1','claude-approval.ps1','solidcraft-mcp.json')){[IO.File]::Delete((Join-Path $dir $leaf))}
 $title=if($file -eq 'reply.md'){'AIの回答が届きました'}else{'AIへの依頼がエラーで終了しました'}
 Notify-Task $title ''
 "#);
@@ -1145,6 +1151,8 @@ impl Ask {
         let mut context=project_context(&next.tasks,&next.tasks[i],&request);
         context.push_str("\nSlackへの投稿を依頼されたときは、KAGARIで利用者が確認して送信します。送信ツールを呼ばず、回答に ```kagari-slack のコードブロックを1つ含めてください。ブロックは1行目に送信先チャンネルID、2行目に返信先の親投稿のts（新規投稿だけは -）、3行目以降に投稿本文だけを書きます。メンションには確認したSlackのユーザーIDを <@ID> として使ってください。宛先や返信先が不明な場合は確認してください。下書きは未送信です。利用者が「Slackに共有…」から確認して送信します。");
         if !next.tasks[i].completion_condition.is_empty(){context.push_str(&format!("\nこのタスクの完了条件：{}",next.tasks[i].completion_condition));}
+        let cad=cad::Plan::prepare(&next.tasks[i].project,&next.tasks[i].id.to_string(),&next.tasks[i].title,&request);
+        context.push_str(&cad.hint());
         let t = &mut next.tasks[i];
         t.history_key = folder.file_name().unwrap().to_string_lossy().into();
         t.agent = a;
@@ -1212,6 +1220,7 @@ impl Ask {
             if project_alias(Path::new(&draft.project))==Some("chromarch") {
                 write("chromarch-progress.ps1",include_str!("chromarch_progress.ps1"))?;
             }
+            if let (1,cad::Plan::On(c))=(a,&cad){write(cad::CONFIG_FILE,&c.claude_config())?;}
             write("queue-result.ps1",include_str!("queue_result.ps1"))?;
             write("request.id",&request_id)?;
             write("request-group.id",group_id.as_deref().unwrap_or(&request_id))?;
@@ -1242,6 +1251,8 @@ impl Ask {
         let project = Path::new(&app.tasks[i].project);
         let cwd = execution_dir(&app.tasks[i], a);
         let edit_rule = project_edit_rule(project, cwd);
+        let (cad_cli,cad_out)=match &cad{cad::Plan::On(c)=>(c.cli.as_str(),c.out.as_str()),_=>("","")};
+        let cad_config=if a==1 && !cad_cli.is_empty(){dir.join(cad::CONFIG_FILE)}else{PathBuf::new()};
         let mut worker = Command::new(shell);
         if a == 0 {
             route.configure(&mut worker, fork);
@@ -1269,6 +1280,9 @@ impl Ask {
             .env("KAGARI_EDIT", if edit_rule.is_some() { "1" } else { "0" })
             .env("KAGARI_PROJECT_EDIT_RULE", edit_rule.unwrap_or_default())
             .env("KAGARI_CLI", cli)
+            .env("KAGARI_CAD_CLI", cad_cli)
+            .env("KAGARI_CAD_OUT", cad_out)
+            .env("KAGARI_CAD_CONFIG", &cad_config)
             .env("KAGARI_NOTIFY", if cfg!(test) { "0" } else { "1" })
             .env("KAGARI_EXE", std::env::current_exe().unwrap_or_default())
             .env("KAGARI_HISTORY_KEY", &app.tasks[i].history_key)
