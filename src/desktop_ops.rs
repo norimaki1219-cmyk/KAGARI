@@ -26,13 +26,19 @@ pub fn relate(source:&str,target:&str,phase:&str,direction:&str)->Result<()>{
 }
 // seen は、画面が「依頼本文」として見せていた下書き。まだ送っていない下書きは、それと同じときだけ書き換えて送れる
 // （画面が知らない下書き・下書きの画像は、これまでどおり守る）。
-pub fn reply(key:&str,expected:&str,seen:&str,body:&str,images:Vec<PathBuf>)->Result<()>{
+// 新版の画面の「AI」「モデル」の選択肢。AI の並びは台帳の番号（0＝Codex・1＝Claude Code）。モデルは既定を除いた名前。
+pub fn agent_choices()->Vec<(&'static str,Vec<&'static str>)>{
+    AGENTS.iter().enumerate().map(|(i,name)|(*name,ask::model_names(i)[1..].to_vec())).collect()
+}
+// choice は画面で選んだ AI の番号とモデル（空は既定）。None はタスクに記録された AI とモデルのまま。
+pub fn reply(key:&str,expected:&str,seen:&str,body:&str,images:Vec<PathBuf>,choice:Option<(usize,&str)>)->Result<()>{
+    if let Some((agent,_))=choice{if agent>=AGENTS.len(){return Err("AI を選択してください".into())}}
     change(|app|{
         let i=app.task_row(TaskId::parse(key)?).ok_or("タスクが見つかりません")?;
         let t=&app.tasks[i];
         if t.submitted_action_run!=expected{return Err("タスクが更新されています".into())}
         if expected.is_empty()&&(!t.draft_images.is_empty()||!t.next_action.is_empty()&&t.next_action!=body&&t.next_action!=seen){return Err("保存済みの下書きがあります".into())}
-        ask::Ask::desktop_reply(app,i,body,images)
+        ask::Ask::desktop_reply(app,i,body,images,choice)
     })
 }
 

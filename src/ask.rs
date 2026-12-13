@@ -1099,10 +1099,12 @@ impl Ask {
         let agent=draft.agent;
         Ask::default().dispatch(app,&mut Some(row),&mut draft,false,false,&request,agent,DEFAULT,DEFAULT,false)
     }
-    pub(super) fn desktop_reply(app:&mut App,row:usize,body:&str,images:Vec<PathBuf>)->Result<()> {
+    // choice は、新版の画面で選んだ AI とモデル（空のモデルは既定）。None は、タスクに記録された AI とモデルのまま。
+    pub(super) fn desktop_reply(app:&mut App,row:usize,body:&str,images:Vec<PathBuf>,choice:Option<(usize,&str)>)->Result<()> {
         let mut draft=app.tasks[row].clone();
-        let agent=draft.agent;
+        let agent=choice.map_or(draft.agent,|c|c.0);
         select_session(&mut draft,agent);
+        if let Some((_,model))=choice{draft.model=model.trim().to_string();}
         let mut ask=Ask::default();
         if !draft.history_key.is_empty(){ask.folder=Some(base()?.join(&draft.history_key));}
         if ask.busy(){return Err("前の依頼を実行中です".into());}
@@ -1320,17 +1322,17 @@ pub(super) fn efforts(agent: usize) -> &'static [&'static str] {
         &[DEFAULT, "low", "medium", "high", "xhigh", "max"]
     }
 }
+// 画面で選べるモデル（先頭は既定）。旧版と新版の画面が同じ一覧を使う。
+pub(super) fn model_names(agent: usize) -> &'static [&'static str] {
+    if agent == 0 {
+        &[DEFAULT, "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"]
+    } else {
+        &[DEFAULT, "sonnet", "opus", "haiku"]
+    }
+}
 pub(super) fn models(h: H, agent: usize) {
     options(h, 408, efforts(agent));
-    if agent == 0 {
-        options(
-            h,
-            402,
-            &[DEFAULT, "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"],
-        )
-    } else {
-        options(h, 402, &[DEFAULT, "sonnet", "opus", "haiku"])
-    }
+    options(h, 402, model_names(agent))
 }
 pub fn open(owner: H, app: &mut App) -> Result<()> {
     editor::open_at(owner, app, false, true)
