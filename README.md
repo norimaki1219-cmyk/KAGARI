@@ -67,24 +67,35 @@ KAGARI の左ツリーで、MCP の起動引数に指定したプロジェクト
 
 `queued` は受付済み、`already_queued` は同じ連絡が受付待ち、`processed` は KAGARI が処理済みです。KAGARI の起動時または稼働中のキュー読込後、作業キューで未着手タスクと「次の作業」の出典を確認できます。ファイルキューにはハードリンクを利用できるローカルボリューム（NTFS など）が必要です。
 
-## 3D CAD（SolidCraft）を AI 依頼で使う
+## 3D CAD（KATACHI）を AI 依頼で使う
 
-KAGARI には、オープンソースの 3D CAD「SolidCraft」（https://github.com/tangency-labs/solidcraft 、MIT OR Apache-2.0）のソースを `vendor/solidcraft`（git submodule。版を固定）として同梱しています。`build-solidcraft.ps1` を実行すると、その CLI を組み立てて `KAGARI.exe` の隣に `solidcraft-cli.exe` を置き、ライセンスの写しを `licenses\solidcraft\` に置きます。初回は時間がかかります（SolidCraft が指定する Rust を rustup が取得し、CAD のカーネルも組み立てるため）。2回目以降は、submodule の版が同じなら組み立てを省きます（`-Force` で組み立て直し）。
+KATACHI（形）は KAGARI に同梱する 3D CAD です。オープンソースの 3D CAD「SolidCraft」（https://github.com/tangency-labs/solidcraft 、MIT OR Apache-2.0）を元に、名前を替えて組み立てています。SolidCraft のソースは `vendor/solidcraft`（git submodule。版を固定）にあり、名前の置き換えは `vendor/katachi/rebrand.ps1` が組み立ての前に行います。
 
-依頼文またはタスク名に CAD の作業を表す語（CAD・SolidCraft・STEP・STL・3MF・3Dモデル・モデリング・図面・治具・筐体・ブラケット・「部品の設計」「部品を作」など）があると、その依頼にだけ SolidCraft の MCP サーバーをつなぎます。Claude Code にも Codex にもつなぎます。
+`build-katachi.ps1` を実行すると、次のことをします。
+
+- CLI を組み立てて、`KAGARI.exe` の隣に `katachi-cli.exe` を置きます。実行ファイルには、製品名 KATACHI の版の情報を付けます。`assets/katachi/katachi.ico` があれば、アイコンも付けます。
+- ライセンスの写しと、元の SolidCraft の表示を `licenses\katachi\` に置きます。
+
+初回は時間がかかります（SolidCraft が指定する Rust を rustup が取得し、CAD のカーネルも組み立てるため。16GB の PC で2〜3時間）。2回目以降は、submodule の版・置き換えの台本・アイコンが同じなら組み立てを省きます。`-Force` で組み立て直し、`-Jobs` で並べる数を変えられます。
+
+依頼文またはタスク名に CAD の作業を表す語（CAD・KATACHI・STEP・STL・3MF・3Dモデル・モデリング・図面・治具・筐体・ブラケット・「部品の設計」「部品を作」など）があると、その依頼にだけ KATACHI の MCP サーバーをつなぎます。Claude Code にも Codex にもつなぎます。
 
 | 項目 | 内容 |
 |---|---|
 | 成果物の置き場 | `<プロジェクト>\.kagari\cad\<タスクID>\`。サーバーはヘッドレスで動き、このフォルダーの外には保存・書き出しできない（`--allow-path`・`--require-allow-path`） |
 | AI に頼むこと | 設計は `.sc`、書き出しは `.step`・`.stl`、確認用の画像は `.png`。寸法は `measure` の実測値を回答に書き、作ったファイルをタスク資料の成果物（kagari-materials の outputs）に記録する |
-| 承認 | SolidCraft の道具はこのフォルダーにしか書けないので、承認なしで使える（Claude Code は `mcp__solidcraft` を許可、Codex は `default_tools_approval_mode="approve"`） |
+| 承認 | KATACHI の道具はこのフォルダーにしか書けないので、承認なしで使える（Claude Code は `mcp__katachi` を許可、Codex は `default_tools_approval_mode="approve"`） |
 | Codex の注意 | 読み取り専用の実行（編集を許さないプロジェクト）では、Codex が自分の決まりとして保存を控えることがある |
-| CLI の探し方 | `KAGARI.exe` の隣 → `%LOCALAPPDATA%\RustAIWorkspace\solidcraft\solidcraft-cli.exe` → PATH。見つからないときは、AI に「build-solidcraft.ps1 で組み立てる」よう利用者へ伝えさせる |
+| CLI の探し方 | `KAGARI.exe` の隣 → `%LOCALAPPDATA%\RustAIWorkspace\katachi\katachi-cli.exe` → PATH。見つからないときは、AI に「build-katachi.ps1 で組み立てる」よう利用者へ伝えさせる |
 
-名前・ロゴ・アプリのアイコン・UI のアイコンの画像は、SolidCraft のブランドのライセンス（`LICENSE-BRAND`）の対象です。KAGARI の画面には使いません。組み立てた CLI を KAGARI と一緒にほかの人へ配る場合は、先に `licenses\solidcraft\LICENSE-BRAND` の 3. を確かめてください。
+SolidCraft の名前・ロゴ・アプリのアイコン・UI のアイコンの画像は、ブランドのライセンス（`LICENSE-BRAND`）の対象です。KATACHI はこれらを使いません。
+
+- 置き換えるもの：大文字始まりの名前（表示・AI 向けの説明・書き出したファイルの作成ソフト名）。
+- 残すもの：小文字のファイル形式の目印（`.sc` など）。そのため SolidCraft の設計ファイルとの互換は保たれます。
+- 絵：SolidCraft のロゴ・アイコンの絵は、CLI に入っていません。KATACHI のマーク・ロゴ・アイコンは `assets/katachi/` に置きます（Issue #27 で依頼中）。
 
 ## ソースからビルド
-Rust stable x86_64-pc-windows-msvc、Visual Studio C++ Build Tools、Windows 10 SDKを使用。build-ui.ps1 を実行すると、RustコアとWPF画面の両方をビルドします。UIにはWindowsの.NET Framework 4.xを使います。KAGARI のコアに外部Rustクレートは不要です。同梱の SolidCraft は `build-solidcraft.ps1` で別に組み立てます（上の節）。ソースを取得するときは `git clone --recurse-submodules`、取得済みなら `git submodule update --init --depth 1` を実行してください。
+Rust stable x86_64-pc-windows-msvc、Visual Studio C++ Build Tools、Windows 10 SDKを使用。build-ui.ps1 を実行すると、RustコアとWPF画面の両方をビルドします。UIにはWindowsの.NET Framework 4.xを使います。KAGARI のコアに外部Rustクレートは不要です。同梱の KATACHI は `build-katachi.ps1` で別に組み立てます（上の節）。ソースを取得するときは `git clone --recurse-submodules`、取得済みなら `git submodule update --init --depth 1` を実行してください。
 
 一覧はピン留めを先頭とし、各グループ内は期限超過、本日期限、確認待ち、3日以内の期限、作業中、通常、完了の順に並びます。同順位は期限順です。矢印キーで行を選ぶと詳細と文書が切り替わります。ウィンドウは最大化・サイズ変更できます。旧版を終了してから起動すると既存のタスクを読み込みます。
 

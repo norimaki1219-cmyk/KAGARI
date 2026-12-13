@@ -87,8 +87,8 @@ try {
    }
   }
  }
- # SolidCraft (bundled CAD): the paths are checked in cad.rs to fit TOML literal strings.
- if($env:KAGARI_CAD_CLI){$argv+=@('-c',("mcp_servers.solidcraft.command='"+$env:KAGARI_CAD_CLI+"'"),'-c',("mcp_servers.solidcraft.args=['mcp','--headless','--allow-path','"+$env:KAGARI_CAD_OUT+"','--require-allow-path']"),'-c','mcp_servers.solidcraft.default_tools_approval_mode="approve"')}
+ # KATACHI (bundled CAD): the paths are checked in cad.rs to fit TOML literal strings.
+ if($env:KAGARI_CAD_CLI){$argv+=@('-c',("mcp_servers.katachi.command='"+$env:KAGARI_CAD_CLI+"'"),'-c',("mcp_servers.katachi.args=['mcp','--headless','--allow-path','"+$env:KAGARI_CAD_OUT+"','--require-allow-path']"),'-c','mcp_servers.katachi.default_tools_approval_mode="approve"')}
  $session=$env:KAGARI_SESSION
  $fork=$env:KAGARI_FORK -eq '1'
  if($session){
@@ -138,8 +138,8 @@ try {
  $flags+=@('--append-system-prompt',$runnerHint)
  $allowed=@()
  if($env:KAGARI_PROJECT_EDIT_RULE){$allowed+=@($env:KAGARI_PROJECT_EDIT_RULE,'Bash','PowerShell','WebFetch','WebSearch')}
- # SolidCraft (bundled CAD) writes only to the task's .kagari\cad folder, so its tools need no prompt.
- if($env:KAGARI_CAD_CONFIG){$flags+=@('--mcp-config',$env:KAGARI_CAD_CONFIG);$allowed+='mcp__solidcraft'}
+ # KATACHI (bundled CAD) writes only to the task's .kagari\cad folder, so its tools need no prompt.
+ if($env:KAGARI_CAD_CONFIG){$flags+=@('--mcp-config',$env:KAGARI_CAD_CONFIG);$allowed+='mcp__katachi'}
  if($allowed.Count){$flags+=@('--allowedTools')+$allowed}
  if($images.Count){
  $mime=@{'.png'='image/png';'.jpg'='image/jpeg';'.gif'='image/gif';'.webp'='image/webp'}
@@ -173,7 +173,7 @@ $tmp=Join-Path $dir 'result.tmp'
 [IO.File]::WriteAllText($tmp,$reply,$utf)
 [IO.File]::Move($tmp,(Join-Path $dir $file))
 if($file -eq 'reply.md'){[IO.File]::Delete((Join-Path $dir 'prompt.txt'))}
-foreach($leaf in @('diagnostic.tmp','last.tmp','approval-settings.json','chromarch-progress.ps1','approval-context.ps1','claude-approval.ps1','solidcraft-mcp.json')){[IO.File]::Delete((Join-Path $dir $leaf))}
+foreach($leaf in @('diagnostic.tmp','last.tmp','approval-settings.json','chromarch-progress.ps1','approval-context.ps1','claude-approval.ps1','katachi-mcp.json')){[IO.File]::Delete((Join-Path $dir $leaf))}
 $title=if($file -eq 'reply.md'){'AIの回答が届きました'}else{'AIへの依頼がエラーで終了しました'}
 Notify-Task $title ''
 "#);
