@@ -43,6 +43,10 @@
 | [L12](L12_画面の検証の共通化.md) | [#16](https://github.com/norimaki1219-cmyk/KAGARI/issues/16) | 画面の検証の前段を1つにまとめる | ローカル Opus | 小 | — | 新しく見つけた |
 | [L13](L13_版とビルドの表示.md) | [#17](https://github.com/norimaki1219-cmyk/KAGARI/issues/17) | 版・ビルドした日時を画面に出す | ローカル Opus | 小 | — | 新しく見つけた |
 | [L14](L14_旧版と新版の比較の台本.md) | [#18](https://github.com/norimaki1219-cmyk/KAGARI/issues/18) | 旧版と新版を同じデータで比べる台本 | ローカル Opus | 中 | — | D の受入 |
+| [L15](L15_タスクの状態の変更と削除.md) | [#28](https://github.com/norimaki1219-cmyk/KAGARI/issues/28) | タスクの状態を変える・タスクを削除する | ローカル Opus | 中 | — | 旧版との差（12/14） |
+| [L16](L16_コマンドの承認.md) | [#29](https://github.com/norimaki1219-cmyk/KAGARI/issues/29) | AI がコマンドの承認を求めたときに、新版から答える | ローカル Opus | 中 | — | 旧版との差（12/14） |
+| [L17](L17_セッションを選ぶ・分ける.md) | [#30](https://github.com/norimaki1219-cmyk/KAGARI/issues/30) | セッションを選ぶ・分ける、推論の強さ・履歴・再送 | ローカル Opus | 大 | L15 | 旧版との差（12/14） |
+| [L18](L18_タスクの編集とプロジェクトの登録.md) | [#31](https://github.com/norimaki1219-cmyk/KAGARI/issues/31) | 期限・ピン留め・完了条件・名前の編集、プロジェクトの登録 | ローカル Opus | 中 | L15 | 旧版との差（12/14） |
 | [G01](G01_アイコン.md) | [#19](https://github.com/norimaki1219-cmyk/KAGARI/issues/19) | アプリのアイコンと、画面のアイコン一式 | Dots | 小 | — | 新しく見つけた |
 | [G02](G02_色と余白の決まり.md) | [#20](https://github.com/norimaki1219-cmyk/KAGARI/issues/20) | 色・余白・文字の大きさの決まり（高コントラストを含む） | Dots | 中 | — | B5・B8 |
 | [G03](G03_空の画面とエラーの見本.md) | [#21](https://github.com/norimaki1219-cmyk/KAGARI/issues/21) | 空の画面・エラーの見本と文面の型 | Dots | 小 | G02 | B7 |
