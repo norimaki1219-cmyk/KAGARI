@@ -3,12 +3,17 @@
 # build distributed to others may not carry. This script changes the name the program shows;
 # the logo and icons are not in the CLI, and KATACHI's own icon comes from assets/katachi.
 #
+# Only text a user or an AI client can see is changed, so an upstream update recompiles as little
+# as possible (every touched file rebuilds its crate):
+# - Rust sources of the workspace crates the CLI links (cargo tree), outside test files: code lines
+#   and, in files with JSON schemas (MCP tool descriptions come from their /// comments), /// lines.
+#   Other comments are left alone.
+# - The MCP skill documents (skills/), which the MCP server serves to its clients.
 # What changes (only files that still contain the old name are rewritten, so a second run changes
 # nothing and cargo rebuilds nothing):
 # - "SolidCraft" (capitalised: messages, labels, tool descriptions, exported file headers, the
-#   MCP server title) becomes "KATACHI" in the Rust sources and the MCP skill documents.
-#   Format identifiers are lower case ("solidcraft-dxf-profile", ".solidcraft") and stay, so
-#   designs stay compatible with SolidCraft.
+#   MCP server title) becomes "KATACHI". Format identifiers are lower case
+#   ("solidcraft-dxf-profile", ".solidcraft") and stay, so designs stay compatible with SolidCraft.
 # - "solidcraft-cli" in the CLI's and the MCP server's texts becomes "katachi-cli"; the MCP server
 #   name becomes "katachi".
 # - STEP import still recognises files written by SolidCraft itself as its own.
@@ -28,20 +33,54 @@ function Update-Text([string]$path, [scriptblock]$edit) {
     }
 }
 
-# 1. The display name everywhere in the code that can reach the CLI, and the MCP skill documents.
-$roots = @('crates', 'solidcore', 'apps\solidcraft-cli', 'skills') | ForEach-Object { Join-Path $Source $_ }
-$files = Get-ChildItem $roots -Recurse -File -Include *.rs, *.md, *.json, *.txt |
-    Where-Object { $_.Name -notmatch '^(LICENSE|NOTICE|THIRD-PARTY|ATTRIBUTION)' }
-foreach ($file in $files) {
-    if (-not (Select-String -LiteralPath $file.FullName -Pattern 'SolidCraft' -CaseSensitive -Quiet)) { continue }
-    Update-Text $file.FullName { param($t) $t.Replace('SolidCraft', 'KATACHI') }
+# The name as a word of its own. Joined to letters, digits or "_" it is an identifier, a file name
+# (SolidCraftDrawingSymbols.ttf) or a key written into files (SolidCraftDesignHash): those stay.
+# (After a string escape, "\nSolidCraft", it is still a word.)
+$nameWord = '(?:(?<![A-Za-z0-9_])|(?<=(?<!\\)\\[nrt]))SolidCraft(?![A-Za-z0-9_])'
+function Edit-Names([string]$text, [bool]$cli) {
+    $text = [regex]::Replace($text, $nameWord, 'KATACHI')
+    if ($cli) { $text = $text.Replace('solidcraft-cli', 'katachi-cli') }
+    $text
 }
 
-# 2. The CLI's own name in what it prints and what the MCP server tells its clients.
-$cliTexts = @('crates\mcp', 'apps\solidcraft-cli\src', 'skills') | ForEach-Object { Join-Path $Source $_ }
-foreach ($file in Get-ChildItem $cliTexts -Recurse -File -Include *.rs, *.md) {
-    if (-not (Select-String -LiteralPath $file.FullName -Pattern 'solidcraft-cli' -CaseSensitive -Quiet)) { continue }
-    Update-Text $file.FullName { param($t) $t.Replace('solidcraft-cli', 'katachi-cli') }
+# Replaces in the lines a program shows: not // or //! comments; /// only when $docs.
+function Edit-ShownLines([string]$text, [bool]$docs, [bool]$cli) {
+    $skip = if ($docs) { '(?![ \t]*//(?!/))' } else { '(?![ \t]*//)' }
+    $pattern = '(?m)^' + $skip + '.*(?:SolidCraft|solidcraft-cli).*$'
+    $evaluator = [Text.RegularExpressions.MatchEvaluator] { param($m) Edit-Names $m.Value $cli }
+    [regex]::Replace($text, $pattern, $evaluator)
+}
+
+# 1. The workspace crates in the CLI's build (normal dependencies, default features).
+Push-Location $Source
+$ErrorActionPreference = 'Continue'
+try {
+    $tree = cargo tree --locked -p solidcraft-cli -e normal --prefix none --format '{p}' 2>$null
+    $code = $LASTEXITCODE
+} finally { Pop-Location; $ErrorActionPreference = 'Stop' }
+if ($code) { throw "cargo tree failed ($code)" }
+$root = (Resolve-Path $Source).Path.TrimEnd('\') + '\'
+$crates = $tree | Select-String -Pattern '\(([A-Za-z]:\\[^)]*)\)' | ForEach-Object { $_.Matches[0].Groups[1].Value } |
+    Where-Object { $_.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) } | Sort-Object -Unique
+if (@($crates).Count -lt 2) { throw 'cargo tree listed no workspace crates' }
+$cliTexts = @('crates\mcp\', 'apps\solidcraft-cli\src\') | ForEach-Object { Join-Path $Source $_ }
+foreach ($crate in $crates) {
+    $srcDir = Join-Path $crate 'src'
+    if (!(Test-Path $srcDir)) { continue }
+    foreach ($file in Get-ChildItem $srcDir -Recurse -File -Filter *.rs) {
+        if ($file.FullName -match '\\(tests|benches|examples)\\' -or $file.Name -match '^tests?\.rs$|_tests\.rs$|^test_helpers\.rs$') { continue }
+        $cli = @($cliTexts | Where-Object { $file.FullName.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+        $pattern = if ($cli) { 'SolidCraft|solidcraft-cli' } else { 'SolidCraft' }
+        if (-not (Select-String -LiteralPath $file.FullName -Pattern $pattern -CaseSensitive -Quiet)) { continue }
+        $docs = [bool](Select-String -LiteralPath $file.FullName -Pattern 'JsonSchema' -CaseSensitive -Quiet)
+        Update-Text $file.FullName { param($t) Edit-ShownLines $t $docs $cli }
+    }
+}
+
+# 2. The MCP skill documents, served whole to MCP clients.
+foreach ($file in Get-ChildItem (Join-Path $Source 'skills') -Recurse -File -Include *.md, *.json, *.txt) {
+    if (-not (Select-String -LiteralPath $file.FullName -Pattern 'SolidCraft|solidcraft-cli' -CaseSensitive -Quiet)) { continue }
+    Update-Text $file.FullName { param($t) Edit-Names $t $true }
 }
 Update-Text (Join-Path $Source 'crates\mcp\src\server.rs') {
     param($t) $t.Replace('Info { name: "solidcraft",', 'Info { name: "katachi",')

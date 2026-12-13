@@ -4,9 +4,21 @@
 # beside KAGARI.exe (KAGARI finds it there first: src/cad.rs) and the licence texts in
 # licenses\katachi. The first build is long (the solidcore kernel); later runs skip it while the
 # submodule revision, the rebrand script, the icon and this script are unchanged. -Force rebuilds.
-# -Jobs limits parallel rustc: with all 16 threads, the solidcore and cranelift crates together ran
-# a 16 GB PC out of commit memory (os error 1455). Raise it on a PC with more memory.
-param([string]$OutputDirectory = $PSScriptRoot, [switch]$Force, [int]$Jobs = 4)
+#
+# Memory: one rustc on the largest crates (solidcore-kernel, cadmpeg-ir) commits 6 to 7 GB. With
+# all 16 threads a 16 GB PC ran out of commit memory (os error 1455), and with 4 it ran out of
+# physical memory and came within 4 GB of the commit limit. So:
+# - -Jobs (parallel rustc) is chosen from the free memory when the build starts (6 GB of commit
+#   and 2.5 GB of physical memory each: 2 on that PC); give -Jobs N to override.
+# - The build runs at below-normal priority, so the PC stays usable while it runs.
+# - KAGARI's build drops SolidCraft's release debug info (a 1.2 GB .pdb, and the linker's memory
+#   for it) and its thin LTO (the last link step's memory and time). A crash then reports no file
+#   and line numbers, and the program may run slightly slower.
+# - -TargetDirectory moves cargo's build tree (about 5 GB). Put it on an SSD when the source is on
+#   a hard disk: once memory runs short Windows drops its file cache, and re-reading the tree from
+#   a hard disk stalled the last link step for half an hour.
+param([string]$OutputDirectory = $PSScriptRoot, [switch]$Force, [int]$Jobs = 0,
+    [string]$TargetDirectory = (Join-Path $PSScriptRoot 'target\katachi'))
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot 'vendor\solidcraft'
 $rebrand = Join-Path $PSScriptRoot 'vendor\katachi\rebrand.ps1'
@@ -33,7 +45,7 @@ if (!$Force -and (Test-Path $exe) -and (Test-Path $stamp) -and ((Get-Content $st
 & $rebrand -Source $src
 
 # Windows resource: product name, version and (when present) the icon.
-$target = Join-Path $PSScriptRoot 'target\katachi'
+$target = $TargetDirectory
 New-Item -ItemType Directory -Force $target | Out-Null
 $cargoToml = [IO.File]::ReadAllText((Join-Path $src 'Cargo.toml'))
 $m = [regex]::Match($cargoToml, '(?m)^\[workspace\.package\][^\[]*?^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"')
@@ -77,15 +89,34 @@ $shared = Join-Path $sdkInclude.Parent.FullName 'shared'
 if ($LASTEXITCODE) { throw "rc.exe failed ($LASTEXITCODE)" }
 $env:KATACHI_RES = $resFile
 
+if ($Jobs -le 0) {
+    $os = Get-CimInstance Win32_OperatingSystem
+    $byCommit = [Math]::Floor($os.FreeVirtualMemory / 1MB / 6)
+    $byPhysical = [Math]::Floor($os.FreePhysicalMemory / 1MB / 2.5)
+    $Jobs = [int][Math]::Max(1, [Math]::Min([Environment]::ProcessorCount, [Math]::Min($byCommit, $byPhysical)))
+}
+"katachi-cli: building with $Jobs parallel jobs at below-normal priority"
+$overrides = @{ CARGO_PROFILE_RELEASE_DEBUG = 'false'; CARGO_PROFILE_RELEASE_LTO = 'false' }
+$saved = @{}
+foreach ($k in $overrides.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $overrides[$k]) }
+$self = Get-Process -Id $PID
+$priority = $self.PriorityClass
 Push-Location $src
 # Windows PowerShell 5.1 turns cargo's progress on stderr into errors under 'Stop' when the output
 # is redirected; judge the build by its exit code instead.
 $ErrorActionPreference = 'Continue'
 try {
+    # Child processes (cargo, rustc, the linker) inherit a below-normal priority class.
+    $self.PriorityClass = 'BelowNormal'
     # rust-toolchain.toml in the submodule selects SolidCraft's own Rust release through rustup.
     cargo build --locked --release -p solidcraft-cli --bin solidcraft-cli --target-dir $target -j $Jobs
     $code = $LASTEXITCODE
-} finally { Pop-Location; $ErrorActionPreference = 'Stop' }
+} finally {
+    Pop-Location
+    $ErrorActionPreference = 'Stop'
+    $self.PriorityClass = $priority
+    foreach ($k in $overrides.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+}
 if ($code) { throw "cargo build failed ($code)" }
 $tmp = $exe + '.tmp'
 Copy-Item (Join-Path $target 'release\solidcraft-cli.exe') $tmp -Force
