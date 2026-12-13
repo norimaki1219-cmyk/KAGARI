@@ -13,6 +13,7 @@ pub struct Material {
     path: String,            // 解決した場所（表示用）
     candidates: Vec<String>, // 見つからないときの移動先の候補（プロジェクトからの相対パス）。自動では開かない
     openable: bool,          // 「原本を開く」ができる種類か（文書・画像・表だけ。実行される種類は開かない）
+    cad: bool,               // 「CAD の画面で開く」ができる種類か（同梱の 3D CAD「KATACHI」の設計と STEP）
 }
 fn scope_of(project: &Path) -> PathBuf {
     project.ancestors().find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(".company"))).unwrap_or(project).to_owned()
@@ -87,6 +88,15 @@ pub fn openable(path: &Path) -> bool {
         matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "txt" | "csv" | "tsv" | "json" | "pdf" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "xlsx" | "docx" | "pptx")
     })
 }
+// 同梱の 3D CAD「KATACHI」の画面（katachi.exe。build-katachi-desktop.ps1 が KAGARI.exe の隣に置く）で開く種類。
+pub fn cad_file(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "sc" | "step" | "stp"))
+}
+fn cad_app() -> Option<PathBuf> {
+    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("katachi.exe")));
+    let dedicated = home().ok().map(|dir| dir.join("katachi").join("katachi.exe"));
+    beside.into_iter().chain(dedicated).find(|path| path.is_file())
+}
 fn shown(path: &Path) -> String {
     let s = path.to_string_lossy();
     s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned()
@@ -111,7 +121,7 @@ pub fn list(project: &str, docs: &[String], reported: &[(&'static str, String)])
             }
             Err(_) => ("unreadable", Path::new(project).join(&label), Vec::new()),
         };
-        out.push(Material { kind: kind.into(), openable: state == "ok" && openable(&path), path: shown(&path), label, state, candidates: found });
+        out.push(Material { kind: kind.into(), openable: state == "ok" && openable(&path), cad: state == "ok" && cad_file(&path), path: shown(&path), label, state, candidates: found });
     }
     out
 }
@@ -204,11 +214,18 @@ pub fn material_open(window: tauri::WebviewWindow, key: String, kind: String, la
         "original" if openable(&path) => vec![plain.clone()],
         "original" => return Err("この種類のファイルは、KAGARI からは開きません（保存場所を開いて確かめてください）".into()),
         "folder" => vec![format!("/select,{plain}")],
+        "cad" if cad_file(&path) => vec![plain.clone()],
+        "cad" => return Err("この種類のファイルは、CAD の画面では開きません".into()),
         _ => return Err("開き方が不明です".into()),
     };
     // 検証用：開く代わりに、保存フォルダーへ開く先を書き出す。
     if std::env::var_os("KAGARI_OPEN_FIXTURE").is_some() {
         return fs::write(home()?.join("opened-file.txt"), format!("{how}\t{plain}")).map_err(|e| e.to_string());
+    }
+    // 「CAD の画面で開く」：同梱の KATACHI の画面に、そのファイルを渡して起動する。
+    if how == "cad" {
+        let app = cad_app().ok_or("CAD の画面（katachi.exe）が見つかりません。KAGARI のフォルダーで build-katachi-desktop.ps1 を実行して組み立ててください")?;
+        return Command::new(app).args(args).spawn().map(|_| ()).map_err(|e| e.to_string());
     }
     let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windowsの場所が不明です")?);
     Command::new(system.join("explorer.exe")).args(args).spawn().map(|_| ()).map_err(|e| e.to_string())
@@ -260,6 +277,9 @@ mod tests {
         assert_eq!(read_text(&root.join("big.md")).0, "failed");
         assert_eq!(read_text(&root.join("bin.md")).0, "failed");
         assert_eq!(read_text(&root.join("bom.md")), ("loaded", "本文".to_string()));
+        for (name, yes) in [("a.sc", true), ("a.STEP", true), ("a.stp", true), ("a.stl", false), ("a.exe", false), ("a", false)] {
+            assert_eq!(cad_file(Path::new(name)), yes, "{name}");
+        }
         for (name, yes) in [("a.md", true), ("a.PDF", true), ("a.xlsx", true), ("a.exe", false), ("a.ps1", false), ("a.html", false), ("a.lnk", false), ("a", false)] {
             assert_eq!(openable(Path::new(name)), yes, "{name}");
         }

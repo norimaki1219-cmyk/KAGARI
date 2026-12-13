@@ -67,8 +67,76 @@ KAGARI の左ツリーで、MCP の起動引数に指定したプロジェクト
 
 `queued` は受付済み、`already_queued` は同じ連絡が受付待ち、`processed` は KAGARI が処理済みです。KAGARI の起動時または稼働中のキュー読込後、作業キューで未着手タスクと「次の作業」の出典を確認できます。ファイルキューにはハードリンクを利用できるローカルボリューム（NTFS など）が必要です。
 
+## 3D CAD（KATACHI）を AI 依頼で使う
+
+KATACHI（形）は KAGARI に同梱する 3D CAD です。オープンソースの 3D CAD「SolidCraft」（https://github.com/tangency-labs/solidcraft 、MIT OR Apache-2.0）を元に、名前を替えて組み立てています。SolidCraft のソースは `vendor/solidcraft`（git submodule。版を固定）にあり、名前の置き換えは `vendor/katachi/rebrand.ps1` が組み立ての前に行います。
+
+`build-katachi.ps1` を実行すると、次のことをします。
+
+- CLI を組み立てて、`KAGARI.exe` の隣に `katachi-cli.exe` を置きます。実行ファイルには、製品名 KATACHI の版の情報を付けます。`assets/katachi/katachi.ico` があれば、アイコンも付けます。
+- ライセンスの写しと、元の SolidCraft の表示を `licenses\katachi\` に置きます。
+
+初回は時間がかかります（SolidCraft が指定する Rust を rustup が取得し、CAD のカーネルも組み立てるため。16GB の PC で2〜3時間）。2回目以降は、submodule の版・置き換えの台本・アイコンが同じなら組み立てを省きます。`-Force` で組み立て直します。
+
+メモリを使いすぎないように、次のようにしています（16GB の PC で、16 本並べたときにコミットのメモリが足りなくなった：os error 1455）。
+
+| 工夫 | 中身 | 代わりに失うもの |
+|---|---|---|
+| 並べる数を自動で決める | 始めるときの空きメモリから決める（1本あたりコミット 6GB・物理 2.5GB の目安。16GB の PC では 2 本）。`-Jobs N` で指定もできる | 本数が減る分、時間は延びる |
+| 優先度を低めにする | cargo・rustc・リンカーを「通常以下」で動かし、組み立て中も PC を使えるようにする | なし |
+| 行番号の情報を作らない | SolidCraft の既定（line-tables-only）を外す。1.2GB の .pdb がなくなり、リンクのメモリが減る | 落ちたときの報告に、ソースのファイル名と行番号が出ない |
+| LTO を使わない | 最後のリンクの段のメモリと時間を減らす（リンクは 4 分・最大 2.2GB） | 途中の大きいクレートのメモリは増える（CAD の本体の rustc が最大 11.3GB）。速さの差は測った範囲では見えなかった |
+| 組み立て置き場を SSD に置く | `-TargetDirectory` で場所を変えられる（約 5GB）。ソースが HDD にあると、メモリが足りなくなったあとの読み直しで極端に遅くなる | なし |
+| 置き換えを表示の文字だけにする | 次の段落。SolidCraft の版を上げたときに組み立て直すファイルが減る | なし |
+
+依頼文またはタスク名に CAD の作業を表す語（CAD・KATACHI・STEP・STL・3MF・3Dモデル・モデリング・図面・治具・筐体・ブラケット・「部品の設計」「部品を作」など）があると、その依頼にだけ KATACHI の MCP サーバーをつなぎます。Claude Code にも Codex にもつなぎます。
+
+| 項目 | 内容 |
+|---|---|
+| 成果物の置き場 | `<プロジェクト>\.kagari\cad\<タスクID>\`。サーバーはヘッドレスで動き、このフォルダーの外には保存・書き出しできない（`--allow-path`・`--require-allow-path`） |
+| AI に頼むこと | 設計は `.sc`、書き出しは `.step`・`.stl`、確認用の画像は `.png`。寸法は `measure` の実測値を回答に書き、作ったファイルをタスク資料の成果物（kagari-materials の outputs）に記録する |
+| 承認 | KATACHI の道具はこのフォルダーにしか書けないので、承認なしで使える（Claude Code は `mcp__katachi` を許可、Codex は `default_tools_approval_mode="approve"`） |
+| Codex の注意 | 読み取り専用の実行（編集を許さないプロジェクト）では、Codex が自分の決まりとして保存を控えることがある |
+| CLI の探し方 | `KAGARI.exe` の隣 → `%LOCALAPPDATA%\RustAIWorkspace\katachi\katachi-cli.exe` → PATH。見つからないときは、AI に「build-katachi.ps1 で組み立てる」よう利用者へ伝えさせる |
+
+SolidCraft の名前・ロゴ・アプリのアイコン・UI のアイコンの画像は、ブランドのライセンス（`LICENSE-BRAND`）の対象です。KATACHI はこれらを使いません。
+
+- 置き換えるもの：大文字始まりの名前（表示・AI 向けの説明・書き出したファイルの作成ソフト名）。CLI に組み込まれるクレートのコードの行（試験のファイルは除く）と、MCP のツールの説明になる `///`、MCP が配る手引き（`skills/`）だけを書き換えます。ふつうのコメントは書き換えません。替えるのは単独の語の「SolidCraft」だけで、型の名前・ファイル名・ファイルに書く目印（`SolidCraftDesignHash` など）は残します（v0.62.0 で 135 ファイル）。
+- 残すもの：小文字のファイル形式の目印（`.sc` など）。そのため SolidCraft の設計ファイルとの互換は保たれます。
+- 絵：SolidCraft のロゴ・アイコンの絵は、CLI に入っていません。KATACHI のマーク・ロゴ・アイコンは `assets/katachi/` に置きます（Issue #27 で依頼中）。
+
+### CAD の画面（KATACHI のデスクトップ版）
+
+AI が作った設計を自分の目で見て直すための、CAD の画面です。SolidCraft のデスクトップ版と同じ機能を、KATACHI の名前で組み立てます。
+
+`build-katachi.ps1` のあとに `build-katachi-desktop.ps1` を実行すると、`KAGARI.exe` の隣に `katachi.exe` を置きます（組み立ての途中の物は CLI と同じフォルダーを使い回します。メモリ・`-Jobs`・`-TargetDirectory` は CLI と同じ）。
+
+| 項目 | 内容 |
+|---|---|
+| 開き方 | タスクの詳細の「タスクの資料」で、設計（`.sc`）・STEP（`.step`・`.stp`）の行の「CAD の画面で開く」。`katachi.exe` を直接起動してもよい |
+| 開けるもの | そのタスクに記録されている資料だけ（「原本を開く」と同じ決まり。範囲の外・タスクにない資料は開かない） |
+| 画面の探し方 | `KAGARI.exe` の隣 → `%LOCALAPPDATA%\RustAIWorkspace\katachi\katachi.exe` |
+| 名前 | 画面に組み込まれるクレートにも、CLI と同じ置き換えをする（`rebrand.ps1`） |
+| 絵 | SolidCraft の画面のアイコン（`LICENSE-BRAND` の対象の 510 個）・マーク・アプリのアイコンは、組み立ての前に `vendor/katachi/replace-art.ps1` がすべて差し替える |
+
+| コードで描くマーク | ウィンドウのアイコンと CLI の `icon` コマンドは、SolidCraft のマークをコードで描いている（`crates/viewport/src/app_icon.rs`）。これも `replace-art.ps1` が、アプリのアイコンから作る物に替える |
+| 利用統計 | 送らない（`usage-stats` を外して組み立てる。数える処理・知らせ・送信のコードが入らない） |
+| 自動更新 | しない（SolidCraft の正式版に置き換わってしまうので、「KAGARI が管理する写し」として組み立てる。新しい版は submodule を進めて組み立て直す） |
+
+SolidCraft の側へつながる機能（不具合の報告・寄付・Discord・手引きのページ）は、SolidCraft のままです。**作り替えた版なので、KATACHI の不具合を SolidCraft へ報告しないでください**（KAGARI の Issue へ）。
+
+差し替える絵は `assets/katachi/` にあればそれを使い、なければ仮の絵（枠と、名前の頭文字）を作ります。
+
+| 絵 | 置き場所 | 依頼 |
+|---|---|---|
+| 画面のアイコン（510 個。一覧は `vendor/katachi/icons-to-replace.csv`） | `assets/katachi/icons/<family>/<name>.svg` | Issue #32 |
+| マーク | `assets/katachi/katachi-mark.svg` | Issue #27 |
+| アプリのアイコン | `assets/katachi/katachi.ico` | Issue #27 |
+
+素材が届くまでは、道具のボタンが仮の絵（頭文字）で出ます。道具の名前は、ボタンに重ねると出る説明で確かめられます。
+
 ## ソースからビルド
-Rust stable x86_64-pc-windows-msvc、Visual Studio C++ Build Tools、Windows 10 SDKを使用。build-ui.ps1 を実行すると、RustコアとWPF画面の両方をビルドします。UIにはWindowsの.NET Framework 4.xを使います。外部Rustクレートは不要です。
+Rust stable x86_64-pc-windows-msvc、Visual Studio C++ Build Tools、Windows 10 SDKを使用。build-ui.ps1 を実行すると、RustコアとWPF画面の両方をビルドします。UIにはWindowsの.NET Framework 4.xを使います。KAGARI のコアに外部Rustクレートは不要です。同梱の KATACHI は `build-katachi.ps1` で別に組み立てます（上の節）。ソースを取得するときは `git clone --recurse-submodules`、取得済みなら `git submodule update --init --depth 1` を実行してください。
 
 一覧はピン留めを先頭とし、各グループ内は期限超過、本日期限、確認待ち、3日以内の期限、作業中、通常、完了の順に並びます。同順位は期限順です。矢印キーで行を選ぶと詳細と文書が切り替わります。ウィンドウは最大化・サイズ変更できます。旧版を終了してから起動すると既存のタスクを読み込みます。
 

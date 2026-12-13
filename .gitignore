@@ -3,6 +3,12 @@
 *.dll
 *.zip
 /kaname.ico
+# build-katachi.ps1 の生成物（katachi-cli.exe は *.exe で除く）
+/katachi-cli.exe.rev
+/katachi.exe.rev
+# AI 依頼で KATACHI が作った成果物（タスクごと）
+/.kagari/cad/
+/licenses/
 .env
 .env.*
 workspace.tsv

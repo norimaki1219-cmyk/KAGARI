@@ -43,10 +43,33 @@
 | [L12](L12_画面の検証の共通化.md) | [#16](https://github.com/norimaki1219-cmyk/KAGARI/issues/16) | 画面の検証の前段を1つにまとめる | ローカル Opus | 小 | — | 新しく見つけた |
 | [L13](L13_版とビルドの表示.md) | [#17](https://github.com/norimaki1219-cmyk/KAGARI/issues/17) | 版・ビルドした日時を画面に出す | ローカル Opus | 小 | — | 新しく見つけた |
 | [L14](L14_旧版と新版の比較の台本.md) | [#18](https://github.com/norimaki1219-cmyk/KAGARI/issues/18) | 旧版と新版を同じデータで比べる台本 | ローカル Opus | 中 | — | D の受入 |
+| [L15](L15_タスクの状態の変更と削除.md) | [#28](https://github.com/norimaki1219-cmyk/KAGARI/issues/28) | タスクの状態を変える・タスクを削除する | ローカル Opus | 中 | — | 旧版との差（12/14） |
+| [L16](L16_コマンドの承認.md) | [#29](https://github.com/norimaki1219-cmyk/KAGARI/issues/29) | AI がコマンドの承認を求めたときに、新版から答える | ローカル Opus | 中 | — | 旧版との差（12/14） |
+| [L17](L17_セッションを選ぶ・分ける.md) | [#30](https://github.com/norimaki1219-cmyk/KAGARI/issues/30) | セッションを選ぶ・分ける、推論の強さ・履歴・再送 | ローカル Opus | 大 | L15 | 旧版との差（12/14） |
+| [L18](L18_タスクの編集とプロジェクトの登録.md) | [#31](https://github.com/norimaki1219-cmyk/KAGARI/issues/31) | 期限・ピン留め・完了条件・名前の編集、プロジェクトの登録 | ローカル Opus | 中 | L15 | 旧版との差（12/14） |
+| [L19](L19_タスクを登録する導線.md) | [#33](https://github.com/norimaki1219-cmyk/KAGARI/issues/33) | タスクを登録する導線（一覧からすぐ足す・続けて足す・親を選ぶ） | ローカル Opus | 小〜中 | — | オーナーの指摘（12/14） |
+| [L20](L20_AIが作業中かどうかの表示.md) | [#34](https://github.com/norimaki1219-cmyk/KAGARI/issues/34) | AI が作業中かどうかを一覧と詳細で見る・自動で読み直す | ローカル Opus | 中 | — | オーナーの指摘（12/14） |
 | [G01](G01_アイコン.md) | [#19](https://github.com/norimaki1219-cmyk/KAGARI/issues/19) | アプリのアイコンと、画面のアイコン一式 | Dots | 小 | — | 新しく見つけた |
 | [G02](G02_色と余白の決まり.md) | [#20](https://github.com/norimaki1219-cmyk/KAGARI/issues/20) | 色・余白・文字の大きさの決まり（高コントラストを含む） | Dots | 中 | — | B5・B8 |
 | [G03](G03_空の画面とエラーの見本.md) | [#21](https://github.com/norimaki1219-cmyk/KAGARI/issues/21) | 空の画面・エラーの見本と文面の型 | Dots | 小 | G02 | B7 |
 | [G04](G04_紹介用の画面の見本.md) | [#22](https://github.com/norimaki1219-cmyk/KAGARI/issues/22) | 紹介用の画面の見本（架空のデータ） | Dots | 小 | G01・G02 | 新しく見つけた |
+
+**番号の重なり**：Issue [#24](https://github.com/norimaki1219-cmyk/KAGARI/issues/24)（@ai：タスクから新しいスレッドで依頼を出す）と
+[#25](https://github.com/norimaki1219-cmyk/KAGARI/issues/25)（受付フォルダー）も、題に L15・L16 と書いてある（資料のファイルはなく、Issue だけ）。
+上の表の L15・L16（#28・#29）とは別の依頼なので、**呼ぶときは Issue の番号で**。
+
+### 先に進めるもの：タスクの登録・編集（2026-12-14 オーナーの指摘）
+
+オーナー「タスクの登録・編集が不便」。困っているのは、状態を変えられない・削除できない／編集できない／登録までの導線と AI 作業中の状態の確認。
+順は秘書の案（オーナーの決定ではない）。
+
+```
+ L15（状態・削除）─▶ L18（名前・期限・完了条件・ピンの編集）
+ L19（登録の導線）      ← 単独で始められる。L18 のあとなら「くわしく」に期限などの欄が付く
+ L20（作業中の表示）    ← 単独で始められる
+```
+
+L15・L18・L19・L20 はどれも `desktop/src/main.js` の一覧と詳細を触る。並べて進めるとぶつかるので、1本ずつマージしてから次を始める。
 
 ## 3. 秘書の案の順
 

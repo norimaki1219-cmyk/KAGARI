@@ -85,14 +85,23 @@ assert.equal(await ev("document.querySelector('.composer textarea').value"),"fix
 const imageData='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aFz8AAAAASUVORK5CYII=';
 await ev("(()=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(atob('"+imageData+"'),c=>c.charCodeAt(0))],'example.png',{type:'image/png'}));document.querySelector('.composer').dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}))})()");await wait(250);
 assert.equal(await ev("document.querySelectorAll('.thumbnails img').length"),1);
+// 依頼先の AI とモデルを選べる（初めはタスクに記録された AI・既定のモデル。AI を替えるとモデルの一覧が替わり、既定に戻る）
+const picks=()=>ev("Array.from(document.querySelectorAll('.composer select'),s=>[s.value,Array.from(s.options,o=>o.textContent)])");
+for(let i=0;i<50&&!(await picks())[0][1].length;i++)await wait(100);
+assert.deepEqual(await picks(),[['Codex',['Codex','Claude Code']],['',['既定のモデル','gpt-6.2-sol','gpt-6.2-astra','gpt-6.1-terra']]]);
+const pick=(i,value)=>ev("(()=>{const s=document.querySelectorAll('.composer select')["+i+"];s.value="+JSON.stringify(value)+";s.dispatchEvent(new Event('change'))})()");
+await pick(1,'gpt-6.2-sol');await pick(0,'Claude Code');
+assert.deepEqual(await picks(),[['Claude Code',['Codex','Claude Code']],['',['既定のモデル','sonnet','opus','haiku']]]);
+await pick(0,'Codex');await pick(1,'gpt-6.2-sol');await wait(200);
 await ev("document.querySelector('.composer textarea').dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'Enter',bubbles:true,cancelable:true}))");
 const fs=require('node:fs'),root=path.join(rootDir,'local/RustAIWorkspace/desktop-replies');
 let result;for(let i=0;i<100;i++){await wait(200);if(fs.existsSync(root))for(const d of fs.readdirSync(root)){const f=path.join(root,d,'result');if(fs.existsSync(f))result=fs.readFileSync(f,'utf8')}if(result)break}
 assert.equal(result,'ok',String(await ev("document.querySelector('.composer small')?.textContent")));for(let i=0;i<50&&(!fs.existsSync(path.join(rootDir,'local/calls'))||!fs.statSync(path.join(rootDir,'local/calls')).size);i++)await wait(100);
 assert.equal(fs.readFileSync(path.join(rootDir,'local/calls'),'utf8').trim(),'fixture');
 const task=fs.readFileSync(path.join(rootDir,'local/RustAIWorkspace/workspace.tsv'),'utf8').split(/\r?\n/).find(l=>l.startsWith('T\t')).split('\t');
+assert.deepEqual([task[3],task[13]],['0','gpt-6.2-sol']); // 選んだ AI とモデルで送られ、タスクに残る
 const run=path.join(rootDir,'local/RustAIWorkspace/history',task[19]);assert.match(fs.readFileSync(path.join(run,'request.md'),'utf8'),/fixture reply/);assert.equal(fs.readFileSync(path.join(run,'images/0001.png')).toString('base64'),imageData);
-console.log('PASS inbox, restored draft, image drop, Ctrl+Enter, receipt');}finally{ws?.close();child.kill()}
+console.log('PASS inbox, restored draft, image drop, AI and model choice, Ctrl+Enter, receipt');}finally{ws?.close();child.kill()}
 })().catch(e=>{console.error(e);process.exitCode=1});
 
 

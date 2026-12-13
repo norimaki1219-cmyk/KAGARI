@@ -181,3 +181,4 @@ header>button .ai-badge{position:absolute;top:4px;right:10px}
 .projects .project-toggle{flex:none;width:18px;min-height:22px;padding:0;margin:0 0 2px;border:0;background:transparent;color:var(--muted);font-size:11px;text-align:center}
 .projects span.project-toggle{display:inline-block}
 .projects .project-group{flex:1;min-width:0;padding:3px 4px;color:var(--muted);font-size:.92em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer .bar select{font:inherit;font-size:13px;min-height:28px;border:1px solid #9ba6b5;border-radius:5px;padding:2px 6px;background:#fff;max-width:170px}
