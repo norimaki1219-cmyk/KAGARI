@@ -13,7 +13,7 @@ pub fn put_activation(args:Vec<&str>){
 #[tauri::command]
 pub fn take_activation()->Option<String>{ ACTIVATION.lock().ok()?.take() }
 #[tauri::command]
-pub fn create_task(project:String,title:String,note:String)->Result<String,String>{kagari_core::desktop_ops::add_task(&project,&title,&note)}
+pub fn create_task(project:String,title:String,note:String,parent:Option<String>)->Result<String,String>{kagari_core::desktop_ops::add_task(&project,&title,&note,parent.as_deref())}
 #[tauri::command]
 pub fn attach_task(source:String,target:String,phase:String,direction:String)->Result<(),String>{kagari_core::desktop_ops::relate(&source,&target,&phase,&direction)}
 #[tauri::command]
