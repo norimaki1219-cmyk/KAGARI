@@ -6,7 +6,7 @@ import {projectTree,savedLayout,saveLayout} from './project-tree.js';
 import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
-import {composer} from './composer.js';
+import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
 import glyphs from './icons.json';
 const invoke = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
@@ -430,7 +430,7 @@ function drawDetail(){
   diagram.append(fold);
  }
  // @ai に新しいスレッドで依頼して、そのスレッドをこのタスクに結ぶ（結べるのは番号のあるタスクだけ）。
- if(/^[0-9a-f]{32}$/.test(t.key))diagram.append(askFold({task:t,title:taskName(t),doc,btn,selector,invoke,msg,onSent:sent=>{if(sent.links){aiLinks=sent.links;aiLinksError=''}drawDetail()}}));
+ if(/^[0-9a-f]{32}$/.test(t.key))diagram.append(askFold({task:t,title:taskName(t),doc,btn,selector,invoke,msg,onSent:async(sent,memo)=>{if(sent.links){aiLinks=sent.links;aiLinksError=''}if(memo)await clearReplyText(t.key,memo).catch(()=>{});drawDetail()}}));
  if(!t.key.startsWith('old-'))diagram.append(materialsFold({task:t,doc,btn,invoke,markdown,projName,taskName}));
  const panel=runPanel({task:t,turn,summary:turn?rowSummary(turn):[],when:turn?startTime(turn.stamp):'',tab:runTab,invoke,doc,btn,onTab:tab=>{runTab=tab;drawDetail()},onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
