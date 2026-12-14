@@ -165,9 +165,11 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
 // 発言の読み・写しはタスクの保存データにも AI への依頼文にも入れない。書きかけはタスクごとに覚えておく（詳細を描き直しても消えない）。
 const asks=new Map();let askPlaces=null,askError='',askLoading=null;
 const tagOf=s=>!s||s.startsWith('#')?s:'# '+s;
+const askState=(key,title)=>{let st=asks.get(key);if(!st){st={open:false,place:'',to:'',want:'',note:'',title:title.trim().slice(0,100),text:'',auto:'',checked:null};asks.set(key,st)}return st};
+// 返信の欄で依頼先に Dots・Duet・Muse を選んで押したとき：その相手を宛先にして「@ai で依頼する」を開く（次に詳細を描いたときに効く）。
+export function askFor(key,title,to){const st=askState(key,title);st.open=true;st.want=to;st.note=''}
 export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
- let st=asks.get(task.key);
- if(!st){st={open:false,place:'',to:'',title:title.trim().slice(0,100),text:'',auto:'',checked:null};asks.set(task.key,st)}
+ const st=askState(task.key,title);
  const fold=doc('details','map-fold ai-ask'),body=doc('div','ai-ask-body');
  fold.append(doc('summary','','@ai で依頼する'),body);fold.open=st.open;
  fold.ontoggle=()=>{st.open=fold.open;if(fold.open)paint()};
@@ -189,6 +191,13 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
   if(!askPlaces){if(!askError){body.append(doc('p','muted','場所を取得中…'));load()}return}
   const places=writable();
   if(!places.length){body.append(doc('p','muted','書ける場所がありません（読むだけの場所には書けません）。'));return}
+  // 返信の欄から相手を指定して開いたとき：その相手が読める、書ける場所を選ぶ（今の場所で読めるなら場所は変えない）。なければ、そう伝えて今のまま。
+  if(st.want){
+   const want=st.want,home=[places.find(p=>p.code===st.place),...places].find(p=>p?.agents.includes(want));st.want='';
+   if(!home)st.note='@'+want+' が読める、書ける場所がありません。ブラウザの @ai で確かめてください';
+   else if(st.place!==home.code||st.to!==want){body.append(doc('p','muted','準備中…'));pick(home.code,want);return}
+  }
+  if(st.note)body.append(doc('p','ai-error',st.note));
   const now=places.find(p=>p.code===st.place);
   if(!now){body.append(doc('p','muted','準備中…'));pick(places[0].code,st.to);return}
   // 送ったあとは写しを空に戻してある。場所と宛先は覚えたまま、最初の型を作り直す（作れたら auto が入るので、繰り返さない）
@@ -221,7 +230,7 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
    run('この読みで送る',async()=>{
     const {text,d}=st.checked;
     const sent=await invoke('ai_ask',{task:task.key,place:st.place,title:st.title,text,reading:d.reading});
-    Object.assign(st,{open:false,text:'',auto:'',checked:null,title:title.trim().slice(0,100)});
+    Object.assign(st,{open:false,text:'',auto:'',checked:null,note:'',title:title.trim().slice(0,100)});
     onSent(sent);
     msg('送りました（新しいスレッド '+(sent.thread?.thread||'？')+' の #'+sent.n+'）'+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.linkError?'　'+sent.linkError:''));
    },'send','primary'));

@@ -10,10 +10,16 @@ fs.writeFileSync(path.join(codex,'models_cache.json'),JSON.stringify({models:[
  {slug:'fx-hidden',display_name:'FX Hidden',visibility:'hide',supported_reasoning_levels:levels('low')},
  {slug:'fx-small',display_name:'FX Small',visibility:'list',default_reasoning_level:'low',supported_reasoning_levels:levels('low','high')}]}));
 fs.writeFileSync(path.join(codex,'config.toml'),'model = "fx-large"\n[profiles.other]\nmodel = "fx-small"\n');
-// A：まだ送っていないタスク（下書きあり）。B：送ったことのあるタスク（Claude Code・sonnet・max で記録）
-const A='a'.repeat(32),B='b'.repeat(32);
+// @ai の場所（通信の代わりの応答）：Muse が読める場所と Dots が読める場所。Duet が読める場所はない
+fs.mkdirSync(store,{recursive:true});
+fs.writeFileSync(path.join(store,'ai-summary.json'),JSON.stringify({toMe:0,openProposals:0,toMeLatest:[],taskLinks:[]}));
+fs.writeFileSync(path.join(store,'ai-threads.json'),JSON.stringify({places:[
+ {code:'os',label:'os',threads:0,level:'rw',readers:['owner','claude_code','muse'],readerLabels:['オーナー','Claude','Muse']},
+ {code:'design',label:'デザイン',threads:0,level:'rw',readers:['owner','dots'],readerLabels:['オーナー','Dots']}],threads:[]}));
+// A：まだ送っていないタスク（下書きあり）。B：送ったことのあるタスク（Claude Code・sonnet・max で記録）。C：デザインの仕事
+const A='a'.repeat(32),B='b'.repeat(32),C='c'.repeat(32);
 const sent=taskRow({project,title:'つづきの仕事',state:1,id:B}).split('\t');sent[3]='1';sent[13]='sonnet';sent[15]='max';sent[19]='900-01';
-writeSpace(rootDir,project,[taskRow({project,title:'保存の見直し',id:A,note:'保存の失敗の原因を切り分けて、設計を見直す'}),sent.join('\t')]);
+writeSpace(rootDir,project,[taskRow({project,title:'保存の見直し',id:A,note:'保存の失敗の原因を切り分けて、設計を見直す'}),sent.join('\t'),taskRow({project,title:'アイコンを描く',id:C,note:'アプリのアイコンとロゴの素材を作る'})]);
 const k=await launch(rootDir,19093);
 try{
 const {ev,text,until,click,wait}=k;
@@ -24,7 +30,7 @@ const type=value=>ev("(()=>{const t=document.querySelector('.composer textarea')
 const hint=()=>text('.composer .recommend span');
 const adoptHidden=()=>ev("document.querySelector('.composer .recommend button').hidden");
 const hintIs=expected=>until("!document.querySelector('.composer .recommend')?.hidden&&document.querySelector('.composer .recommend span')?.textContent==="+JSON.stringify(expected),'推奨：'+expected);
-async function open(name){await until("!!document.querySelector('.task[aria-label="+JSON.stringify(name).replace(/"/g,'\\"')+"]')",name+'の行');await ev("document.querySelector('.task[aria-label="+JSON.stringify(name).replace(/"/g,'\\"')+"]').click()");await until("document.querySelector('#detail h2')?.textContent==="+JSON.stringify(name)+"&&document.querySelectorAll('.composer select')[0]?.options.length>0",name+'の返信の欄')}
+async function open(name){await until("!!document.querySelector('.task[aria-label="+JSON.stringify(name).replace(/"/g,'\"')+"]')",name+'の行');await ev("document.querySelector('.task[aria-label="+JSON.stringify(name).replace(/"/g,'\"')+"]').click()");await until("document.querySelector('#detail h2')?.textContent==="+JSON.stringify(name)+"&&document.querySelectorAll('.composer select')[0]?.options.length>0",name+'の返信の欄')}
 // 起動した直後は「計画」で絞った一覧なので、全タスクにする
 await until("!!document.querySelector('[aria-label=\"全プロジェクトの全タスクを表示\"]')",'起動した直後の一覧');await click('全プロジェクトの全タスクを表示');
 const hard='推奨：Claude Code · opus · high（設計・原因の切り分けなど、考える量の多い仕事）';
@@ -33,7 +39,7 @@ const hard='推奨：Claude Code · opus · high（設計・原因の切り分�
 await open('保存の見直し');await hintIs(hard);
 assert.deepEqual(await values(),['Claude Code','opus','high']);
 assert.equal(await adoptHidden(),true);
-assert.deepEqual(await labels(0),['Codex','Claude Code']);
+assert.deepEqual(await labels(0),['Codex','Claude Code','Dots','Duet','Muse']);
 assert.deepEqual(await labels(1),['既定のモデル','fable','opus','sonnet','haiku']);
 assert.deepEqual(await labels(2),['既定のエフォート','low','medium','high','xhigh','max']);
 assert.match(await ev("document.querySelector('.composer .recommend').title"),/設計・原因/);
@@ -64,6 +70,27 @@ await hintIs('推奨：Codex · 既定のモデル（FX Large） · high（実�
 assert.deepEqual(await values(),['Claude Code','sonnet','max']);
 assert.equal(await adoptHidden(),false);
 
+// 4b. @ai に依頼を出す相手（Dots・Duet・Muse）：推奨で初めの値になる。モデルとエフォートは隠れ、押すと「@ai で依頼する」が、その相手を宛先にして開く
+const sendLabel=()=>ev("document.querySelector('.composer .bar button.primary').getAttribute('aria-label')");
+const hiddenPicks=()=>ev("Array.from(document.querySelectorAll('.composer select'),s=>s.hidden)");
+const pressSend=()=>ev("document.querySelector('.composer .bar button.primary').click()");
+const askReady=to=>until("(()=>{const f=document.querySelector('#detail .ai-ask');return !!f&&f.open&&f.querySelector('select[aria-label=\"宛先\"]')?.value==="+JSON.stringify(to)+"})()",'@ai で依頼する：'+to);
+await open('アイコンを描く');await hintIs('推奨：Dots · @ai に依頼（デザイン・素材の仕事）');
+assert.equal((await values())[0],'Dots');assert.deepEqual(await hiddenPicks(),[false,true,true]);
+assert.equal(await sendLabel(),'@ai で依頼する');
+assert.match(await text('.composer small'),/この欄の文は送りません/);
+await pressSend();await askReady('Dots');
+assert.equal(await ev("document.querySelector('#detail .ai-ask select[aria-label=\"依頼する場所\"]').value"),'design');
+assert.match(await ev("document.querySelector('#detail .ai-ask textarea').value"),/^req @Dots /);
+// 読める場所のない相手は、そう伝える（宛先は変えない）
+await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');await pick(0,'Duet');await pressSend();
+await until("document.querySelector('#detail .ai-ask .ai-error')?.textContent==='@Duet が読める、書ける場所がありません。ブラウザの @ai で確かめてください'",'読める場所がない');
+assert.equal(await ev("document.querySelector('#detail .ai-ask select[aria-label=\"宛先\"]').value"),'Dots');
+// この PC の AI に戻すと、モデルとエフォートが出て、ふつうの送信に戻る
+await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');await pick(0,'Codex');
+assert.deepEqual(await hiddenPicks(),[false,false,false]);assert.equal(await sendLabel(),'返信を送信');
+assert.equal(fs.existsSync(path.join(store,'ai-sent.jsonl')),false);
+
 // 5. 手元の表（recommend.json）があれば、組み込みの表の代わりに使う
 fs.writeFileSync(path.join(store,'recommend.json'),JSON.stringify({rules:[{agent:'Codex',model:'fx-small',effort:'low',words:['設計'],reason:'手元の表'}]}));
 await open('保存の見直し');await hintIs('推奨：Codex · FX Small · low（手元の表）');
@@ -78,7 +105,7 @@ await hintIs(hard+'　手元の表（recommend.json）を読めないので、�
 
 // 何も送っていない・台帳は変わっていない
 assert.equal(fs.existsSync(path.join(store,'desktop-replies')),false);
-assert.equal(fs.readFileSync(path.join(store,'workspace.tsv'),'utf8').split('\n').filter(l=>l.startsWith('T\t')).length,2);
-console.log('PASS choices: recommended default for an unsent task, manual pick kept, adopt, Codex list and efforts from the local cache, recorded choice for a sent task, local table, broken table falls back, nothing sent');
+assert.equal(fs.readFileSync(path.join(store,'workspace.tsv'),'utf8').split('\n').filter(l=>l.startsWith('T\t')).length,3);
+console.log('PASS choices: recommended default for an unsent task, manual pick kept, adopt, Codex list and efforts from the local cache, recorded choice for a sent task, @ai recipients open the ask fold, local table, broken table falls back, nothing sent');
 }finally{k.close()}
 })().catch(e=>{console.error(e);process.exit(1)});

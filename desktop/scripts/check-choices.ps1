@@ -10,6 +10,7 @@ $bin=New-Item -ItemType Directory "$root/bin"
 $null=New-Item -ItemType Directory "$root/project"
 $null=New-Item -ItemType Directory "$root/local/RustAIWorkspace" -Force
 Copy-Item $NativeExe "$bin/KAGARI.exe"
+Copy-Item (Join-Path $repo 'kagari_core.dll') $bin
 try{
  node (Join-Path $PSScriptRoot 'check-choices.cjs') $root
  if($LASTEXITCODE){throw "依頼先の選択の検証に失敗 $root"}
