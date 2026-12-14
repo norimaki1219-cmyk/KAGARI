@@ -30,9 +30,22 @@ pub fn relate(source:&str,target:&str,phase:&str,direction:&str)->Result<()>{
 pub fn agent_choices()->Vec<(&'static str,Vec<&'static str>)>{
     AGENTS.iter().enumerate().map(|(i,name)|(*name,ask::model_names(i)[1..].to_vec())).collect()
 }
-// choice は画面で選んだ AI の番号とモデル（空は既定）。None はタスクに記録された AI とモデルのまま。
-pub fn reply(key:&str,expected:&str,seen:&str,body:&str,images:Vec<PathBuf>,choice:Option<(usize,&str)>)->Result<()>{
-    if let Some((agent,_))=choice{if agent>=AGENTS.len(){return Err("AI を選択してください".into())}}
+// エフォートの決まった一覧（AI の番号の順。既定を除く）。モデルごとの一覧が分からないときに画面が使う。
+pub fn agent_efforts()->Vec<Vec<&'static str>>{
+    (0..AGENTS.len()).map(|i|ask::efforts(i)[1..].to_vec()).collect()
+}
+// モデル・エフォートの名前として受ける形（CLI の引数になるので、英数字と . _ - : [ ] だけ・64字まで）。空は既定。
+pub fn plain_choice(s:&str)->bool{
+    s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b".-_:[]".contains(&b))
+}
+// choice は画面で選んだ（AI の番号・モデル・エフォート）。モデルの空は既定。エフォートの None はタスクに記録されたまま、空は既定。
+// choice が None なら、タスクに記録された AI・モデル・エフォートのまま。
+pub fn reply(key:&str,expected:&str,seen:&str,body:&str,images:Vec<PathBuf>,choice:Option<(usize,&str,Option<&str>)>)->Result<()>{
+    if let Some((agent,model,effort))=choice{
+        if agent>=AGENTS.len(){return Err("AI を選択してください".into())}
+        if !plain_choice(model.trim()){return Err("モデルの名前を確かめてください".into())}
+        if !effort.is_none_or(|e|plain_choice(e.trim())){return Err("エフォートの名前を確かめてください".into())}
+    }
     change(|app|{
         let i=app.task_row(TaskId::parse(key)?).ok_or("タスクが見つかりません")?;
         let t=&app.tasks[i];

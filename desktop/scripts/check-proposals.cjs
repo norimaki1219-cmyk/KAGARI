@@ -87,6 +87,9 @@ await openPage();await press(1,1);
 await until("document.querySelector('.heading h2')?.textContent.includes("+JSON.stringify(title)+")",'下書きのタスク');
 assert.equal(await draftText(),body);await wait(300);
 await ev("(()=>{const t=document.querySelector('.composer textarea');t.value+='\\n追記：検証';t.dispatchEvent(new Event('input'))})()");await wait(200);
+// まだ送っていないタスクは、依頼文からの推奨が初めの依頼先になる（check-choices）。ここは検証用の Codex に送るので、Codex を選んでから送る
+for(let i=0;i<50&&!await ev("document.querySelectorAll('.composer select')[0]?.options.length>0");i++)await wait(100);
+await ev("(()=>{const s=document.querySelectorAll('.composer select')[0];s.value='Codex';s.dispatchEvent(new Event('change'))})()");await wait(200);
 await ev("document.querySelector('.composer textarea').dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'Enter',bubbles:true,cancelable:true}))");
 const replies=path.join(store,'desktop-replies');let result;
 for(let i=0;i<100&&!result;i++){await wait(200);if(fs.existsSync(replies))for(const d of fs.readdirSync(replies)){const f=path.join(replies,d,'result');if(fs.existsSync(f))result=fs.readFileSync(f,'utf8')}}

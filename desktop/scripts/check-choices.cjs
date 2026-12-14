@@ -1,0 +1,84 @@
+// 返信の欄の「依頼先の AI・モデル・エフォート」と、タスクの内容からの推奨の検証。
+// Codex のモデルの一覧は、検証用の控え（CODEX_HOME の models_cache.json）から読ませる。実際の Codex・Claude Code は起動しない（送信はしない）。
+const {launch,taskRow,writeSpace,assert,fs,path}=require('./harness.cjs');
+(async()=>{
+const rootDir=path.resolve(process.argv[2]),project=path.join(rootDir,'project'),store=path.join(rootDir,'local/RustAIWorkspace');
+const codex=path.join(rootDir,'codex');fs.mkdirSync(codex,{recursive:true});
+const levels=(...names)=>names.map(effort=>({effort}));
+fs.writeFileSync(path.join(codex,'models_cache.json'),JSON.stringify({models:[
+ {slug:'fx-large',display_name:'FX Large',visibility:'list',default_reasoning_level:'medium',supported_reasoning_levels:levels('low','medium','high','ultra')},
+ {slug:'fx-hidden',display_name:'FX Hidden',visibility:'hide',supported_reasoning_levels:levels('low')},
+ {slug:'fx-small',display_name:'FX Small',visibility:'list',default_reasoning_level:'low',supported_reasoning_levels:levels('low','high')}]}));
+fs.writeFileSync(path.join(codex,'config.toml'),'model = "fx-large"\n[profiles.other]\nmodel = "fx-small"\n');
+// A：まだ送っていないタスク（下書きあり）。B：送ったことのあるタスク（Claude Code・sonnet・max で記録）
+const A='a'.repeat(32),B='b'.repeat(32);
+const sent=taskRow({project,title:'つづきの仕事',state:1,id:B}).split('\t');sent[3]='1';sent[13]='sonnet';sent[15]='max';sent[19]='900-01';
+writeSpace(rootDir,project,[taskRow({project,title:'保存の見直し',id:A,note:'保存の失敗の原因を切り分けて、設計を見直す'}),sent.join('\t')]);
+const k=await launch(rootDir,19093);
+try{
+const {ev,text,until,click,wait}=k;
+const values=()=>ev("Array.from(document.querySelectorAll('.composer select'),s=>s.value)");
+const labels=i=>ev("Array.from(document.querySelectorAll('.composer select')["+i+"].options,o=>o.textContent)");
+const pick=(i,value)=>ev("(()=>{const s=document.querySelectorAll('.composer select')["+i+"];s.value="+JSON.stringify(value)+";s.dispatchEvent(new Event('change'))})()");
+const type=value=>ev("(()=>{const t=document.querySelector('.composer textarea');t.value="+JSON.stringify(value)+";t.dispatchEvent(new Event('input'))})()");
+const hint=()=>text('.composer .recommend span');
+const adoptHidden=()=>ev("document.querySelector('.composer .recommend button').hidden");
+const hintIs=expected=>until("!document.querySelector('.composer .recommend')?.hidden&&document.querySelector('.composer .recommend span')?.textContent==="+JSON.stringify(expected),'推奨：'+expected);
+async function open(name){await until("!!document.querySelector('.task[aria-label="+JSON.stringify(name).replace(/"/g,'\\"')+"]')",name+'の行');await ev("document.querySelector('.task[aria-label="+JSON.stringify(name).replace(/"/g,'\\"')+"]').click()");await until("document.querySelector('#detail h2')?.textContent==="+JSON.stringify(name)+"&&document.querySelectorAll('.composer select')[0]?.options.length>0",name+'の返信の欄')}
+// 起動した直後は「計画」で絞った一覧なので、全タスクにする
+await until("!!document.querySelector('[aria-label=\"全プロジェクトの全タスクを表示\"]')",'起動した直後の一覧');await click('全プロジェクトの全タスクを表示');
+const hard='推奨：Claude Code · opus · high（設計・原因の切り分けなど、考える量の多い仕事）';
+
+// 1. まだ送っていないタスク：題と下書きから推奨が出て、選択の初めの値になる
+await open('保存の見直し');await hintIs(hard);
+assert.deepEqual(await values(),['Claude Code','opus','high']);
+assert.equal(await adoptHidden(),true);
+assert.deepEqual(await labels(0),['Codex','Claude Code']);
+assert.deepEqual(await labels(1),['既定のモデル','fable','opus','sonnet','haiku']);
+assert.deepEqual(await labels(2),['既定のエフォート','low','medium','high','xhigh','max']);
+assert.match(await ev("document.querySelector('.composer .recommend').title"),/設計・原因/);
+
+// 2. 人が選び直したら、文を変えても選択は動かない。「推奨に合わせる」で戻せる
+await pick(2,'low');
+assert.equal(await adoptHidden(),false);
+await type('保存の失敗の原因を切り分けて、設計を見直す。移行の方針も決める');await wait(900);
+assert.deepEqual(await values(),['Claude Code','opus','low']);
+await ev("document.querySelector('.composer .recommend button').click()");
+assert.deepEqual(await values(),['Claude Code','opus','high']);
+assert.equal(await adoptHidden(),true);
+
+// 3. Codex の一覧は、このPCの Codex の控えから（隠すモデルは出ない）。エフォートはモデルごと。既定のモデルの名前を添える
+await pick(0,'Codex');
+assert.deepEqual(await values(),['Codex','','']);
+assert.deepEqual(await labels(1),['既定のモデル（FX Large）','FX Large','FX Small']);
+assert.deepEqual(await labels(2),['既定のエフォート（medium）','low','medium','high','ultra']);
+await pick(2,'ultra');await pick(1,'fx-small');
+assert.deepEqual(await labels(2),['既定のエフォート（low）','low','high']);
+assert.deepEqual(await values(),['Codex','fx-small','']); // そのモデルにないエフォートは既定に戻る
+
+// 4. 送ったことのあるタスク：初めの値はタスクの記録。推奨は出すが、選択は変えない
+await open('つづきの仕事');
+assert.deepEqual(await values(),['Claude Code','sonnet','max']);
+await type('機能を追加して実装する');
+await hintIs('推奨：Codex · 既定のモデル（FX Large） · high（実装・直しの仕事）');
+assert.deepEqual(await values(),['Claude Code','sonnet','max']);
+assert.equal(await adoptHidden(),false);
+
+// 5. 手元の表（recommend.json）があれば、組み込みの表の代わりに使う
+fs.writeFileSync(path.join(store,'recommend.json'),JSON.stringify({rules:[{agent:'Codex',model:'fx-small',effort:'low',words:['設計'],reason:'手元の表'}]}));
+await open('保存の見直し');await hintIs('推奨：Codex · FX Small · low（手元の表）');
+assert.deepEqual(await values(),['Codex','fx-small','']); // 2. で選び直してあるので、勝手には変えない
+await ev("document.querySelector('.composer .recommend button').click()");
+assert.deepEqual(await values(),['Codex','fx-small','low']);
+
+// 6. 手元の表が読めないときは、組み込みの表で出して、そのことを知らせる
+fs.writeFileSync(path.join(store,'recommend.json'),'{');
+await open('つづきの仕事');await open('保存の見直し');
+await hintIs(hard+'　手元の表（recommend.json）を読めないので、組み込みの表で出しています');
+
+// 何も送っていない・台帳は変わっていない
+assert.equal(fs.existsSync(path.join(store,'desktop-replies')),false);
+assert.equal(fs.readFileSync(path.join(store,'workspace.tsv'),'utf8').split('\n').filter(l=>l.startsWith('T\t')).length,2);
+console.log('PASS choices: recommended default for an unsent task, manual pick kept, adopt, Codex list and efforts from the local cache, recorded choice for a sent task, local table, broken table falls back, nothing sent');
+}finally{k.close()}
+})().catch(e=>{console.error(e);process.exit(1)});
