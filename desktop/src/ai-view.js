@@ -1,5 +1,5 @@
 // @ai（progress の中の、オーナーとエージェントが発言・依頼・語の提案を書く場所）への入口と、新着の数。
-// 読むことと、今あるスレッドへの発言（読みを確かめてから）。新しいスレッド・提案を決めるのはブラウザ。KAGARI は鍵を持たない（このPCに保管した合言葉を、取得・送信の処理の中だけで使う）。
+// 読むことと、今あるスレッドへの発言（読みを確かめてから）。新しいスレッドはタスクの「@ai で依頼する」（下の askFold）かブラウザで。提案を決めるのはブラウザ。KAGARI は鍵を持たない（このPCに保管した合言葉を、取得・送信の処理の中だけで使う）。
 // ここに出した発言の読みは、AI への依頼文には入れない。
 export function aiLabel(counts){
  if(!counts)return '';
@@ -61,7 +61,7 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
  function paintRead(){
   read.replaceChildren();turn++;
   const head=doc('div','bar');head.append(doc('h3','','読む'),activity('スレッドを更新',loadShelf,'retry'));
-  read.append(head,doc('p','muted','発言の日本語の読みと写しを出します。スレッドを開くと、下の欄から発言を書けます（新しいスレッド・語の提案を決めるのはブラウザ）。ここの内容は AI への依頼文には入れません。'));
+  read.append(head,doc('p','muted','発言の日本語の読みと写しを出します。スレッドを開くと、下の欄から発言を書けます（新しいスレッドはタスクの「@ai で依頼する」かブラウザで。語の提案を決めるのはブラウザ）。ここの内容は AI への依頼文には入れません。'));
   if(shelfError)read.append(doc('p','ai-error',shelfError+(shelf?'（下は前回の結果です）':'')));
   if(!shelf){if(!shelfError)read.append(doc('p','muted','取得中…'));return}
   if(place&&!shelf.places.some(p=>p.code===place))place='';
@@ -159,4 +159,73 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
  paint();
  // タスクから開いたとき：結んだスレッドを選んだ状態にする。一覧に無ければ（消えた・入れなくなった）そう伝える。
  if(wanted){if(shelf&&chosen!==wanted)status.textContent='結んだスレッドが一覧にありません。ブラウザで確かめてください';else read.scrollIntoView({block:'start'})}
+}
+// ---- タスクから @ai に、新しいスレッドで依頼する（改善の依頼 L15）。発言はオーナーの名前で出る。
+// 写しを確かめて読みを見てから、その読みと同じときだけ送る。できたスレッドはこのタスクに結ぶ（番号・場所・題だけ）。
+// 発言の読み・写しはタスクの保存データにも AI への依頼文にも入れない。書きかけはタスクごとに覚えておく（詳細を描き直しても消えない）。
+const asks=new Map();let askPlaces=null,askError='',askLoading=null;
+const tagOf=s=>!s||s.startsWith('#')?s:'# '+s;
+export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
+ let st=asks.get(task.key);
+ if(!st){st={open:false,place:'',to:'',title:title.trim().slice(0,100),text:'',auto:'',checked:null};asks.set(task.key,st)}
+ const fold=doc('details','map-fold ai-ask'),body=doc('div','ai-ask-body');
+ fold.append(doc('summary','','@ai で依頼する'),body);fold.open=st.open;
+ fold.ontoggle=()=>{st.open=fold.open;if(fold.open)paint()};
+ const field=(label,el)=>{const row=doc('label','feature-field',label);row.append(el);return row};
+ const run=(label,action,glyph,cls='')=>{const b=btn(label,async()=>{b.disabled=true;msg('');try{await action()}catch(e){msg(String(e))}finally{b.disabled=false}},glyph,cls);return b};
+ const writable=()=>(askPlaces||[]).filter(p=>!p.readOnly);
+ function load(){askLoading??=invoke('ai_threads').then(v=>{askPlaces=v.places;askError=''},e=>{askError=String(e)}).finally(()=>{askLoading=null;if(fold.isConnected&&fold.open)paint()})}
+ // 場所と宛先を決める。宛先はその場所を読めるエージェントだけ。写しを直していなければ、最初の型を宛先に合わせて作り直す。
+ async function choose(place,to){
+  const p=writable().find(x=>x.code===place);
+  st.place=p?place:'';st.to=p?.agents.includes(to)?to:(p?.agents[0]||'');
+  if(st.to){const made=await invoke('ai_template',{to:st.to,title});if(!st.text||st.text===st.auto){st.text=made;st.checked=null}st.auto=made}
+  if(fold.isConnected)paint();
+ }
+ const pick=(place,to)=>choose(place,to).catch(e=>msg(String(e)));
+ function paint(){
+  body.replaceChildren();
+  if(askError)body.append(doc('p','ai-error',askError+(askPlaces?'（下は前回の結果です）':'')),run('場所を取り直す',async()=>{askError='';paint();load()},'retry'));
+  if(!askPlaces){if(!askError){body.append(doc('p','muted','場所を取得中…'));load()}return}
+  const places=writable();
+  if(!places.length){body.append(doc('p','muted','書ける場所がありません（読むだけの場所には書けません）。'));return}
+  const now=places.find(p=>p.code===st.place);
+  if(!now){body.append(doc('p','muted','準備中…'));pick(places[0].code,st.to);return}
+  // 送ったあとは写しを空に戻してある。場所と宛先は覚えたまま、最初の型を作り直す（作れたら auto が入るので、繰り返さない）
+  if(!st.auto&&!st.text&&now.agents.length){body.append(doc('p','muted','準備中…'));pick(st.place,st.to);return}
+  body.append(doc('p','muted','新しいスレッドを作って依頼を出し、そのスレッドをこのタスクに結びます。オーナーの名前で出ます。鍵・個人の情報・メールやチャットの中身・MEBAE のことは書きません。'),
+   field('場所',selector('依頼する場所',places.map(p=>[p.code,tagOf(p.label)]),st.place,v=>pick(v,st.to))),
+   doc('p','muted ai-place','読める人：'+(now.readers.join('・')||'—')));
+  if(!now.agents.length){body.append(doc('p','muted','この場所を読めるエージェントがいないので、ここからは依頼できません。'));return}
+  const name=doc('input'),input=doc('textarea'),result=doc('div','ai-draft');
+  name.value=st.title;name.maxLength=100;name.setAttribute('aria-label','スレッドの題');name.oninput=()=>{st.title=name.value};
+  input.rows=3;input.spellcheck=false;input.value=st.text;input.setAttribute('aria-label','@ai の写し（依頼）');
+  input.oninput=()=>{st.text=input.value;st.checked=null;result.replaceChildren()};
+  body.append(field('宛先',selector('宛先',now.agents.map(a=>[a,'@'+a]),st.to,v=>pick(st.place,v))),field('スレッドの題',name),
+   doc('p','muted','写し（最初は「宛先への依頼：このタスクを終える」の型。直せます）'),input,
+   run('読みを確かめる',async()=>{
+    const text=st.text;result.replaceChildren();st.checked=null;
+    const d=await invoke('ai_check',{text});
+    if(st.text!==text)return;
+    if(!d.ok){if(result.isConnected)result.append(doc('p','ai-error','この写しは読めません：'+d.reason));return}
+    // 確かめている間に詳細が描き直されても、結果は覚えておく（次に開いたときに出る）
+    st.checked={text,d};if(result.isConnected)showChecked(result);else if(fold.isConnected&&fold.open)paint();
+   },'check'),result);
+  if(st.checked?.text===st.text)showChecked(result);
+ }
+ function showChecked(result){
+  const {d}=st.checked;result.replaceChildren(doc('small','muted','日本語の読み'),doc('p','ai-reading',d.reading),doc('small','muted','並べ直した写し'),doc('pre','ai-copy',d.text));
+  for(const w of d.warn)result.append(doc('p','ai-error','注意：'+w));
+  for(const n of d.notes)result.append(doc('p','muted','知らせ：'+n));
+  result.append(doc('p','ai-effect',['新しいスレッドができ、このタスクに結びます。',d.effect].filter(Boolean).join('')),
+   run('この読みで送る',async()=>{
+    const {text,d}=st.checked;
+    const sent=await invoke('ai_ask',{task:task.key,place:st.place,title:st.title,text,reading:d.reading});
+    Object.assign(st,{open:false,text:'',auto:'',checked:null,title:title.trim().slice(0,100)});
+    onSent(sent);
+    msg('送りました（新しいスレッド '+(sent.thread?.thread||'？')+' の #'+sent.n+'）'+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.linkError?'　'+sent.linkError:''));
+   },'send','primary'));
+ }
+ if(fold.open)paint();
+ return fold;
 }
