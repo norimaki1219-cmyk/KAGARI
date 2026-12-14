@@ -78,7 +78,7 @@ const askReady=to=>until("(()=>{const f=document.querySelector('#detail .ai-ask'
 await open('アイコンを描く');await hintIs('推奨：Dots · @ai に依頼（デザイン・素材の仕事）');
 assert.equal((await values())[0],'Dots');assert.deepEqual(await hiddenPicks(),[false,true,true]);
 assert.equal(await sendLabel(),'@ai で依頼する');
-assert.match(await text('.composer small'),/この欄の文は依頼の写しに添えます/);
+assert.match(await text('.composer small'),/この欄の文は依頼の写しに添え、画像は依頼に付けます（3枚まで）/);
 await pressSend();await askReady('Dots');
 assert.equal(await ev("document.querySelector('#detail .ai-ask select[aria-label=\"依頼する場所\"]').value"),'design');
 const copy=()=>ev("document.querySelector('#detail .ai-ask textarea').value");

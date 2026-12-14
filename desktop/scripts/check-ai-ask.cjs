@@ -130,6 +130,67 @@ assert.equal(posts().length,5);assert.equal(posts()[4].body.text,'#1 '+made);
 await until("document.querySelector('.composer textarea')?.value===''",'返信の欄の文が消える');
 assert.equal(await replyText(),'');
 
+// 7c. 返信の欄の画像を依頼に付ける：先に1枚ずつ上げ、発言の images に番号を入れる。大きい画像は縮める（JPEG）。送れたら返信の欄の文と画像を消す
+const tiny=n=>"await new Promise(r=>{const c=document.createElement('canvas');c.width=c.height=8;const g=c.getContext('2d');g.fillStyle='rgb("+n+",0,0)';g.fillRect(0,0,8,8);c.toBlob(b=>r(new File([b],'s"+n+".png',{type:'image/png'})),'image/png')})";
+const big="await new Promise(r=>{const c=document.createElement('canvas');c.width=c.height=1100;const g=c.getContext('2d'),d=g.createImageData(1100,1100);for(let i=0;i<d.data.length;i++)d.data[i]=i%4===3?255:Math.random()*256;g.putImageData(d,0,0);c.toBlob(b=>r(new File([b],'big.png',{type:'image/png'})),'image/png')})";
+const drop=async(files,count)=>{
+ await until("(()=>{const t=document.querySelector('.composer textarea');return !!t&&!t.disabled})()",'返信の欄（画像の前）');
+ await ev("(async()=>{const dt=new DataTransfer();for(const f of ["+files.join(',')+"])dt.items.add(f);document.querySelector('.composer').dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}))})()");
+ await until("document.querySelectorAll('.composer .thumbnails img').length==="+count,'返信の欄の画像 '+count+'枚');
+};
+const uploads=()=>sent().filter(s=>s.path==='images');
+const images=list=>fs.writeFileSync(path.join(store,'ai-image.json'),JSON.stringify(list));
+const pics=()=>ev("document.querySelectorAll('"+box+" .ai-pics img').length");
+images([{ok:true,id:71,type:'image/png',bytes:1},{ok:true,id:72,type:'image/jpeg',bytes:1}]);
+await drop([tiny(10),big],2);
+assert(await ev("document.querySelectorAll('.composer .thumbnails img')[1].src.length")>1400000,'2枚目は 1MB より大きい');
+posted(65);made=await viaReply('この画面です');
+assert.equal(await pics(),2);
+assert((await text(box+' .ai-pics-note')).includes('返信の欄の画像 2枚を、依頼に付けます（3枚まで・1枚 1MB まで）。大きい 1枚は、送るときに縮めます。'));
+assert((await text(box+' .ai-effect')).includes('画像 2枚を付けます。'));
+await press('この読みで送る');
+await until("(document.querySelector('#status')?.textContent||'').startsWith('送りました（新しいスレッド 65 ')",'送った（画像つき）');
+assert((await status()).includes('　画像 2枚を付けました'));
+assert.equal(uploads().length,2);
+assert.equal(uploads()[0].type,'image/png');assert(uploads()[0].bytes<2000);
+assert.equal(uploads()[1].type,'image/jpeg','大きい画像は JPEG に縮める');assert(uploads()[1].bytes>10000&&uploads()[1].bytes<=1048576,'1MB に収まる');
+assert.equal(posts().length,6);assert.deepEqual(posts()[5].body,{place:'os',title,text:'#1 '+made,images:[71,72]});
+await until("document.querySelector('.composer textarea')?.value===''&&document.querySelectorAll('.composer .thumbnails img').length===0",'返信の欄の文と画像が消える');
+assert(!fs.readFileSync(sentFile,'utf8').includes('base64')&&!fs.readFileSync(path.join(store,'workspace.tsv'),'utf8').includes('data:image'),'画像の中身は記録に書かない');
+
+// 7d. 2枚目が断られたら、1枚目を消して、依頼は送らない。返信の欄の画像は残る
+images([{},{},{ok:true,id:81},{error:'too_large',message:'画像は1枚 1MB（1048576 バイト）までです。小さくしてから送ってください'}]);
+await drop([tiny(20),tiny(30)],2);
+posted(66);made=await viaReply('二枚目が断られる');
+await press('この読みで送る');
+await until("document.querySelector('#status')?.textContent==='2枚目の画像を送れなかったので、依頼は送っていません：画像は1枚 1MB（1048576 バイト）までです。小さくしてから送ってください'",'画像が断られた');
+assert.equal(posts().length,6,'依頼は送っていない');assert.equal(uploads().length,4);
+assert.deepEqual(sent().filter(s=>s.method==='delete'),[{path:'images/81',method:'delete'}],'上げた分を消す');
+assert.equal(await ev("document.querySelectorAll('.composer .thumbnails img').length"),2);
+
+// 7e. 4枚は送らない。外すと送れる。付けなかった画像は返信の欄に残る
+await drop([tiny(40),tiny(50)],4);
+made=await viaReply('四枚ある');
+assert.equal(await pics(),4);
+assert.equal(await text(box+' .ai-pics-over'),'付けられる画像は 3枚までです。× で外してください（外しても、返信の欄の画像は消えません）');
+await press('この読みで送る');
+await until("document.querySelector('#status')?.textContent==='付けられる画像は 3枚までです。外してから送ってください'",'4枚');
+assert.equal(uploads().length,4,'1枚も上げていない');
+await press('s20.png を外す');
+await until("document.querySelectorAll('"+box+" .ai-pics img').length===3&&!document.querySelector('"+box+" .ai-pics-over')",'3枚に減らす');
+images([{},{},{},{},{ok:true,id:91},{ok:true,id:92},{ok:true,id:93}]);
+await until("[...document.querySelectorAll('"+box+" button')].some(b=>b.getAttribute('aria-label')==='この読みで送る')",'読みは残る');
+await press('この読みで送る');
+await until("(document.querySelector('#status')?.textContent||'').startsWith('送りました（新しいスレッド 66 ')",'送った（3枚）');
+assert.deepEqual(posts()[6].body.images,[91,92,93]);assert.equal(posts().length,7);
+await until("document.querySelectorAll('.composer .thumbnails img').length===1&&document.querySelector('.composer .thumbnails img').alt==='s20.png'",'付けなかった画像は残る');
+// 画像の決まり（処理の側）：合わない画像が1枚でもあれば、検査にも進まず何も送らない
+const before=sent().length;
+const ask=pictures=>ev("window.__TAURI__.core.invoke('ai_ask',"+JSON.stringify({task:A,place:'os',title:'題',text:copy,reading,pictures})+").then(()=>'sent',e=>String(e))");
+assert.equal(await ask([{data:Buffer.from('<svg xmlns="x"/>').toString('base64')}]),'1枚目の画像は PNG・JPEG・GIF・WebP のどれでもありません');
+assert.equal(await ask(Array(4).fill({data:'iVBORw0KGgo='})),'依頼に付けられる画像は3枚までです。外してから送ってください');
+assert.equal(sent().length,before);
+
 // 8.結べないものには送らない（番号のないタスク・場所の名前・題・記録が読めない・結びが20）
 const call=args=>ev("window.__TAURI__.core.invoke('ai_ask',"+JSON.stringify({task:B,place:'os',title:'題',text:copy,reading,...args})+").then(()=>'sent',e=>String(e))");
 checked();
@@ -141,7 +202,7 @@ assert.equal(await call({}),'@ai との結びの記録（ai-links.json）を読�
 assert.equal(fs.readFileSync(linksFile,'utf8'),'{broken');
 fs.writeFileSync(linksFile,JSON.stringify({[B]:Array.from({length:20},(_,i)=>({thread:String(i+1),place:'os'}))}));
 assert.equal(await call({}),'1つのタスクに結べるスレッドは20までです');
-assert.equal(posts().length,5,'どれも送っていない');
+assert.equal(posts().length,7,'どれも送っていない');
 assert.equal(await ev("window.__TAURI__.core.invoke('ai_template',{to:'Owner',title:'x'}).then(v=>v,e=>String(e))"),'宛先を選んでください');
 console.log('PASS @ai ask: writable places and readers only, template, edit hides send, recheck, new thread body, linked once per send, refusal keeps copy, ^n refused, unlinkable refused');
 }finally{k.close()}

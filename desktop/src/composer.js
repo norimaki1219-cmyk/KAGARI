@@ -11,18 +11,21 @@ async function storage(key,value){
   tx.oncomplete=()=>resolve(req.result);tx.onabort=tx.onerror=()=>reject(tx.error);
  });
 }
-// @ai の依頼に添えて送ったあと、返信の欄の文を消す（画像と依頼先の選択は残す）。添えたあとに欄の文を書き換えていたら消さない。
+// @ai の依頼に添えて送ったあと、返信の欄の文と、付けて送った画像を消す（依頼先の選択は残す）。
+// 添えたあとに欄の文を書き換えていたら文は消さない。付けなかった画像（外した・あとから足した）は残す。
 // まだ送っていないタスクは、下書きがないとタスクのメモが入り直すので、空の文を保存しておく。
-export async function clearReplyText(key,memo){
+export async function clearReplyText(key,memo,pics=[]){
  const v=await storage(key);
- if(v&&(v.token||v.text!==memo))return false;
- await storage(key,{...(v||{images:[],token:''}),text:''});return true;
+ if(v?.token)return false;
+ const text=memo&&(!v||v.text===memo),sent=new Set(pics.map(p=>p.url)),images=(v?.images||[]).filter(p=>!sent.has(p.url));
+ if(!text&&images.length===(v?.images||[]).length)return false;
+ await storage(key,{...(v||{token:''}),images,text:text?'':v.text});return true;
 }
 function readFile(file){
  return new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>fail(r.error);r.readAsDataURL(file)});
 }
 const formats={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif'};
-// onAsk は、@ai に依頼を出す相手（Dots・Duet・Muse）を選んで押したときに呼ぶ（相手の名前と、この欄の文を渡す）。この欄からは送らず、タスクの「@ai で依頼する」を開く。
+// onAsk は、@ai に依頼を出す相手（Dots・Duet・Muse）を選んで押したときに呼ぶ（相手の名前と、この欄の文・画像を渡す）。この欄からは送らず、タスクの「@ai で依頼する」を開く。
 export function composer(task,invoke,onSent,onAsk){
  const form=document.createElement('section');form.className='composer';
  form.innerHTML='<h3>この依頼に返信</h3><textarea aria-label="返信本文" placeholder="返信を入力" rows="2"></textarea><div class="thumbnails"></div><div class="bar"><select aria-label="依頼先の AI" title="依頼先の AI"></select><select aria-label="モデル" title="モデル"></select><select aria-label="エフォート" title="エフォート（推論の強さ）"></select><label>画像<input type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp"></label><button type="button" aria-label="返信を送信" class="primary">送信</button></div><p class="recommend" hidden><span></span><button type="button">推奨に合わせる</button></p><small role="status"></small>';
@@ -50,7 +53,7 @@ export function composer(task,invoke,onSent,onAsk){
  }
  async function submit(){
   if(send.disabled||!draft)return;
-  if(cloud()){if(onAsk)onAsk(choices[draft.agent].name,draft.text);else say('このタスクからは @ai に依頼できません');return}
+  if(cloud()){if(onAsk)onAsk(choices[draft.agent].name,draft.text,draft.images);else say('このタスクからは @ai に依頼できません');return}
   submitting=true;paint();
   try{draft.token=crypto.randomUUID().replaceAll('-','');await save();
    await invoke('submit_reply',{token:draft.token,key:task.key,expected:task.submitted,body:draft.text,draft:task.submitted?'':(task.note||''),agent:choices.length?draft.agent:null,model:choices.length?draft.model:null,effort:choices.length?draft.effort:null,pictures:draft.images.map(p=>({ext:p.ext,data:p.url.split(',')[1]}))});
@@ -79,12 +82,12 @@ export function composer(task,invoke,onSent,onAsk){
   if(!list.some(m=>m.name===draft.model))which.add(new Option(draft.model,draft.model));
   which.value=draft.model;levels();mode();
  }
- // @ai に依頼を出す相手を選んだら、モデルとエフォートは隠し、ボタンは「@ai で依頼する」になる（この欄の文は、依頼の写しに添える。画像は添えない）。
+ // @ai に依頼を出す相手を選んだら、モデルとエフォートは隠し、ボタンは「@ai で依頼する」になる（この欄の文は依頼の写しに添え、画像は依頼に付ける）。
  function mode(){
   const ai=cloud(),name=choices[draft.agent]?.name;which.hidden=level.hidden=ai;
   if(send.lastChild)send.lastChild.textContent=ai?'@ai で依頼する':'送信';
   send.title=ai?name+' へ、@ai の新しいスレッドで依頼を出します':'返信を送信';send.setAttribute('aria-label',ai?'@ai で依頼する':'返信を送信');
-  if(ai||aiNote)say(ai?name+' へは @ai に依頼を出します（読みを確かめてから送ります）。この欄の文は依頼の写しに添えます（画像は添えません）':'');aiNote=ai;
+  if(ai||aiNote)say(ai?name+' へは @ai に依頼を出します（読みを確かめてから送ります）。この欄の文は依頼の写しに添え、画像は依頼に付けます（3枚まで）':'');aiNote=ai;
   send.disabled=!!draft.token||submitting||adding||(!ai&&!input.value.trim()&&!draft.images.length);
  }
  function levels(){
