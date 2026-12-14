@@ -1,6 +1,6 @@
 // AI 使用状況（ホーム）と、使用枠からの改善提案の検証（改善の依頼 L02。旧版 ui/Usage.cs・ui/ImprovementProposals.cs の移し替え）。
 // 記録なし（取得待ち）／実測 0%／期限切れ／94%（提案なし）／95%・複数の枠（提案あり）／読めない記録の理由、
-// 取得元と記録の時刻、提案から下書きのタスク（送らない・作り直さない）。架空の記録だけを読む（外へは通信しない）。
+// 輪の円グラフ（中に %）、取得元と記録の時刻は説明の中、提案から下書きのタスク（送らない・作り直さない）。架空の記録だけを読む（外へは通信しない）。
 const {launch,taskRow,assert,fs,path}=require('./harness.cjs');
 (async()=>{
 const rootDir=path.resolve(process.argv[2]),project=path.join(rootDir,'project'),store=path.join(rootDir,'local/RustAIWorkspace');
@@ -47,18 +47,22 @@ assert.deepEqual(await texts(agent(1)+' .usage-name'),['5h','7d']);
 assert.deepEqual(await texts(agent(1)+' .usage-value'),['94%','40%']);
 assert.deepEqual(await texts(agent(1)+' .usage-reset'),['リセット '+short(Math.floor((now+2*H)/1000)*1000),'リセット '+short(Math.floor((now+100*H)/1000)*1000)]);
 assert.equal(await rowClass(1,0),'usage-row warn');assert.equal(await rowClass(1,1),'usage-row');
-assert.equal(await text(agent(1)+' .usage-source'),'取得元 Codex のセッション記録');
-// 取得元・いつの記録かは、行の説明（重ねると出る）と行の右はしに出す
+// 枠ごとに輪の円グラフ：使った分だけ塗る（94% は輪の 94%）。% は輪の中。0% と期限切れは塗らない
+const arcs=n=>ev("[...document.querySelectorAll("+JSON.stringify(agent(n)+' .usage-row')+")].map(r=>{const a=r.querySelector('.usage-ring .arc');return a?Math.round(parseFloat(a.getAttribute('stroke-dasharray'))/(2*Math.PI*24)*1000)/10:null})");
+assert.equal(await count('.home-usage .usage-row .usage-ring svg .track'),4);
+assert.deepEqual(await arcs(1),[94,40]);assert.deepEqual(await arcs(2),[null,null]);
+assert.equal(await ev("[...document.querySelectorAll('.home-usage .usage-value')].every(v=>v.parentElement.className==='usage-ring')"),true);
+// 取得元・いつの記録かは画面に出さず、行の説明（重ねると出る）に入れる
+assert.equal(await count('.home-usage .usage-source,.home-usage .usage-from,.home-usage .usage-meter'),0);
+assert(!(await text('.home-usage')).includes('取得元'));
 const tip=await rowTitle(1,0);
 assert(tip.startsWith('5時間枠\n実測 94%\nリセット予定 '),tip);assert(tip.endsWith('\n取得元 Codex のセッション記録\n記録 '+full(first)),tip);
-assert.equal((await texts(agent(1)+' .usage-from'))[0],'記録 '+short(first));
 assert.deepEqual(await texts(agent(2)+' .usage-name'),['5h','7d']);
 assert.deepEqual(await texts(agent(2)+' .usage-value'),['0%','—']);
 assert.deepEqual(await texts(agent(2)+' .usage-note'),['枠の開始待ち','期限切れ（前回 97%）']);
 assert.equal(await rowClass(2,1),'usage-row expired');
 assert((await rowTitle(2,1)).includes('期限切れ・前回値 97%'));
-assert.equal(await text(agent(2)+' .usage-source'),'取得元 Claude Code の控え（.claude.json）');
-assert.equal((await texts(agent(2)+' .usage-from'))[0],'記録 '+short(fetched));
+assert((await rowTitle(2,0)).endsWith('\n取得元 Claude Code の控え（.claude.json）\n記録 '+full(fetched)));
 await proposals();
 assert((await text(group(3)+' .proposal-scope')).endsWith('確認　Codex　有効な使用枠 2件　Claude Code　有効な使用枠 1件'));
 assert.equal(await count(group(3)+' .proposal'),0);
@@ -78,7 +82,8 @@ assert.deepEqual(await texts(agent(1)+' .usage-value'),['95%','40.5%','99.5%']);
 assert.equal(await rowClass(1,0),'usage-row high');assert.equal(await rowClass(1,2),'usage-row high');
 assert.deepEqual(await texts(agent(2)+' .usage-value'),['—','100%']);
 assert.equal((await texts(agent(2)+' .usage-note'))[1],'上限到達・'+short(until5*1000)+' 解除予定');
-assert.equal(await text(agent(2)+' .usage-source'),'取得元 Claude Code の控え（.claude.json）・KAGARI の実行の記録');
+assert.deepEqual(await arcs(1),[95,40.5,99.5]);assert.deepEqual(await arcs(2),[null,100]);
+assert((await rowTitle(2,1)).includes('\n取得元 KAGARI の実行の記録\n'));
 await proposals();
 assert((await text(group(3)+' .proposal-scope')).endsWith('確認　Codex　有効な使用枠 3件　Claude Code　有効な使用枠 1件'));
 const title='Codexへの依頼前に使用枠と回復予定を表示する';
@@ -118,6 +123,6 @@ await proposals();
 assert((await text(group(3)+' .proposal-scope')).endsWith('確認　Codex　有効な使用枠 3件　Claude Code　読み取り失敗'));
 assert.deepEqual(await texts(group(3)+' .proposal h4'),[title]);
 assert((await text(group(3))).includes('Claude Code：Claude Code の控え（.claude.json）を読み取れません'));
-console.log('PASS usage: waiting, measured 0%, expired, 94% no proposal, 95% and several windows, source and sample time, draft task without sending, unreadable record reason');
+console.log('PASS usage: waiting, measured 0%, expired, 94% no proposal, 95% and several windows, ring chart with the value inside, source and sample time in the tooltip only, draft task without sending, unreadable record reason');
 }finally{k.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -159,15 +159,18 @@ header>button .ai-badge{position:absolute;top:4px;right:10px}
 /* ホームの AI 使用状況（行は短く：枠・使用率・リセット・見込み・記録の時刻。全文は重ねると出る説明） */
 .home-usage{max-width:1200px;margin:0 auto 18px}.home-usage>.bar{gap:10px;padding-bottom:6px}.home-usage h3{margin:0}.home-usage .usage-read{margin-left:auto;font-size:13px}
 .usage-agents{display:grid;gap:10px}.usage-agent{display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 12px;align-items:start;padding-top:8px;border-top:1px solid var(--line)}
-.usage-agent-name{padding-top:2px}.usage-rows{display:grid;gap:4px;min-width:0}.usage-issue{margin:0}.usage-source{font-size:12px}
-.usage-row{display:grid;grid-template-columns:44px minmax(80px,180px) 58px minmax(0,150px) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px;white-space:nowrap}
-.usage-row>*{overflow:hidden;text-overflow:ellipsis}.usage-name{font-weight:700}.usage-value{text-align:right}.usage-from{font-size:12px}
-.usage-meter{height:8px;border-radius:4px;background:#dee7e9;overflow:hidden}.usage-meter>i{display:block;height:100%;background:#157b83}
-.usage-row.warn .usage-meter>i{background:#a56910}.usage-row.warn .usage-value{color:#7a4c06}
-.usage-row.high .usage-meter>i{background:#ad422e}.usage-row.high .usage-value,.usage-row.high .usage-note{color:#8c1d18}
-.usage-row.expired{color:var(--muted)}.usage-row.expired .usage-meter{background:repeating-linear-gradient(90deg,#dee7e9 0 6px,transparent 6px 10px)}
-@media (max-width:760px){.usage-agent{grid-template-columns:1fr}.usage-row{grid-template-columns:44px 1fr 58px}.usage-row .usage-reset,.usage-row .usage-note,.usage-row .usage-from{grid-column:1/-1}}
-@media (forced-colors:active){.usage-meter{border:1px solid CanvasText}.usage-meter>i{background:Highlight}}
+.usage-agent-name{padding-top:2px}.usage-rows{display:flex;flex-wrap:wrap;gap:6px 26px;min-width:0}.usage-issue{margin:0;flex-basis:100%}
+/* 枠ごとに、輪の円グラフ（中に %）と、枠の名前・リセット・予測の3行（旧版と同じ形） */
+.usage-row{display:flex;align-items:center;gap:9px;min-width:0;font-size:13px;white-space:nowrap}
+.usage-ring{position:relative;flex:none;width:52px;height:52px}.usage-ring svg{display:block;width:100%;height:100%;transform:rotate(-90deg)}
+.usage-ring circle{fill:none;stroke-width:4}.usage-ring .track{stroke:#dee7e9}.usage-ring .arc{stroke:#157b83}
+.usage-value{position:absolute;inset:0;display:grid;place-items:center;font-size:13px}
+.usage-words{display:grid;gap:1px;min-width:0}.usage-words>*{overflow:hidden;text-overflow:ellipsis}.usage-name{font-size:14px;font-weight:700}
+.usage-row.warn .usage-ring .arc{stroke:#a56910}.usage-row.warn .usage-value{color:#7a4c06}
+.usage-row.high .usage-ring .arc{stroke:#ad422e}.usage-row.high .usage-value,.usage-row.high .usage-note{color:#8c1d18}
+.usage-row.expired{color:var(--muted)}.usage-row.expired .usage-ring .track{stroke-dasharray:2.5 5.04;stroke-linecap:butt}
+@media (max-width:760px){.usage-agent{grid-template-columns:1fr}}
+@media (forced-colors:active){.usage-ring .track{stroke:GrayText}.usage-ring .arc{stroke:Highlight}}
 .proposals .proposal{border:1px solid var(--line,#d5dde0);border-radius:6px;padding:10px 12px;display:grid;gap:6px;justify-items:start}
 .proposals .proposal h4,.proposals .proposal p{margin:0}
 .proposals .proposal details{width:100%}
