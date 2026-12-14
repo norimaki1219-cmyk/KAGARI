@@ -17,6 +17,7 @@ struct Task {
     state: u32,
     agent: String,
     model: String,
+    effort: String,
     note: String,
     pinned: bool,
     due: String,
@@ -107,6 +108,7 @@ fn parse(text: &str) -> Result<Space, String> {
                     }
                     .into(),
                     model: val(13),
+                    effort: val(15),
                     note: val(16),
                     pinned: val(11) == "1",
                     due: val(5),
@@ -506,6 +508,7 @@ fn submit_reply(
     draft: Option<String>,
     agent: Option<usize>,
     model: Option<String>,
+    effort: Option<String>,
 ) -> Result<(), String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let task = workspace()?
@@ -539,8 +542,8 @@ fn submit_reply(
         }
         let mut images=Vec::new();
         for i in 0..pictures.len(){ images.push(dir.join(format!("image-{i:05}.{}",pictures[i].ext))); }
-        // 画面で選んだ AI とモデル（モデルの空は既定）。AI の指定がなければ、タスクに記録されたまま。
-        let choice=agent.map(|a|(a,model.as_deref().unwrap_or("")));
+        // 画面で選んだ AI・モデル・エフォート（空は既定）。AI の指定がなければ、タスクに記録されたまま。エフォートの指定がなければ、エフォートだけ記録のまま。
+        let choice=agent.map(|a|(a,model.as_deref().unwrap_or(""),effort.as_deref()));
         kagari_core::desktop_ops::reply(&key,&expected,draft.as_deref().unwrap_or(""),&body,images,choice)?;
         fs::write(dir.join("result"),"ok").map_err(io)?;
         Ok(())
@@ -550,11 +553,6 @@ fn submit_reply(
         let _ = fs::remove_dir_all(dir);
     }
     result
-}
-// 返信の欄の「AI」「モデル」の選択肢（[AI の名前, モデルの名前の並び]。並びの順が AI の番号）。
-#[tauri::command]
-fn agent_choices() -> Vec<(&'static str, Vec<&'static str>)> {
-    kagari_core::desktop_ops::agent_choices()
 }
 #[tauri::command]
 fn reply_receipt(token: String) -> Result<String, String> {
@@ -595,7 +593,7 @@ fn main() {
             week_plan,
             kpi_records,
             submit_reply,
-            agent_choices,
+            choices::agent_choices,choices::recommend_choice,
             reply_receipt,
             history,
             search_records,
@@ -615,6 +613,7 @@ fn main() {
 }
 
 mod ai_place;
+mod choices;
 mod proposals;
 mod materials;
 mod global_files;

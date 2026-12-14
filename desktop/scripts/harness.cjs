@@ -19,7 +19,7 @@ function writeRun(rootDir,folder,stamp,{request='依頼',reply=null,session=''}=
 }
 async function launch(rootDir,port,extraEnv={}){
  const exe=path.join(rootDir,'bin','KAGARI.exe');
- const child=spawn(exe,[],{cwd:path.dirname(exe),env:{...process.env,KAGARI_OPEN_FIXTURE:"1",KAGARI_AI_FIXTURE:"1",KAGARI_REPLY_FIXTURE:"1",...extraEnv,LOCALAPPDATA:path.join(rootDir,"local"),PATH:path.join(rootDir,"bin")+";"+process.env.SystemRoot+"\\System32;"+process.env.SystemRoot+"\\System32\\WindowsPowerShell\\v1.0",WEBVIEW2_USER_DATA_FOLDER:path.join(rootDir,"webview"),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port="+port},stdio:"ignore"});
+ const child=spawn(exe,[],{cwd:path.dirname(exe),env:{...process.env,KAGARI_OPEN_FIXTURE:"1",KAGARI_AI_FIXTURE:"1",KAGARI_REPLY_FIXTURE:"1",CODEX_HOME:path.join(rootDir,"codex"),...extraEnv,LOCALAPPDATA:path.join(rootDir,"local"),PATH:path.join(rootDir,"bin")+";"+process.env.SystemRoot+"\\System32;"+process.env.SystemRoot+"\\System32\\WindowsPowerShell\\v1.0",WEBVIEW2_USER_DATA_FOLDER:path.join(rootDir,"webview"),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port="+port},stdio:"ignore"});
  let ws;
  try{
   let tabs;

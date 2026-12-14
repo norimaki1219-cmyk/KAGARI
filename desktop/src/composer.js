@@ -17,14 +17,14 @@ function readFile(file){
 const formats={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif'};
 export function composer(task,invoke,onSent){
  const form=document.createElement('section');form.className='composer';
- form.innerHTML='<h3>この依頼に返信</h3><textarea aria-label="返信本文" placeholder="返信を入力" rows="2"></textarea><div class="thumbnails"></div><div class="bar"><select aria-label="依頼先の AI" title="依頼先の AI"></select><select aria-label="モデル" title="モデル"></select><label>画像<input type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp"></label><button type="button" aria-label="返信を送信" class="primary">送信</button></div><small role="status"></small>';
- const input=form.querySelector('textarea'),files=form.querySelector('input'),send=form.querySelector('button'),status=form.querySelector('small'),thumbs=form.querySelector('.thumbnails'),[who,which]=form.querySelectorAll('select');
- let draft,adding=false,submitting=false,polls=0,choices=[];
+ form.innerHTML='<h3>この依頼に返信</h3><textarea aria-label="返信本文" placeholder="返信を入力" rows="2"></textarea><div class="thumbnails"></div><div class="bar"><select aria-label="依頼先の AI" title="依頼先の AI"></select><select aria-label="モデル" title="モデル"></select><select aria-label="エフォート" title="エフォート（推論の強さ）"></select><label>画像<input type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp"></label><button type="button" aria-label="返信を送信" class="primary">送信</button></div><p class="recommend" hidden><span></span><button type="button">推奨に合わせる</button></p><small role="status"></small>';
+ const input=form.querySelector('textarea'),files=form.querySelector('input'),send=form.querySelector('button'),status=form.querySelector('small'),thumbs=form.querySelector('.thumbnails'),[who,which,level]=form.querySelectorAll('select'),hint=form.querySelector('.recommend');
+ let draft,adding=false,submitting=false,polls=0,choices=[],advice=null,adviceSeq=0,adviceTimer=0;
  const say=s=>{status.textContent=s};
  const save=()=>storage(task.key,draft);
  function paint(){
   const locked=!draft||!!draft.token||submitting;
-  input.disabled=files.disabled=locked;who.disabled=which.disabled=locked||!choices.length;send.disabled=locked||adding||(!input.value.trim()&&!draft?.images.length);
+  input.disabled=files.disabled=locked;who.disabled=which.disabled=level.disabled=locked||!choices.length;hint.querySelector('button').disabled=locked;send.disabled=locked||adding||(!input.value.trim()&&!draft?.images.length);
   thumbs.replaceChildren();
   for(const [i,p] of (draft?.images||[]).entries()){
    const b=document.createElement('button'),img=document.createElement('img');img.src=p.url;img.alt=p.name;
@@ -43,7 +43,7 @@ export function composer(task,invoke,onSent){
   if(send.disabled||!draft)return;
   submitting=true;paint();
   try{draft.token=crypto.randomUUID().replaceAll('-','');await save();
-   await invoke('submit_reply',{token:draft.token,key:task.key,expected:task.submitted,body:draft.text,draft:task.submitted?'':(task.note||''),agent:choices.length?draft.agent:null,model:choices.length?draft.model:null,pictures:draft.images.map(p=>({ext:p.ext,data:p.url.split(',')[1]}))});
+   await invoke('submit_reply',{token:draft.token,key:task.key,expected:task.submitted,body:draft.text,draft:task.submitted?'':(task.note||''),agent:choices.length?draft.agent:null,model:choices.length?draft.model:null,effort:choices.length?draft.effort:null,pictures:draft.images.map(p=>({ext:p.ext,data:p.url.split(',')[1]}))});
   }catch(e){draft.token='';await save();say(String(e));return}
   finally{submitting=false;paint()}
   receipt();
@@ -57,26 +57,59 @@ export function composer(task,invoke,onSent){
  files.onchange=()=>{attach(Array.from(files.files));files.value=''};
  input.onpaste=e=>{const list=Array.from(e.clipboardData.files);if(list.length){e.preventDefault();attach(list)}};
  form.ondragover=e=>e.preventDefault();form.ondrop=e=>{e.preventDefault();attach(Array.from(e.dataTransfer.files))};
- input.oninput=()=>{draft.text=input.value;send.disabled=adding||(!input.value.trim()&&!draft.images.length);save().catch(e=>say(String(e)))};
+ input.oninput=()=>{draft.text=input.value;send.disabled=adding||(!input.value.trim()&&!draft.images.length);save().catch(e=>say(String(e)));clearTimeout(adviceTimer);adviceTimer=setTimeout(advise,500)};
  input.onkeydown=e=>{if(!e.isComposing&&e.ctrlKey&&e.key==='Enter'){e.preventDefault();submit()}};
- // 依頼先の AI とモデル。初めはタスクに記録された AI とモデル。AI を替えたら、モデルは既定に戻す（モデルの名前は AI ごとに違う）。
+ // 依頼先の AI・モデル・エフォート。初めは、まだ送っていないタスクなら推奨、送ったことのあるタスクならタスクに記録された物。
+ // AI を替えたらモデルは既定に戻す（モデルの名前は AI ごとに違う）。モデルを替えて、そのモデルにないエフォートになったら既定に戻す。
+ const fresh=!task.submitted;
+ const model=()=>choices[draft.agent]?.models.find(m=>m.name===draft.model);
  function models(){
-  const names=choices[draft.agent]?.[1]||[];
-  which.replaceChildren(new Option('既定のモデル',''),...names.map(n=>new Option(n,n)));
-  if(draft.model&&!names.includes(draft.model))which.add(new Option(draft.model,draft.model));
-  which.value=draft.model;
+  const list=choices[draft.agent]?.models||[];
+  which.replaceChildren(...list.map(m=>new Option(m.label,m.name)));
+  if(!list.some(m=>m.name===draft.model))which.add(new Option(draft.model,draft.model));
+  which.value=draft.model;levels();
  }
- who.onchange=()=>{draft.agent=who.selectedIndex;draft.model='';models();save().catch(e=>say(String(e)))};
- which.onchange=()=>{draft.model=which.value;save().catch(e=>say(String(e)))};
+ function levels(){
+  const m=model(),names=m?m.efforts:(choices[draft.agent]?.models[0]?.efforts||[]);
+  if(m&&draft.effort&&!names.includes(draft.effort))draft.effort='';
+  level.replaceChildren(new Option(m?.usual?'既定のエフォート（'+m.usual+'）':'既定のエフォート',''),...names.map(n=>new Option(n,n)));
+  if(draft.effort&&!names.includes(draft.effort))level.add(new Option(draft.effort,draft.effort));
+  level.value=draft.effort;
+ }
+ const same=()=>!!advice&&advice.agent===draft.agent&&advice.model===draft.model&&advice.effort===draft.effort;
+ function showAdvice(){
+  const a=advice&&choices[advice.agent];hint.hidden=!advice?.notice&&!a;if(hint.hidden)return;
+  const label=a?[a.name,a.models.find(m=>m.name===advice.model)?.label||advice.model,advice.effort||'既定のエフォート'].join(' · '):'';
+  hint.querySelector('span').textContent=(a?'推奨：'+label+'（'+advice.reason+'）':'')+(advice.notice?'　'+advice.notice:'');
+  hint.title=a?'題と依頼文にある語：'+advice.words.join('・'):'';
+  hint.querySelector('button').hidden=!a||same();
+ }
+ function adopt(){if(!advice||!choices[advice.agent])return;draft.agent=advice.agent;draft.model=advice.model;draft.effort=advice.effort;who.selectedIndex=draft.agent;models();showAdvice()}
+ // タスクの題と、いま入れてある依頼文から推奨を出す。まだ送っていないタスクで、人が選び直していなければ、選択も推奨に合わせる。
+ async function advise(){
+  if(!draft||!choices.length||!form.isConnected)return;
+  const seq=++adviceSeq;let next;
+  try{next=await invoke('recommend_choice',{title:task.title,body:input.value})}catch{return}
+  if(seq!==adviceSeq||!form.isConnected)return;
+  advice=next;
+  if(fresh&&!draft.picked&&!draft.token&&advice&&choices[advice.agent]){adopt();save().catch(e=>say(String(e)))}else showAdvice();
+ }
+ const picked=()=>{draft.picked=true;showAdvice();save().catch(e=>say(String(e)))};
+ who.onchange=()=>{draft.agent=who.selectedIndex;draft.model='';draft.effort='';models();picked()};
+ which.onchange=()=>{draft.model=which.value;levels();picked()};
+ level.onchange=()=>{draft.effort=level.value;picked()};
+ hint.querySelector('button').onclick=()=>{adopt();draft.picked=false;save().catch(e=>say(String(e)))};
  send.onclick=submit;paint();
  // まだ送っていないタスクは、保存してある下書き（依頼本文）を入れておく。直して送れる（送るまでは何も起きない）。
  const unsent=!task.submitted&&!!task.note;
  if(unsent)form.querySelector('h3').textContent='この内容で AI に依頼（まだ送っていません）';
  const ready=storage(task.key).then(v=>{draft=v||{text:unsent?task.note:'',images:[],token:''};input.value=draft.text;paint();if(draft.token)receipt();
   return invoke('agent_choices').then(list=>{
-   choices=list;who.replaceChildren(...list.map(c=>new Option(c[0])));
-   if(!(draft.agent>=0&&draft.agent<list.length)){draft.agent=Math.max(0,list.findIndex(c=>c[0]===task.agent));draft.model=task.model||''}
-   who.selectedIndex=draft.agent;models();paint()})}).catch(e=>say(String(e)));
+   choices=list;who.replaceChildren(...list.map(c=>new Option(c.name)));
+   const own=Math.max(0,list.findIndex(c=>c.name===task.agent));
+   if(!(draft.agent>=0&&draft.agent<list.length)){draft.agent=own;draft.model=task.model||'';draft.effort=task.effort||''}
+   if(typeof draft.effort!=='string')draft.effort=draft.agent===own?task.effort||'':'';
+   who.selectedIndex=draft.agent;models();paint();return advise()})}).catch(e=>say(String(e)));
  form.appendReviewNote=async note=>{await ready;if(!draft||draft.token||!form.isConnected)return;
   const addition='修正依頼：'+note;if(!input.value.endsWith(addition)){input.value=[input.value,addition].filter(Boolean).join('\n\n');input.dispatchEvent(new Event('input'))}
   input.focus();input.scrollIntoView({block:'center'});
