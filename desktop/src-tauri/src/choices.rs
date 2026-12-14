@@ -82,7 +82,7 @@ const PRESET:&str=r#"{"rules":[
  {"agent":"Dots","words":["アイコン","ロゴ","イラスト","素材","配色","デザイン","バナー","見本を作","絵を"],"reason":"デザイン・素材の仕事"},
  {"agent":"Muse","words":["調べてまとめ","情報を集め","収集","要約","翻訳","リサーチ","一覧にまとめ","比較表"],"reason":"調べもの・まとめの仕事"},
  {"agent":"Duet","words":["見回り","見張り","毎朝","毎週","定期","readme","資料を整","目次を"],"reason":"定期の見回り・資料の整理"},
- {"agent":"Claude Code","model":"opus","effort":"high","words":["設計","アーキテクチャ","原因","リファクタ","移行","セキュリティ","方針","仕様を決","レビュー","調査"],"reason":"設計・原因の切り分けなど、考える量の多い仕事"},
+ {"agent":"Claude Code","model":"fable","effort":"high","words":["設計","アーキテクチャ","原因","リファクタ","移行","セキュリティ","方針","仕様を決","レビュー","調査"],"reason":"設計・原因の切り分けなど、考える量の多い仕事"},
  {"agent":"Claude Code","model":"haiku","effort":"low","words":["誤字","脱字","文言","typo","コメントを直","名前を変え","rename"],"reason":"小さな直し"},
  {"agent":"Codex","model":"","effort":"high","words":["実装","ビルド","テスト","バグ","不具合","修正","直す","追加","機能","画面"],"reason":"実装・直しの仕事"}
 ]}"#;
@@ -189,7 +189,7 @@ mod tests{
         let table=rules(&serde_json::from_str(PRESET).unwrap()).unwrap();
         // 語の多い行が勝つ。行のモデルとエフォートがそのまま入る
         let p=pick(&table,&agents,"保存の失敗の原因を切り分けて設計を見直す").unwrap();
-        assert_eq!((agents[p.agent].name.as_str(),p.model.as_str(),p.effort.as_str()),("Claude Code","opus","high"));
+        assert_eq!((agents[p.agent].name.as_str(),p.model.as_str(),p.effort.as_str()),("Claude Code","fable","high"));
         assert_eq!(p.words,["設計","原因"]);
         let p=pick(&table,&agents,"一覧の画面に絞り込みを追加して実装する").unwrap();
         assert_eq!((agents[p.agent].name.as_str(),p.model.as_str(),p.effort.as_str()),("Codex","","high"));

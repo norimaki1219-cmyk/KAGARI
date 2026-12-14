@@ -1,5 +1,6 @@
 // 改善提案：取得済みの記録から出す提案 → 下書きのタスク（まだ送らない）→ タスクの画面の「送信」で AI に依頼。
 // 提案の条件と文面は旧版（ui/ImprovementProposals.cs）と同じ。ここからは AI に送らない。
+import {usageProposals} from './usage-view.js';
 const order=[0,4,1,2,3],labels=['未着手','作業中','確認待ち','完了','次の作業依頼待ち'];
 // counts：未着手・作業中・確認待ち・完了・次の作業依頼待ち。baseline：7日前の 未着手・作業中・確認待ち・完了（なければ null）
 export function localProposals(counts,baseline){
@@ -96,7 +97,13 @@ export async function proposalsView({body,status,doc,btn,selector,activity,field
   const {records,kpiIssue}=kpi(),sharedResult=sharedProposals(records);
   if(kpiIssue)sharedResult.notes.push(kpiIssue);
   fill(shared,'共有KPI',sharedResult.caption,sharedResult,'shared',sharedResult.caption);
-  os.replaceChildren(doc('h3','','このPCの稼働状況'),doc('p','muted','AI 使用枠からの提案は、この版では出しません（使用枠の記録を読んでいないため。旧版の KAGARI.Workspace.exe にあります）。'));
+  // この PC の稼働状況：AI 使用枠の記録（読むだけ）から。有効な枠が 95% 以上のときに提案を出す
+  os.replaceChildren(doc('h3','','このPCの稼働状況'),doc('p','muted','取得中…'));
+  try{
+   const usage=await invoke('usage_limits');if(token!==seq)return;
+   const result=usageProposals(usage);
+   fill(os,'このPCの稼働状況',result.caption,result,'os',result.caption);
+  }catch(e){if(token!==seq)return;os.replaceChildren(doc('h3','','このPCの稼働状況'),doc('p','ai-error','AI 使用枠の記録を読み取れませんでした：'+String(e)))}
  }
  await load();
 }

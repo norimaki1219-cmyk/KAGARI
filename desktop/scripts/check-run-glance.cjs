@@ -41,6 +41,7 @@ const names=()=>texts('.task .list-name');
 async function waitFor(expression,what,seconds=12){for(let i=0;i<seconds*10;i++){if(await ev(expression))return;await wait(100)}assert.fail('待ち：'+what+'\n'+await ev("document.body.innerText.slice(0,800)"))}
 
 // 1. 行の札：実行中（始まってからの時間つき）・止まった・回答あり・エラー。依頼前と完了には出さない
+await until("!!document.querySelector('[aria-label=\"全プロジェクトの全タスクを表示\"]')",'起動した直後の一覧');await click('全プロジェクトの全タスクを表示');
 await until("document.querySelectorAll('.task .run-badge').length===4",'行の札');
 assert.match(await badge(A),/^▶ 実行中 /);
 assert.equal(await badge(B),'■ 止まった');

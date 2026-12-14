@@ -44,13 +44,17 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    const live=!received&&!interrupted&&g?.kind==='running',stopped=!received&&!interrupted&&g?.kind==='stopped';
    shown=received||interrupted?null:{kind:g?.kind||''};
    const report=doc('section','execution-brief');
-   report.append(doc('small','muted',when+' · '+task.agent));
+   // この回を実行した AI（回の記録から）。タスクの今の担当は、あとから替えられるので使わない
+   report.append(doc('small','muted',when+' · '+(turn.agent||task.agent)));
    const heading=interrupted?'中断の理由':received?'AIが報告した結果':live?KINDS.running.join(' '):stopped?KINDS.stopped.join(' '):'回答待ち';
    report.append(doc('h3','',heading));
    const arrived=stale?sentences(data.output)[0]||'回答が届きました。':turn.reply||turn.failed?summary[1]:g?DETAIL[g.kind]+'。':summary[1];
    const conclusion=received||interrupted?arrived:live?liveLine(g):stopped?DETAIL.stopped+'。最後の記録 '+clock(g.last):'この実行の回答はまだ届いていません。';
    const line=doc('p','brief-conclusion',conclusion);report.append(line);
    if(shown)shown.line=line;
+   // モデルが使えないと断られたとき：次にできることを添える（CLI が古いと、新しいモデルが使えないことがある）
+   if(interrupted&&/model\b.{0,120}(is not supported|does not exist|not found|not available)/i.test(reply))
+    report.append(doc('p','brief-hint','このモデルは、依頼を出した CLI では使えませんでした。返信の欄で別のモデルを選んで送り直せます。既定のモデルで出たときは、KAGARI 用の CLI が古いことがあります（更新すると直ります）。'));
    content.append(report);
    // 次にすること：案内の1行・回答から抜き出した問いと済んでいないこと・押すボタン（いちばんに押す物を強調）
    const step=nextStep({reply,waiting:!received&&!interrupted,running:live,stopped,interrupted,verdict:data.review?.verdict||'',done,latest});
