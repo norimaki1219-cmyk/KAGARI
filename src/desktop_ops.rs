@@ -243,6 +243,17 @@ pub fn propose(source:&str,title:&str,body:&str)->Result<(String,bool)>{
 
 pub fn migrate_task_ids()->Result<()>{change(|_|Ok(()))}
 
+// ── いちばん新しい依頼の様子（新版の一覧の札・詳細の途中経過。読むだけで、台帳も履歴も書き換えない） ──
+pub struct RunGlance{
+    pub run:String,          // 回（「履歴のフォルダー/回」。新版の画面の会話の key と同じ形）
+    pub kind:&'static str,   // running・stopped・answered・error・limit
+    pub started:u64,         // 始まった時刻（1970 年からのミリ秒。分からなければ 0）
+    pub last:u64,            // 最後の記録の時刻
+}
+// keys はタスクに付いた履歴のフォルダー名（呼ぶ側が、名前として正しいものだけを渡す）。履歴がなければ None。
+pub fn run_glance(keys:&[String])->Option<RunGlance>{
+    ask::run_glance(keys).map(|(run,kind,started,last)|RunGlance{run,kind,started,last})
+}
 // ── タスクの状態の変更・削除（新版の一覧の行のメニューと、詳細の見出しから） ──
 // 旧版の形のタスク（番号のない行。画面の key が old- で始まる）は、どちらも断る（返信と同じ扱い）。
 fn own_task(key:&str)->Result<TaskId>{

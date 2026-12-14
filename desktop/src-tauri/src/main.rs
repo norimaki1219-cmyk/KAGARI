@@ -249,6 +249,31 @@ fn workspace() -> Result<Space, String> {
         Err(e) => Err(e.to_string()),
     }
 }
+// いちばん新しい依頼の様子（一覧の札・見出しの数・詳細の途中経過）。自動の読み直しが決まった間隔で呼ぶ。
+// 読むだけ：台帳は書き換えない（番号のない旧版の形の移し替えもしない）。完了のタスクは見ない。
+// stamp は台帳の更新時刻。変わっていたら、画面が台帳を読み直す。
+#[derive(Serialize)]
+struct Glance { key: String, run: String, kind: &'static str, started: u64, last: u64 }
+#[derive(Serialize)]
+struct Glances { stamp: u64, runs: Vec<Glance> }
+#[tauri::command]
+async fn run_glances() -> Result<Glances, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let path = home()?.join("workspace.tsv");
+        let text = match fs::read_to_string(&path) {
+            Ok(v) => v,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Glances { stamp: 0, runs: vec![] }),
+            Err(e) => return Err(e.to_string()),
+        };
+        let stamp = fs::metadata(&path).and_then(|m| m.modified()).ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let runs = parse(&text)?.tasks.into_iter().filter(|t| t.state != 3).filter_map(|t| {
+            let keys: Vec<String> = t.folders.into_iter().filter(|s| segment(s)).collect();
+            kagari_core::desktop_ops::run_glance(&keys).map(|g| Glance { key: t.key, run: g.run, kind: g.kind, started: g.started, last: g.last })
+        }).collect();
+        Ok(Glances { stamp, runs })
+    }).await.map_err(|e| e.to_string())?
+}
 #[tauri::command]
 fn move_task(child:String,parent:Option<String>,expected:String)->Result<(),String>{
     kagari_core::desktop_ops::move_task(&child,parent.as_deref(),&expected)
@@ -643,7 +668,7 @@ fn main() {
         }))
         .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release()}})
         .invoke_handler(tauri::generate_handler![
-            workspace,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
+            workspace,run_glances,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
             week_plan,
             kpi_records,
             submit_reply,
