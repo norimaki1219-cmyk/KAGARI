@@ -1,6 +1,6 @@
 // タスクの編集の検証（改善の依頼 L18・Issue #31）。隔離した保存フォルダーと架空のデータで、実際の AI は起動しない。
 // 一覧の行の札（★・期限）・名前をその場で直す（変換の Enter は保存しない・空は断る・Esc でやめる）・期限・完了条件・
-// 描き直しても入れかけが残る・ピンは7件まで・ほかの所で変わっていたら断る・下書きの保存（AI には送らない）・登録の「くわしく」。
+// 描き直しても入れかけが残る・ピンは7件まで・ほかの所で変わっていたら断る・下書きの保存（AI には送らない）・登録の「くわしく」・プロジェクトの登録。
 const {launch,taskRow,writeSpace,assert,fs,path}=require('./harness.cjs');
 (async()=>{
 const rootDir=path.resolve(process.argv[2]),project=path.join(rootDir,'project'),store=path.join(rootDir,'local/RustAIWorkspace');
@@ -144,6 +144,37 @@ await until("document.querySelector('#status')?.textContent.startsWith('「く�
 const made=rows().find(r=>r[2]==='くわしい登録');
 assert(made,'台帳にある');assert.equal(made[5],day(5));assert.equal(made[11],'0');assert.equal(conditionOf(made[20]),'納品できる');
 assert.equal(await ev("document.querySelector('"+box+" input[aria-label=\"期限\"]')?.value||''"),'','登録できたら期限の入れかけは消える');
-console.log('PASS task edit: row marks, rename in place (composing Enter ignored, empty refused, Esc cancels), due, condition kept across redraw, pin limit 7, stale screen refused, draft saved without sending, details on quick add');
+
+// 10. プロジェクトの登録：見出しの「プロジェクトを登録」でフォルダーを選ぶ（検証では窓の代わりに picked-folder.txt）。
+// 登録すると台帳に書かれ、そのプロジェクトが選ばれる。同じフォルダーは増えない。窓でやめたら何もしない。ない場所・ファイルは断る
+const second=path.join(rootDir,'second'),picked=path.join(store,'picked-folder.txt');fs.mkdirSync(second);
+const plainPath=p=>p.replace(/^\\\\\?\\/,'').toLowerCase();
+const projects=()=>lines().filter(l=>l.startsWith('P\t')).map(l=>plainPath(l.split('\t')[1]));
+const real=p=>plainPath(fs.realpathSync.native(p));
+const addProject=()=>ev("document.querySelector('.projects [aria-label=\"プロジェクトを登録\"]').click()");
+const tasksBefore=rows().length;
+assert.deepEqual(projects(),[real(project)]);
+await addProject();await wait(500);
+assert.deepEqual(projects(),[real(project)],'窓でやめたら増えない');
+fs.writeFileSync(picked,second+'\n');await addProject();
+await statusIs('「second」を登録しました。タスクは「タスクを登録」から足せます');
+assert.deepEqual(projects(),[real(project),real(second)]);
+await until("document.querySelector('.projects .active .project-label')?.textContent==='second'",'登録したプロジェクトが選ばれる');
+assert.equal(await ev("document.querySelectorAll('.tasklist .task').length"),0,'まだタスクのないプロジェクト');
+await addProject();await statusIs('「second」はすでに登録してあります');
+assert.equal(projects().length,2,'同じフォルダーは増えない');
+fs.writeFileSync(picked,path.join(rootDir,'none'));await addProject();await statusIs('フォルダーが見つかりません');
+fs.writeFileSync(path.join(rootDir,'file.txt'),'x');fs.writeFileSync(picked,path.join(rootDir,'file.txt'));await addProject();await statusIs('フォルダーを選択してください');
+assert.equal(projects().length,2);assert.equal(rows().length,tasksBefore,'タスクはそのまま');
+// 登録したプロジェクトに、すぐ足す欄からタスクを足せる
+fs.rmSync(picked);
+// 9番から開いたままの欄は、いったん閉じて開き直す（入れかけがなければ、いま選んでいるプロジェクトになる）
+await ev("document.querySelector('.quick-open').click()");await until("!document.querySelector('"+box+"')",'欄を閉じる');
+await ev("document.querySelector('.quick-open').click()");await until("!!document.querySelector('"+box+" select[aria-label=\"プロジェクト\"]')",'すぐ足す欄');
+assert.equal(plainPath(await ev("document.querySelector('"+box+" select[aria-label=\"プロジェクト\"]').value")),real(second),'登録したプロジェクトが入っている');
+await type(box+' input[aria-label="新しいタスクの名前"]','新しい場所の作業');await key(box+' input[aria-label="新しいタスクの名前"]',{key:'Enter'});
+await until("document.querySelector('#status')?.textContent.startsWith('「新しい場所の作業」を登録しました')",'登録したプロジェクトへの登録');
+assert.equal(plainPath(rows().find(r=>r[2]==='新しい場所の作業')[1]),real(second));
+console.log('PASS task edit: row marks, rename in place (composing Enter ignored, empty refused, Esc cancels), due, condition kept across redraw, pin limit 7, stale screen refused, draft saved without sending, details on quick add, project registered by folder (cancel, duplicate, missing, file)');
 }finally{k.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

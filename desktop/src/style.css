@@ -219,3 +219,6 @@ footer .undo{margin-left:12px;min-height:26px;padding:2px 8px}
 .task .row-marks{display:flex;gap:5px;align-items:center;margin-top:2px}.pin-mark{font-size:12px;line-height:1}
 .quick-facts input:not([type=checkbox]){width:auto;flex:1 1 130px;min-width:0}.quick-facts input[type=date]{flex:0 0 auto}.quick-pin{display:inline-flex;gap:4px;align-items:center;font-size:12px;white-space:nowrap}.quick-pin input{width:auto}
 .composer .keep-draft{font:inherit;font-size:13px;min-height:28px;padding:2px 10px}
+/* プロジェクトの登録（L18）：見出しの横の＋ */
+.projects-head{display:flex;align-items:center;justify-content:space-between;gap:4px}.projects-head h3{min-width:0}.projects-head .project-add{flex:none;width:auto;min-height:26px;min-width:26px;padding:2px 5px;justify-content:center}.projects-head .project-add svg{width:14px}
+.projects .projects-head{margin:0 6px 12px}.projects .projects-head h3{margin:0}.projects .projects-head .project-add{margin:0;border-color:var(--line);background:#fff}
