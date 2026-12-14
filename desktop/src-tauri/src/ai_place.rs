@@ -40,7 +40,7 @@ pub fn open_ai(window: tauri::WebviewWindow, target: String, place: Option<Strin
         .map_err(|e| e.to_string())
 }
 // ---- 読むだけの取得（新着の数・場所とスレッド・発言）。合言葉はこのPCの保管（DPAPI）を PowerShell の中で読み、KAGARI の側には渡さない。
-// 読む先は /api/ai/ の下の決まった3つだけ（path_of が作る）。書くほうは下の「書く」（検査と、今あるスレッドへの発言だけ）。
+// 読む先は /api/ai/ の下の決まった3つだけ（path_of が作る）。書くほうは下の「書く」（検査と発言だけ）。
 const FETCH: &str = r#"
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
@@ -170,6 +170,11 @@ fn parsed(raw: &str) -> Result<serde_json::Value, String> {
 fn labels(v: &serde_json::Value) -> Vec<String> {
     v.as_array().into_iter().flatten().take(12).map(|x| clip(x, 40)).filter(|s| !s.is_empty()).collect()
 }
+/// 依頼の宛先にできるエージェント（@ai の応答の readers の写し → 写しの @名前）。オーナー（KAGARI が書くときの自分）は入れない。
+const AGENTS: &[(&str, &str)] = &[("claude_code", "Claude"), ("muse", "Muse"), ("dots", "Dots"), ("duet", "Duet")];
+fn agents_of(readers: &serde_json::Value) -> Vec<&'static str> {
+    readers.as_array().into_iter().flatten().filter_map(|a| AGENTS.iter().find(|(code, _)| a.as_str() == Some(code)).map(|(_, name)| *name)).collect()
+}
 pub fn digest_threads(raw: &str) -> Result<serde_json::Value, String> {
     let v = parsed(raw)?;
     let (places, threads) = (v["places"].as_array().ok_or("@ai の応答を読み取れません")?, v["threads"].as_array().ok_or("@ai の応答を読み取れません")?);
@@ -177,7 +182,7 @@ pub fn digest_threads(raw: &str) -> Result<serde_json::Value, String> {
         .iter()
         .take(64)
         .filter(|p| word(p["code"].as_str().unwrap_or("")))
-        .map(|p| serde_json::json!({"code": clip(&p["code"], 32), "label": clip(&p["label"], 40), "threads": p["threads"].as_u64().unwrap_or(0), "readOnly": p["level"].as_str() == Some("r"), "readers": labels(&p["readerLabels"])}))
+        .map(|p| serde_json::json!({"code": clip(&p["code"], 32), "label": clip(&p["label"], 40), "threads": p["threads"].as_u64().unwrap_or(0), "readOnly": p["level"].as_str() == Some("r"), "readers": labels(&p["readerLabels"]), "agents": agents_of(&p["readers"])}))
         .collect();
     let threads: Vec<_> = threads
         .iter()
@@ -217,8 +222,8 @@ pub async fn ai_messages(window: tauri::WebviewWindow, thread: String) -> Result
     }
     tauri::async_runtime::spawn_blocking(move || fetch("messages", &thread).and_then(|raw| digest_messages(&raw))).await.map_err(|e| e.to_string())?
 }
-// ---- 書く：写しを検査して日本語の読みを確かめてから、今あるスレッドへ送る。
-// 送る先は /api/ai/check（保存しない）と /api/ai/messages（発言）だけ。新しいスレッドを作る・提案を認める/断る・場所の権限を変える口は持たない。
+// ---- 書く：写しを検査して日本語の読みを確かめてから、今あるスレッドへ（または、タスクから新しいスレッドで）送る。
+// 送る先は /api/ai/check（保存しない）と /api/ai/messages（発言）だけ。提案を認める/断る・場所の権限を変える・依頼の表を直す口は持たない。
 // 合言葉で送るので、発言はオーナーの名前になる。送るのは画面の「この読みで送る」を押したときだけで、
 // ai_post は検査をやり直し、画面に見せた読みと同じときだけ送る（読みを見ていない写しは送らない）。
 const SEND: &str = r#"
@@ -248,22 +253,87 @@ try{
  exit 5
 }
 "#;
-/// 送る本文（JSON）。写しは 1〜2000文字、スレッドは番号だけ。頭の「#番号」を省いた写しには #1 を付ける（番号は @ai の側が付け直す）。
-pub fn body_of(what: &str, thread: &str, text: &str) -> Result<String, String> {
+/// 写しは 1〜2000文字。頭の「#番号」を省いた写しには #1 を付ける（番号は @ai の側が付け直す）。
+fn copy_of(text: &str) -> Result<String, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("写しを入れてください".into());
     }
     let numbered = if text.starts_with('#') { text.to_string() } else { format!("#1 {text}") };
-    let text = numbered.as_str();
-    if text.chars().count() > 2000 {
+    if numbered.chars().count() > 2000 {
         return Err("写しは 2000文字までです".into());
     }
+    Ok(numbered)
+}
+/// 送る本文（JSON）。スレッドは番号だけ。
+pub fn body_of(what: &str, thread: &str, text: &str) -> Result<String, String> {
+    let numbered = copy_of(text)?;
+    let text = numbered.as_str();
     match what {
         "check" => Ok(serde_json::json!({ "text": text }).to_string()),
         "messages" if number(thread) => Ok(serde_json::json!({ "thread": thread.parse::<u64>().map_err(|_| "スレッドの番号を確認してください")?, "text": text }).to_string()),
         "messages" => Err("スレッドの番号を確認してください".into()),
         _ => Err("送る先が不明です".into()),
+    }
+}
+// ---- 新しいスレッドで依頼する（改善の依頼 L15）。送る本文は { place, title, text } で、thread を付けない＝@ai の側で新しいスレッドができる。
+/// スレッドの題：前後の空白を除いて 1〜100文字（@ai の決まり）。改行・制御文字は入れない。
+pub fn thread_title(title: &str) -> Result<String, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("スレッドの題を入れてください".into());
+    }
+    if title.chars().any(char::is_control) {
+        return Err("スレッドの題に改行・制御文字は入れられません".into());
+    }
+    if title.chars().count() > 100 {
+        return Err("スレッドの題は 100文字までです".into());
+    }
+    Ok(title.to_string())
+}
+pub fn new_thread_body(place: &str, title: &str, text: &str) -> Result<String, String> {
+    if !word(place) {
+        return Err("場所の名前を確認してください".into());
+    }
+    let title = thread_title(title)?;
+    Ok(serde_json::json!({ "place": place, "title": title, "text": copy_of(text)? }).to_string())
+}
+/// タスクの題を th"…" の中に入れられる形にする：" は ”、改行・制御文字は空白、続く空白は1つ、160文字まで（@ai の値の決まり）。
+/// 鍵らしい英数字の並びはそのまま残す（@ai の検査が断り、写しを直してから送る）。
+pub fn quoted(title: &str) -> String {
+    let cleaned: String = title.chars().map(|c| if c == '"' { '”' } else if c.is_control() { ' ' } else { c }).collect();
+    let joined: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
+    let joined = joined.trim_end().to_string();
+    if joined.is_empty() { "（題なし）".into() } else { joined }
+}
+/// 写しの最初の型：「〈宛先〉への依頼：〈タスクの題〉を終える」。宛先は AGENTS の名前だけ。
+pub fn ask_template(to: &str, title: &str) -> Result<String, String> {
+    if !AGENTS.iter().any(|(_, name)| *name == to) {
+        return Err("宛先を選んでください".into());
+    }
+    Ok(format!("req @{to} (ac.halt+fit th:th\"{}\")", quoted(title)))
+}
+/// 前の発言を指す ^n（引用の中は数えない）。新しいスレッドには前の発言がないので送らない
+/// （@ai はスレッドを作ってから ^n を確かめるため、送ると空のスレッドだけが残る）。
+pub fn points_back(copy: &str) -> bool {
+    let mut quote = false;
+    let cs: Vec<char> = copy.chars().collect();
+    cs.iter().enumerate().any(|(i, &c)| {
+        if c == '"' {
+            quote = !quote;
+        }
+        !quote && c == '^' && cs.get(i + 1).is_some_and(char::is_ascii_digit)
+    })
+}
+/// 送った結果のスレッド（番号・場所・場所の名前・題）。タスクとの結びに使う。
+pub fn posted_thread(raw: &str) -> Result<AiLink, String> {
+    let v = parsed(raw)?;
+    let t = &v["thread"];
+    let link = AiLink { thread: t["id"].as_u64().map(|n| n.to_string()).unwrap_or_default(), place: clip(&t["place"], 32), place_label: clip(&t["placeLabel"], 40), title: clip(&t["title"], 200) };
+    if number(&link.thread) && word(&link.place) {
+        Ok(link)
+    } else {
+        Err("送りましたが、できたスレッドを読み取れません。@ai のページで確かめて、手で結んでください".into())
     }
 }
 /// @ai が断ったときの説明（応答の message）。読めなければ決まった文。
@@ -375,6 +445,46 @@ pub async fn ai_post(window: tauri::WebviewWindow, thread: String, text: String,
     .await
     .map_err(|e| e.to_string())?
 }
+#[tauri::command]
+pub fn ai_template(to: String, title: String) -> Result<String, String> {
+    ask_template(&to, &title)
+}
+/// タスクから新しいスレッドで依頼する。守りは ai_post と同じ（送る直前に検査をやり直し、見せた読みと同じときだけ送る）。
+/// 結べないタスク（番号なし・結びが20・記録が読めない）なら送らない。送れたら、できたスレッドをそのタスクに結ぶ（番号・場所・題だけ）。
+#[tauri::command]
+pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, title: String, text: String, reading: String) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let body = new_thread_body(&place, &title, &text)?;
+        linked(read_links()?, &task, AiLink { thread: "0".into(), place: place.clone(), place_label: String::new(), title: String::new() })?;
+        let now = digest_check(&send("check", body_of("check", "", &text)?)?)?;
+        if !now.ok || reading.is_empty() || now.reading != reading {
+            return Err("検査の結果が、確かめたときと違います。もう一度「読みを確かめる」を押してください".to_string());
+        }
+        if points_back(&now.text) {
+            return Err("新しいスレッドには前の発言がないので、^n（前の発言を指す書き方）は使えません".to_string());
+        }
+        let raw = send("messages", body)?;
+        let mut done = digest_posted(&raw)?;
+        let tied = posted_thread(&raw).and_then(|link| {
+            let all = linked(read_links()?, &task, link.clone())?;
+            write_links(&all)?;
+            Ok((link, all))
+        });
+        match tied {
+            Ok((link, all)) => {
+                done["thread"] = serde_json::json!(link);
+                done["links"] = serde_json::json!(all);
+            }
+            Err(e) => done["linkError"] = e.into(),
+        }
+        Ok(done)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 // ---- KAGARI のタスクと @ai のスレッドの結び（保存フォルダーの ai-links.json）。
 // 保存するのは番号・場所・題だけ。発言の中身は保存しない（AI への依頼文にも入れない）。
 #[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
@@ -464,7 +574,45 @@ pub fn ai_unlink(window: tauri::WebviewWindow, task: String, thread: String) -> 
 }
 #[cfg(test)]
 mod tests {
-    use super::{address, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, linked, path_of, refusal, unlinked, AiLink, AiLinks, AiNote, AiTask};
+    use super::{address, ask_template, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, linked, new_thread_body, path_of, points_back, posted_thread, quoted, refusal, thread_title, unlinked, AiLink, AiLinks, AiNote, AiTask};
+    #[test]
+    fn asks_in_a_new_thread_with_place_title_and_copy_only() {
+        let body: serde_json::Value = serde_json::from_str(&new_thread_body("os", "  KAGARI の見積もり  ", "req @Claude (ac.eye)").unwrap()).unwrap();
+        assert_eq!(body, serde_json::json!({"place":"os","title":"KAGARI の見積もり","text":"#1 req @Claude (ac.eye)"}));
+        assert!(body.get("thread").is_none(), "thread を付けない＝新しいスレッド");
+        for (place, title, text, why) in [
+            ("", "題", "req @Claude (ac.eye)", "場所の名前を確認してください"),
+            ("os&thread=1", "題", "req @Claude (ac.eye)", "場所の名前を確認してください"),
+            ("os", "   ", "req @Claude (ac.eye)", "スレッドの題を入れてください"),
+            ("os", "一行目\n二行目", "req @Claude (ac.eye)", "スレッドの題に改行・制御文字は入れられません"),
+            ("os", &"題".repeat(101), "req @Claude (ac.eye)", "スレッドの題は 100文字までです"),
+            ("os", "題", "  ", "写しを入れてください"),
+        ] {
+            assert_eq!(new_thread_body(place, title, text).unwrap_err(), why, "{place} {title}");
+        }
+        assert_eq!(thread_title(&"題".repeat(100)).unwrap().chars().count(), 100);
+    }
+    #[test]
+    fn template_quotes_the_task_title_safely() {
+        assert_eq!(ask_template("Claude", "見積もりを出す").unwrap(), r#"req @Claude (ac.halt+fit th:th"見積もりを出す")"#);
+        assert_eq!(ask_template("Duet", "「A\"B」を\t直す\n 明日").unwrap(), r#"req @Duet (ac.halt+fit th:th"「A”B」を 直す 明日")"#);
+        assert_eq!(quoted(&"あ".repeat(170)).chars().count(), 160);
+        assert_eq!(quoted(" \n\" "), "”");
+        assert_eq!(quoted("  \n "), "（題なし）");
+        for to in ["", "Owner", "Codex", "Claude)", "@Claude"] {
+            assert!(ask_template(to, "x").is_err(), "{to}");
+        }
+    }
+    #[test]
+    fn new_thread_refuses_references_and_reads_the_made_thread() {
+        assert!(points_back("#1 say (ac.halt+fit th:^1)") && points_back("#1 ans re:^2.1 yes"));
+        assert!(!points_back(r#"#1 req @Claude (ac.halt+fit th:th"^1 の件")"#) && !points_back("#1 req @Claude (ac.eye)"));
+        let link = posted_thread(r##"{"ok":true,"message":{"n":1},"thread":{"id":61,"place":"os","placeLabel":"os（KAGARI）","title":"見積もり","createdBy":"owner"},"task":{"id":"t-261214-003"}}"##).unwrap();
+        assert_eq!(link, AiLink { thread: "61".into(), place: "os".into(), place_label: "os（KAGARI）".into(), title: "見積もり".into() });
+        for raw in [r#"{"ok":true,"message":{"n":1}}"#, r#"{"thread":{"id":"61","place":"os"}}"#, r#"{"thread":{"id":61,"place":"o s"}}"#, "<html>"] {
+            assert!(posted_thread(raw).is_err(), "{raw}");
+        }
+    }
     #[test]
     fn writes_only_a_checked_copy_to_an_existing_thread() {
         assert_eq!(body_of("check", "", "  say (ac.eye)  ").unwrap(), r##"{"text":"#1 say (ac.eye)"}"##);
@@ -537,7 +685,9 @@ mod tests {
         let t = digest_threads(r##"{"places":[{"code":"duet","label":"# Duet","threads":1,"level":"rw","readers":["owner"],"readerLabels":["オーナー","Duet"]},{"code":"x y","label":"bad"},{"code":"all","label":"# 全体","threads":0,"level":"r","readerLabels":[]}],
           "threads":[{"id":57,"place":"duet","placeLabel":"# Duet","title":"Duet の参加","createdBy":"duet","createdByLabel":"Duet","createdAt":"a","updatedAt":"2026-12-11T12:00:00Z","count":3},{"id":"x","place":"duet"}]}"##).unwrap();
         assert_eq!(t["places"].as_array().unwrap().len(), 2);
-        assert_eq!(t["places"][0], serde_json::json!({"code":"duet","label":"# Duet","threads":1,"readOnly":false,"readers":["オーナー","Duet"]}));
+        assert_eq!(t["places"][0], serde_json::json!({"code":"duet","label":"# Duet","threads":1,"readOnly":false,"readers":["オーナー","Duet"],"agents":[]}));
+        let p = digest_threads(r#"{"places":[{"code":"os","label":"os","level":"rw","readers":["owner","claude_code","muse","dots","duet","someone"]}],"threads":[]}"#).unwrap();
+        assert_eq!(p["places"][0]["agents"], serde_json::json!(["Claude","Muse","Dots","Duet"]));
         assert_eq!(t["places"][1]["readOnly"], true);
         assert_eq!(t["threads"], serde_json::json!([{"id":"57","place":"duet","placeLabel":"# Duet","title":"Duet の参加","by":"Duet","updatedAt":"2026-12-11T12:00:00Z","count":3}]));
         let m = digest_messages(r##"{"thread":{"id":57,"place":"duet","placeLabel":"# Duet","title":"Duet の参加"},"messages":[
