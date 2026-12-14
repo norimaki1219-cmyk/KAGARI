@@ -82,7 +82,12 @@ assert.match(await text('.composer small'),/この欄の文は依頼の写しに
 await pressSend();await askReady('Dots');
 assert.equal(await ev("document.querySelector('#detail .ai-ask select[aria-label=\"依頼する場所\"]').value"),'design');
 const copy=()=>ev("document.querySelector('#detail .ai-ask textarea').value");
-assert.equal(await copy(),'req @Dots (ac.halt+fit th:th"アイコンを描く")'); // 返信の欄が空なら、今までの型のまま
+// まだ送っていないタスクは、返信の欄にタスクのメモが入っている。それが添えられる
+assert.equal(await copy(),'req @Dots (ac.halt+fit th:th"アイコンを描く" on:th"アプリのアイコンとロゴの素材を作る")');
+// 返信の欄が空なら、今までの型のまま
+await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');
+await type('');await pick(0,'Dots');await pressSend();
+await until("document.querySelector('#detail .ai-ask textarea')?.value==='req @Dots (ac.halt+fit th:th\"アイコンを描く\")'",'空のときの型');
 assert.equal(await ev("!!document.querySelector('#detail .ai-ask .ai-memo')"),false);
 // 4c. 返信の欄の文は、写しの「〜について」に添える（改行は空白・" は ”）。写しを手で直していても、押し直したら作り直す
 await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');
