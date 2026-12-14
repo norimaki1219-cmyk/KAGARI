@@ -1,6 +1,8 @@
 import {markdown} from './markdown.js';
+import {nextStep} from './next-step.js';
 
-export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply}){
+// latest：見ている会話がいちばん新しいか。onLatest・onWrite・onDone は「次にすること」のボタン（無ければ出さない）
+export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply,latest=true,done=false,onLatest,onWrite,onDone}){
  const panel=doc('section','run-panel');
  panel.dataset.view=tab;
  const bar=doc('div','bar'),content=doc('div','run-content');
@@ -36,8 +38,28 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    report.append(doc('h3','',heading));
    const conclusion=received||interrupted?summary[1]:'この実行の回答はまだ届いていません。';
    report.append(doc('p','brief-conclusion',conclusion));
-   if(received)report.append(btn('成果をチェックする',()=>onTab('quality'),'check','primary'));
    content.append(report);
+   // 次にすること：案内の1行・回答から抜き出した問いと済んでいないこと・押すボタン（いちばんに押す物を強調）
+   const step=nextStep({reply:turn.reply,waiting:!received&&!interrupted,interrupted,verdict:data.review?.verdict||'',done,latest});
+   const next=doc('section','next-step');
+   next.append(doc('h3','','次にすること'),doc('p','next-lead',step.lead));
+   for(const [title,lines] of [['AI からの問い・お願い',step.asks],['まだ済んでいないこと',step.pending]]){
+    if(!lines.length)continue;
+    const list=doc('ul','next-lines');for(const line of lines)list.append(doc('li','',line));
+    next.append(doc('h4','',title),list);
+   }
+   if(step.asks.length||step.pending.length)next.append(doc('small','muted','AI の回答から機械的に抜き出した文です'+(step.more?'（ほか '+step.more+'件）':'')+'。全文は下の「回答全文」で読めます。'));
+   const steps=doc('div','actions');
+   const add=(id,label,action,glyph)=>{if(action)steps.append(btn(label,action,glyph,step.primary===id?'primary':''))};
+   if(!latest)add('latest','最新の会話を開く',onLatest,'next');
+   else if(received){add('reply','返信を書く',onWrite,'reply');add('check','成果をチェックする',()=>onTab('quality'),'check');if(!done)add('done','完了にする',onDone,'done')}
+   else if(interrupted)add('reply','返信を書く',onWrite,'reply');
+   else add('refresh','経過を読み直す',load,'retry');
+   if(steps.childElementCount)next.append(steps);
+   content.append(next);
+   if(turn.reply.trim()&&!interrupted){
+    const full=doc('details','full-reply');full.append(doc('summary','','回答全文'),markdown(turn.reply,task.key,run,invoke));content.append(full);
+   }
    const lastReport=data.operations.filter(([label,body])=>label==='AIの報告'&&body.trim()).at(-1)?.[1];
    const work=turn.work_note.trim()||(summary[0]==='具体的な作業の記録なし'?lastReport:null)||summary[0];
    const facts=doc('dl','run-facts');
