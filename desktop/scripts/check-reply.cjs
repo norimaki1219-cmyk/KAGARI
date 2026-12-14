@@ -66,7 +66,28 @@ async function hasReviewText(value){
 }
 // 依頼を選ぶ → 会話の「依頼」「AIの処理」「成果」の丸から読む
 const node=i=>ev("document.querySelectorAll('.conversation-record.selected .phase-node')["+i+"].click()");
-await ev("document.querySelector('.request-group').click()");await wait(300);
+// タスクを選ぶだけで、いちばん新しい会話の「作業の途中経過」が開く（依頼 → AIのアイコン と押さなくてよい）
+for(let i=0;i<50&&!await ev("!!document.querySelector('.next-step')");i++)await wait(100);
+assert.equal(await ev("document.querySelector('.map-title h3').textContent"),'会話履歴　1件');
+assert.equal(await ev("document.querySelector('.conversation-record.selected small').title"),'session-fixture');
+assert(await ev("document.querySelector('#task-inspector').open&&document.querySelector('.run-panel').dataset.view==='progress'"));
+// 「次にすること」：回答から問い・お願いと、まだ済んでいないことを抜き出し、いちばんに押すボタンを強調する
+assert.equal(await ev("document.querySelector('.next-step h3').textContent"),'次にすること');
+assert.equal(await ev("document.querySelector('.next-lead').textContent"),'AI が返事を待っています。下の問い・お願いに、返信で答えます。');
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step h4,.next-lines li'),e=>e.textContent)"),['AI からの問い・お願い','このまま書き出してよいですか？','まだ済んでいないこと','印刷用の余白は確かめていません。']);
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step .actions button'),b=>[b.getAttribute('aria-label'),b.classList.contains('primary')])"),[['返信を書く',true],['成果をチェックする',false],['完了にする',false]]);
+assert(await ev("!document.querySelector('.full-reply').open&&document.querySelector('.full-reply').textContent.includes('出力結果')"));
+let focused=false;for(let i=0;i<30&&!focused;i++){await click('返信を書く');await wait(100);focused=await ev("document.activeElement===document.querySelector('.composer textarea')")}
+assert(focused,'返信を書く → 返信の欄');
+// 前の会話では、次にすることの代わりに「最新の会話を開く」を出す
+await click("依頼一覧へ");await wait(250);
+await ev("document.querySelectorAll('.request-group')[1].click()");await wait(300);
+await ev("document.querySelectorAll('.conversation-record.selected .phase-node')[1].click()");
+for(let i=0;i<50&&!await ev("!!document.querySelector('.next-step')");i++)await wait(100);
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step .actions button'),b=>b.getAttribute('aria-label'))"),['最新の会話を開く']);
+await click('最新の会話を開く');
+for(let i=0;i<50&&await ev("document.querySelectorAll('.next-step .actions button').length")!==3;i++)await wait(100);
+assert.equal(await ev("document.querySelector('.conversation-record.selected small').title"),'session-fixture');
 await node(0);await wait(300);
 await ev("document.querySelector('.run-plan').open=true");await hasReviewText('寸法を照合');
 await node(1);await hasReviewText('出力結果');assert(await ev("!!document.querySelector('.operation-details:not([open])')"));await ev("document.querySelector('.operation-details').open=true");await hasReviewText('画像を出力しました');
