@@ -6,12 +6,25 @@ fn change<T>(f:impl FnOnce(&mut App)->Result<T>)->Result<T>{
     let mut app=App::load()?;
     f(&mut app)
 }
-pub fn add_task(project:&str,title:&str,note:&str)->Result<String>{
+// parent は親にするタスク（なければ最上位）。登録と親の設定は1回の保存で行う（登録だけ成功して親が付かない、を作らない）。
+// 親は「親タスクを変更」と同じ決まり（同じプロジェクトのタスク）。合わなければ何も足さない。
+pub fn add_task(project:&str,title:&str,note:&str,parent:Option<&str>)->Result<String>{
     change(|app|{
-        if !app.projects.iter().any(|p|p==project) || title.trim().is_empty(){return Err("プロジェクトとタスク名を選択してください".into())}
-        let t=Task{project:project.into(),title:title.trim().into(),next_action:note.into(),..Default::default()};
-        let key=t.id.to_string();app.tasks.push(t);app.save()?;Ok(key)
+        let key=push_task(app,project,title,note,parent)?;
+        app.save()?;Ok(key)
     })
+}
+fn push_task(app:&mut App,project:&str,title:&str,note:&str,parent:Option<&str>)->Result<String>{
+    if !app.projects.iter().any(|p|p==project) || title.trim().is_empty(){return Err("プロジェクトとタスク名を選択してください".into())}
+    let target=match parent.filter(|p|!p.is_empty()){
+        Some(p)=>Some(app.task_row(own_task(p)?).ok_or("親にするタスクが見つかりません。一覧を更新してください")?),
+        None=>None,
+    };
+    let t=Task{project:project.into(),title:title.trim().into(),next_action:note.into(),..Default::default()};
+    let key=t.id.to_string();app.tasks.push(t);
+    let child=app.tasks.len()-1;
+    if let Err(e)=app.set_parent(child,target){app.tasks.pop();return Err(e)}
+    Ok(key)
 }
 pub fn relate(source:&str,target:&str,phase:&str,direction:&str)->Result<()>{
     change(|app|{
@@ -184,5 +197,26 @@ mod tests {
         assert!(delete_refusal(&app,1,|_|true).unwrap().contains("実行中"));
         assert!(own_task("old-3").unwrap_err().contains("旧版の形"));
         assert!(own_task(&"a".repeat(32)).is_ok());
+    }
+    #[test]
+    fn a_task_is_added_under_a_parent_of_the_same_project_or_not_at_all() {
+        let parent=Task{project:"p".into(),title:"親".into(),..Default::default()};
+        let other=Task{project:"q".into(),title:"よその".into(),..Default::default()};
+        let (pk,ok)=(parent.id.to_string(),other.id.to_string());
+        let mut app=App{projects:vec!["p".into(),"q".into()],tasks:vec![parent,other],..Default::default()};
+        let top=push_task(&mut app,"p","  上の作業  ","下書き",None).unwrap();
+        let made=app.tasks.iter().find(|t|t.id.to_string()==top).unwrap();
+        assert_eq!((made.title.as_str(),made.next_action.as_str(),made.parent.is_none(),made.status),("上の作業","下書き",true,0));
+        let child=push_task(&mut app,"p","子の作業","",Some(&pk)).unwrap();
+        assert_eq!(app.tasks.iter().find(|t|t.id.to_string()==child).unwrap().parent.map(|id|id.to_string()),Some(pk.clone()));
+        let loose=push_task(&mut app,"p","空の親は最上位","",Some("")).unwrap();
+        assert!(app.tasks.iter().find(|t|t.id.to_string()==loose).unwrap().parent.is_none());
+        // 断るとき（よそのプロジェクトの親・ない親・旧版の形の親・名前なし・ないプロジェクト）は1件も増えない
+        let before=app.tasks.len();
+        assert!(push_task(&mut app,"p","x","",Some(&ok)).unwrap_err().contains("同じプロジェクト"));
+        assert!(push_task(&mut app,"p","x","",Some(&"9".repeat(32))).unwrap_err().contains("親にするタスクが見つかりません"));
+        assert!(push_task(&mut app,"p","x","",Some("old-3")).unwrap_err().contains("旧版の形"));
+        assert!(push_task(&mut app,"p","   ","",None).is_err()&&push_task(&mut app,"z","x","",None).is_err());
+        assert_eq!(app.tasks.len(),before);
     }
 }

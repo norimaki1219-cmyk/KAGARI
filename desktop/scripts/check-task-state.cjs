@@ -42,7 +42,7 @@ await until("!!document.querySelector('[aria-label=\"全プロジェクトの全
 
 // 1. 行のメニュー：状態・親・削除が並ぶ（削除はいちばん下）。今の状態は押せない。状態は1回の操作で変わる
 await menu('資料の見直し');
-assert.deepEqual(await texts('.task-menu button'),['未着手','作業中','確認待ち','完了','親タスクを変更…','タスクを削除…']);
+assert.deepEqual(await texts('.task-menu button'),['未着手','作業中','確認待ち','完了','親タスクを変更…','子タスクを足す…','タスクを削除…']);
 assert.deepEqual(await ev("[...document.querySelectorAll('.task-menu [role=menuitemradio]')].map(b=>[b.getAttribute('aria-checked'),b.disabled])"),[['true',true],['false',false],['false',false],['false',false]]);
 assert.equal(await ev("document.activeElement.getAttribute('aria-label')"),'作業中'); // 押せる最初の項目に移る
 await pickMenu('作業中');

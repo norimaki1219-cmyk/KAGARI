@@ -8,13 +8,14 @@ import './style.css';
 import {runPanel} from './run-panel.js';
 import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
+import {quick,openQuick,quickBox} from './quick-add.js';
 import glyphs from './icons.json';
 const invoke = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
 const phases = ['計画', '実行', 'チェック', '改善'];
 const phaseId = ['Plan', 'Do', 'Check', 'Act'];
 const states = ['未着手', '作業中', '確認待ち', '完了'];
 const tools = [
-  ['home','home','ホーム','PDCA・使用状況'],['work','tasks','作業管理','登録・一括変更・承認'],
+  ['home','home','ホーム','PDCA・使用状況'],['work','tasks','作業管理','タスクの登録'],
   ['plan','plan','期間計画','目標・工程・提案'],['check','check','チェック','評価・フェーズ間の関連'],
   ['act','improve','改善','変更案・採用・起票'],['review','review','確認待ち','回答と成果物を確認'],
   ['analytics','chart','実績とKPI','推移・共有目標'],['terminal','terminal','ターミナル','PowerShell'],
@@ -722,7 +723,8 @@ function taskMenu(t,anchor,x,y,full=true){
  const group=doc('div','menu-group');group.setAttribute('role','group');group.setAttribute('aria-label','状態を変える');group.append(doc('small','menu-label','状態を変える'));
  states.forEach((label,i)=>{const b=item(label,()=>changeState(t,i),stateGlyphs[i],'menuitemradio');b.setAttribute('aria-checked',String(i===t.state));b.disabled=old||i===t.state;group.append(b)});
  const del=item('タスクを削除…',()=>confirmDelete(t),'close','menuitem','danger');del.disabled=old;
- if(full)menu.append(group,item('親タスクを変更…',()=>chooseParent(t),'parent'),doc('hr'));menu.append(del);
+ const child=item('子タスクを足す…',()=>startQuick({project:t.project,parent:t.key}),'tasks');child.disabled=old;
+ if(full)menu.append(group,item('親タスクを変更…',()=>chooseParent(t),'parent'),child,doc('hr'));menu.append(del);
  if(old)menu.append(doc('small','menu-note',oldTaskNote));
  menu.addEventListener('close',()=>close(false));
  menu.onkeydown=e=>{
@@ -770,6 +772,10 @@ function openRecord(task,run,tab){
 document.addEventListener('keydown',e=>{
  if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='f'&&!document.querySelector('dialog[open]')){
   const field=app.querySelector('.global-toolbar input');if(field){e.preventDefault();field.focus();field.select()}
+ }
+ // Ctrl+N：タスクを登録（すぐ足す欄を開く）。ダイアログが開いているとき・変換の途中は効かない。
+ if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='n'&&!e.isComposing&&e.keyCode!==229&&!document.querySelector('dialog[open]')&&space){
+  e.preventDefault();startQuick();
  }
 });
 function globalSearch(){
@@ -874,8 +880,11 @@ function render(){
    const applySearch=()=>{if(composing||filter.value===query)return;query=filter.value;const pos=filter.selectionStart;closedMatches.clear();reconcile();const next=document.querySelector('.tasklist input');next?.focus();if(pos!=null)next?.setSelectionRange(pos,pos)};
    filter.addEventListener('compositionstart',()=>{composing=true});filter.addEventListener('compositionend',()=>{composing=false;applySearch()});filter.oninput=e=>{if(!e.isComposing)applySearch()};
    const rows=visibleTasks(),bar=doc('div','bar');
-   bar.append(doc('h2','','タスク一覧'),doc('small','count',rows.length+'件'));
-   const filters=doc('details','task-filters');filters.open=!!query||stateFilter>=0;filters.append(doc('summary','','絞り込み'),btn('タスクを登録',()=>openTool('work'),'tasks'),btn('全タスク',()=>setPhase(-1),'tasks'),selector('状態',[['-1','すべての状態'],...states.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,strip,filters,taskRows(rows));
+   // 「タスクを登録」はいつも見える所に置く（絞り込みの外）。押すと、一覧の上に「すぐ足す欄」が開く（Ctrl+N でも）。
+   const adder=btn('タスクを登録',()=>{if(quick.open)closeQuick();else startQuick()},'tasks','quick-open');adder.setAttribute('aria-expanded',String(quick.open));adder.title='タスクを登録（Ctrl+N）';
+   bar.append(doc('h2','','タスク一覧'),doc('small','count',rows.length+'件'),adder);
+   const adderBox=quick.open&&space.projects.length?quickBox({space,doc,btn,selector,projName,taskName,invoke,added:quickAdded,close:closeQuick}):'';
+   const filters=doc('details','task-filters');filters.open=!!query||stateFilter>=0;filters.append(doc('summary','','絞り込み'),btn('全タスク',()=>setPhase(-1),'tasks'),selector('状態',[['-1','すべての状態'],...states.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,adderBox,strip,filters,taskRows(rows));
    main.append(list)
   }
   const detail=doc('section','detail');detail.id='detail';main.append(detail);drawDetail();
@@ -901,6 +910,27 @@ function render(){
  app.append(crumbs);
  const status=doc('footer');status.id='status';status.setAttribute('role','status');app.append(status);
  paintAi();
+ if(quick.focus){const field=app.querySelector('.quick-add input');if(field){quick.focus=false;field.focus();field.setSelectionRange(field.value.length,field.value.length)}}
+}
+// ── タスクを登録する導線（すぐ足す欄。quick-add.js） ──
+// 初めのプロジェクトは、一覧で選んでいるプロジェクト → 選んでいるタスクのプロジェクト → 一覧の先頭のプロジェクト。
+function startQuick(opts={}){
+ if(!space.projects.length){msg('プロジェクトがないので、タスクを登録できません');return}
+ openQuick(space,{...opts,fallback:project||current?.project||space.projects[0]});
+ listPane=true;detailFocus=false;
+ if(mode!=='work')navigate('work');else render();
+}
+function closeQuick(){quick.open=false;quick.focus=false;render();app.querySelector('.quick-open')?.focus()}
+// 登録できたあと：続けて足すときは、足したタスクを一覧で選ぶだけで、入力の欄から動かさない。「登録して開く」は詳細を開く。
+async function quickAdded(key,open){
+ quick.focus=!open;
+ await refresh();
+ const made=space.tasks.find(t=>t.key===key);if(!made)return;
+ if(open){openRecord(made,'','request');return}
+ const shown=visibleTasks().some(t=>t.key===key);
+ if(shown&&current?.key!==key){quick.focus=true;await choose(made)}
+ msg('「'+taskName(made)+'」を登録しました'+(shown?'':'（今の絞り込みでは一覧に出ていません。「全タスク」で見られます）'));
+ if(quick.open)app.querySelector('.quick-add input')?.focus();
 }
 async function refresh(){try{
  loadAi();
