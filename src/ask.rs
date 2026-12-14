@@ -582,6 +582,10 @@ pub(super) fn recorded_id(run:&Path)->Option<String>{
         session_id(&id).then_some(id)
     })
 }
+// どれかのセッションで AI が依頼を実行中か（実行中の依頼を残したまま、台帳からタスクを消さないため）。
+pub(super) fn request_running(task: &Task) -> bool {
+    selected_run(task).is_some_and(|(_, _, live)| live)
+}
 pub(super) fn active_session(task: &Task) -> Option<usize> {
     let (session, _, live) = selected_run(task)?;
     live.then_some(session).flatten()

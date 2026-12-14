@@ -40,7 +40,17 @@ function btn(label, action, glyph, cls='', short=false){
   if(!short)b.append(document.createTextNode(label));b.title=label;b.setAttribute('aria-label',label);
   b.onclick=action;return b;
 }
-function msg(text){const e=document.querySelector('#status');if(e)e.textContent=text;}
+function msg(text){undo=null;const e=document.querySelector('#status');if(e)e.textContent=text;}
+// 画面の下の知らせに「元に戻す」を添える。次の操作（画面のほかの所を押す・キーを打つ）をするまで出しておく。
+let undo=null;
+function notice(text,label,action){
+ const e=document.querySelector('#status');if(!e)return;
+ e.replaceChildren(doc('span','status-text',text));
+ const run=async()=>{if(undo!==run)return;undo=null;b.remove();await action()};
+ const b=btn(label,run,'back','undo');undo=run;e.append(b);
+}
+function dropUndo(e){if(undo&&!e.target.closest?.('#status')&&!['Tab','Shift','Control','Alt','Meta'].includes(e.key)){undo=null;document.querySelector('#status .undo')?.remove()}}
+document.addEventListener('pointerdown',dropUndo,true);document.addEventListener('keydown',dropUndo,true);
 let moduleView={project:'',id:'',task:''};
 function showModules(t){
  remember();moduleView={project:t?.project||project||moduleView.project||space.projects[0]||'',task:t?.key||'',id:''};
@@ -352,6 +362,11 @@ function drawDetail(){
  if(!current){emptyResults(host);return}
  const t=current,head=doc('div','heading');head.append(doc('h2','',taskName(t)));
  const actions=doc('div','actions');
+ // 状態はその場で選ぶ（確かめの画面は出さない）。削除は […] の中
+ const pick=selector('タスクの状態',states.map((v,i)=>[String(i),v]),String(t.state),v=>changeState(t,Number(v)));pick.classList.add('state-pick');
+ const more=btn('その他の操作',()=>taskMenu(t,more,undefined,undefined,false),'more','',true);more.setAttribute('aria-haspopup','menu');
+ if(t.key.startsWith('old-')){pick.disabled=more.disabled=true;pick.title=oldTaskNote}
+ actions.append(pick,more);
  const expand=btn(detailFocus?'一覧に戻る':'詳細を広げる',()=>{detailFocus=!detailFocus;render()},detailFocus?'back':'paneLeft');
  expand.setAttribute('aria-pressed',String(detailFocus));actions.append(expand);
  const files=btn('関連モジュール',()=>showModules(t),'document');expand.replaceChildren(icon(detailFocus?'back':'paneLeft'));actions.append(files);head.append(actions);host.append(head);
@@ -631,12 +646,12 @@ function taskRows(rows){
   if(seen.has(t.key))return;seen.add(t.key);
   const all=children.get(t.key)||[],branch=all.filter(child=>eligible.has(child.key)&&!seen.has(child.key));
   const row=doc('div','task-row'),b=btn(taskName(t),()=>{if(current?.key!==t.key){remember();choose(t)}},null,current?.key===t.key?'task active':'task');
-  row.oncontextmenu=e=>{e.preventDefault();chooseParent(t)};
-  b.onkeydown=e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();chooseParent(t)}};
-  b.setAttribute('aria-haspopup','dialog');
+  row.oncontextmenu=e=>{e.preventDefault();taskMenu(t,b,e.clientX,e.clientY)};
+  b.onkeydown=e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();taskMenu(t,b)}};
+  b.setAttribute('aria-haspopup','menu');
   b.setAttribute('aria-pressed',current?.key===t.key);
   const state=stateFilter===2?(reasons.get(t.key)||'内容を確認'):states[t.state]||'状態不明';
-  const statusIcon=icon(['pending','working','review','done'][t.state]||'tasks');const stateMark=doc('span','task-state-icon state-'+t.state);stateMark.title=state;stateMark.append(statusIcon);b.setAttribute('aria-label',taskName(t));b.replaceChildren(stateMark,doc('span','list-name',listCaption(taskName(t))));b.title=taskName(t)+' · '+state+'（右クリックで親を変更）';
+  const statusIcon=icon(['pending','working','review','done'][t.state]||'tasks');const stateMark=doc('span','task-state-icon state-'+t.state);stateMark.title=state;stateMark.append(statusIcon);b.setAttribute('aria-label',taskName(t));b.replaceChildren(stateMark,doc('span','list-name',listCaption(taskName(t))));b.title=taskName(t)+' · '+state+'（右クリックで状態・親・削除）';
   if(all.length)b.append(doc('small','muted','子タスク完了 '+all.filter(child=>child.state===3).length+' / '+all.length));
   const item=doc('div','task-item');row.append(b);item.append(row);group.append(item);
   if(!branch.length)return;
@@ -654,6 +669,74 @@ function taskRows(rows){
  for(const t of rows)if(!eligible.has(t.parent))add(t,forest);
  for(const t of rows)if(!seen.has(t.key))add(t,forest);
  return forest;
+}
+// ── タスクの状態の変更・削除（一覧の行のメニューと、詳細の見出し） ──
+const oldTaskNote='番号のない旧版の形のタスクは、ここでは変えられません。一覧を更新してください';
+const stateGlyphs=['pending','working','review','done'];
+// 一覧から外れる行の次に選ぶ行（同じ並びの次の行。最後の行なら1つ前）。
+function nextRow(order,key){const i=order.indexOf(key);const k=order[i+1]??order[i-1];return space.tasks.find(v=>v.key===k)}
+function shownCategory(){return [phases[phase],states[stateFilter]].filter(Boolean).join('・')}
+async function changeState(t,next){
+ if(t.key.startsWith('old-')){msg(oldTaskNote);return}
+ const before=t.state;if(next===before)return;
+ const order=visibleTasks().map(v=>v.key),category=shownCategory(),name='「'+taskName(t)+'」';
+ try{await invoke('set_task_state',{key:t.key,state:next,expected:before})}catch(e){await refresh();msg(String(e));return}
+ // 絞った一覧（例：確認待ちだけ）で外れる行を選んでいたら、次の行を選ぶ
+ const gone=!inView({...t,state:next});
+ if(gone&&current?.key===t.key)current=nextRow(order,t.key);
+ await refresh();
+ if(document.activeElement===document.body)document.querySelector('.tasklist .task.active')?.focus();
+ notice(name+'を'+states[next]+'にしました'+(gone?'。'+(category||'表示中')+'の一覧から外れました':''),'元に戻す',async()=>{
+  try{await invoke('set_task_state',{key:t.key,state:before,expected:next})}catch(e){await refresh();msg(String(e));return}
+  current=t;await refresh();msg(name+'を'+states[before]+'に戻しました');
+ });
+}
+function confirmDelete(t){
+ if(t.key.startsWith('old-')){msg(oldTaskNote);return}
+ const dialog=doc('dialog','feature-dialog delete-task'),title=doc('h2','','タスクを削除');dialog.setAttribute('aria-label',title.textContent);
+ const children=space.tasks.filter(v=>v.parent===t.key),bound=aiLinks[t.key]||[];
+ const notes=doc('ul','delete-notes');notes.append(doc('li','','台帳からこのタスクを消します。会話の履歴のフォルダーは残します。'));
+ if(bound.length)notes.append(doc('li','','@ai のスレッドとの結び（'+bound.length+'件）が外れます。'));
+ const status=doc('p','muted');status.setAttribute('role','status');
+ const remove=btn('削除する',async()=>{
+  remove.disabled=true;status.textContent='削除しています…';
+  const order=visibleTasks().map(v=>v.key);
+  try{await invoke('delete_task',{key:t.key,expected:t.title})}
+  catch(e){if(!String(e).startsWith('タスクは削除しました')){status.textContent=String(e);remove.disabled=false;return}dialog.close();await refresh();msg(String(e));return}
+  dialog.close();if(current?.key===t.key)current=nextRow(order,t.key);await refresh();
+  msg('「'+taskName(t)+'」を削除しました（会話の履歴のフォルダーは残しています）');
+ },'close','danger');
+ if(children.length){status.textContent='子タスクが'+children.length+'件あるので削除できません。先に子タスクを移すか消してください';remove.disabled=true}
+ const cancel=btn('キャンセル',()=>dialog.close()),actions=doc('div','actions');actions.append(cancel,remove);
+ dialog.append(title,doc('strong','',taskName(t)),notes,status,actions);
+ app.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();cancel.focus();
+}
+// 行の右クリック（メニューのキー・Shift+F10 でも）で開くメニュー：状態を変える・親タスクを変更…・タスクを削除…
+// 削除はいちばん下（押しまちがえない所）。矢印キーで動き、Esc で閉じる。full が false なら削除だけ（詳細の見出しの […]）。
+function taskMenu(t,anchor,x,y,full=true){
+ document.querySelector('.task-menu')?.dispatchEvent(new Event('close'));
+ const menu=doc('div','task-menu'),old=t.key.startsWith('old-');menu.setAttribute('role','menu');menu.setAttribute('aria-label',taskName(t)+'の操作');
+ function close(back){menu.remove();document.removeEventListener('pointerdown',outside,true);window.removeEventListener('resize',dismiss);window.removeEventListener('blur',dismiss);if(back&&anchor.isConnected)anchor.focus()}
+ const outside=e=>{if(!menu.contains(e.target))close(false)},dismiss=()=>close(false);
+ function item(label,action,glyph,role='menuitem',cls=''){const b=btn(label,()=>{close(false);action()},glyph,cls);b.setAttribute('role',role);b.tabIndex=-1;return b}
+ const group=doc('div','menu-group');group.setAttribute('role','group');group.setAttribute('aria-label','状態を変える');group.append(doc('small','menu-label','状態を変える'));
+ states.forEach((label,i)=>{const b=item(label,()=>changeState(t,i),stateGlyphs[i],'menuitemradio');b.setAttribute('aria-checked',String(i===t.state));b.disabled=old||i===t.state;group.append(b)});
+ const del=item('タスクを削除…',()=>confirmDelete(t),'close','menuitem','danger');del.disabled=old;
+ if(full)menu.append(group,item('親タスクを変更…',()=>chooseParent(t),'parent'),doc('hr'));menu.append(del);
+ if(old)menu.append(doc('small','menu-note',oldTaskNote));
+ menu.addEventListener('close',()=>close(false));
+ menu.onkeydown=e=>{
+  const items=[...menu.querySelectorAll('button:enabled')],i=items.indexOf(document.activeElement);
+  if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();close(true);return}
+  const to=e.key==='ArrowDown'?i+1:e.key==='ArrowUp'?i-1:e.key==='Home'?0:e.key==='End'?items.length-1:null;
+  if(to==null||!items.length)return;e.preventDefault();items[(to+items.length)%items.length].focus();
+ };
+ app.append(menu);
+ const box=anchor.getBoundingClientRect(),w=menu.offsetWidth,h=menu.offsetHeight;
+ const left=x??box.left+12,top=y??box.bottom;
+ menu.style.left=Math.max(4,Math.min(left,innerWidth-w-4))+'px';menu.style.top=Math.max(4,Math.min(top,innerHeight-h-4))+'px';
+ document.addEventListener('pointerdown',outside,true);window.addEventListener('resize',dismiss);window.addEventListener('blur',dismiss);
+ menu.querySelector('button:enabled')?.focus();
 }
 function chooseParent(task){
  const dialog=doc('dialog','feature-dialog parent-picker'),title=doc('h2','','親タスクを変更');

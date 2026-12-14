@@ -123,6 +123,42 @@ pub fn propose(source:&str,title:&str,body:&str)->Result<(String,bool)>{
 
 pub fn migrate_task_ids()->Result<()>{change(|_|Ok(()))}
 
+// ── タスクの状態の変更・削除（新版の一覧の行のメニューと、詳細の見出しから） ──
+// 旧版の形のタスク（番号のない行。画面の key が old- で始まる）は、どちらも断る（返信と同じ扱い）。
+fn own_task(key:&str)->Result<TaskId>{
+    if key.starts_with("old-"){return Err("番号のない旧版の形のタスクは、ここでは変えられません。一覧を更新してください".into())}
+    TaskId::parse(key)
+}
+// expected は画面が見ていた状態。ちがえば断る（ほかの所で変わったのに、古い表示から上書きしないため）。
+pub fn set_status(key:&str,status:usize,expected:usize)->Result<()>{
+    let id=own_task(key)?;
+    if status>=STATES.len(){return Err("状態が不正です".into())}
+    change(|app|{
+        let i=app.task_row(id).ok_or("タスクが見つかりません")?;
+        if app.tasks[i].status!=expected{return Err("状態が変更されています。一覧を更新してください".into())}
+        if status==expected{return Ok(())}
+        app.tasks[i].status=status;app.save()
+    })
+}
+// 削除を断る理由（なければ None）。子タスクのあるタスク・AI が依頼を実行中のタスクは消さない。
+fn delete_refusal(app:&App,i:usize,running:impl Fn(&Task)->bool)->Option<String>{
+    let t=&app.tasks[i];
+    let children=app.tasks.iter().filter(|c|c.parent==Some(t.id)).count();
+    if children>0{return Some(format!("子タスクが{children}件あるので削除できません。先に子タスクを移すか消してください"))}
+    if running(t){return Some("AI が依頼を実行中なので削除できません。終わってから削除してください（状態は変えられます）".into())}
+    None
+}
+// 台帳の行だけを消す（会話の履歴のフォルダーは残す。戻せるように）。expected は確かめの画面で見せていたタスク名。
+pub fn delete_task(key:&str,expected:&str)->Result<()>{
+    let id=own_task(key)?;
+    change(|app|{
+        let i=app.task_row(id).ok_or("タスクが見つかりません")?;
+        if app.tasks[i].title!=expected{return Err("タスクが更新されています。一覧を更新してください".into())}
+        if let Some(reason)=delete_refusal(app,i,ask::request_running){return Err(reason)}
+        app.remove_task_row(i);app.save()
+    })
+}
+
 pub fn move_task(child:&str,parent:Option<&str>,expected:&str)->Result<()>{
     change(|app|{
         let find=|key:&str|app.task_row(TaskId::parse(key)?).ok_or_else(||"タスクが見つかりません".to_string());
@@ -133,4 +169,20 @@ pub fn move_task(child:&str,parent:Option<&str>,expected:&str)->Result<()>{
         app.set_parent(index,target)?;
         app.save()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn delete_refuses_children_running_and_old_rows() {
+        let parent=Task{project:"p".into(),title:"親".into(),..Default::default()};
+        let child=Task{project:"p".into(),title:"子".into(),parent:Some(parent.id),..Default::default()};
+        let app=App{tasks:vec![parent,child],..Default::default()};
+        assert!(delete_refusal(&app,0,|_|false).unwrap().contains("子タスクが1件"));
+        assert_eq!(delete_refusal(&app,1,|_|false),None);
+        assert!(delete_refusal(&app,1,|_|true).unwrap().contains("実行中"));
+        assert!(own_task("old-3").unwrap_err().contains("旧版の形"));
+        assert!(own_task(&"a".repeat(32)).is_ok());
+    }
 }

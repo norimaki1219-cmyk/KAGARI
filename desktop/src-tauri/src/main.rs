@@ -253,6 +253,25 @@ fn workspace() -> Result<Space, String> {
 fn move_task(child:String,parent:Option<String>,expected:String)->Result<(),String>{
     kagari_core::desktop_ops::move_task(&child,parent.as_deref(),&expected)
 }
+// 状態を変える（expected は画面が見ていた状態。ちがえば断る）。
+#[tauri::command]
+fn set_task_state(key:String,state:usize,expected:usize)->Result<(),String>{
+    kagari_core::desktop_ops::set_status(&key,state,expected)
+}
+// タスクを削除する（台帳の行だけ。会話の履歴のフォルダーは残す）。@ai のスレッドとの結びも外す。
+// 結びの記録が読めないときは、消してから結びが残らないように、先に断る。
+#[tauri::command]
+fn delete_task(window: tauri::WebviewWindow, key:String, expected:String)->Result<(),String>{
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    let links=ai_place::read_links()?;
+    kagari_core::desktop_ops::delete_task(&key,&expected)?;
+    if links.contains_key(&key){
+        ai_place::write_links(&ai_place::forget(ai_place::read_links()?,&key)).map_err(|e|format!("タスクは削除しました。@ai との結びを外せませんでした：{e}"))?;
+    }
+    Ok(())
+}
 fn read(dir: &Path, name: &str, limit: u64) -> String {
     let mut b = vec![];
     if let Ok(f) = fs::File::open(dir.join(name)) {
@@ -589,7 +608,7 @@ fn main() {
         }))
         .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release()}})
         .invoke_handler(tauri::generate_handler![
-            workspace,move_task,
+            workspace,move_task,set_task_state,delete_task,
             week_plan,
             kpi_records,
             submit_reply,

@@ -758,7 +758,12 @@ pub fn unlinked(mut all: AiLinks, task: &str, thread: &str) -> AiLinks {
     }
     all
 }
-fn read_links() -> Result<AiLinks, String> {
+/// 削除したタスクの結びを、まとめて外す。
+pub fn forget(mut all: AiLinks, task: &str) -> AiLinks {
+    all.remove(task);
+    all
+}
+pub(crate) fn read_links() -> Result<AiLinks, String> {
     match fs::read_to_string(home()?.join(LINKS)) {
         Ok(raw) => serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|_| "@ai との結びの記録（ai-links.json）を読み取れません".to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AiLinks::new()),
@@ -766,7 +771,7 @@ fn read_links() -> Result<AiLinks, String> {
     }
 }
 // 読めない記録の上には書かない（read_links が先に止める）。書くときは別名で書いてから入れ替える。
-fn write_links(all: &AiLinks) -> Result<(), String> {
+pub(crate) fn write_links(all: &AiLinks) -> Result<(), String> {
     let dir = home()?;
     let tmp = dir.join("ai-links.json.tmp");
     fs::write(&tmp, serde_json::to_string_pretty(all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -799,7 +804,7 @@ pub fn ai_unlink(window: tauri::WebviewWindow, task: String, thread: String) -> 
 }
 #[cfg(test)]
 mod tests {
-    use super::{picture_type, pictures_of, uploaded_id, AskPicture, MAX_PICTURE_BYTES, address, ask_template, note_parts, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, linked, new_thread_body, path_of, points_back, posted_thread, quoted, refusal, thread_title, unlinked, AiLink, AiLinks, AiNote, AiTask};
+    use super::{picture_type, pictures_of, uploaded_id, AskPicture, MAX_PICTURE_BYTES, address, ask_template, note_parts, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, forget, linked, new_thread_body, path_of, points_back, posted_thread, quoted, refusal, thread_title, unlinked, AiLink, AiLinks, AiNote, AiTask};
     #[test]
     fn asks_in_a_new_thread_with_place_title_and_copy_only() {
         let body: serde_json::Value = serde_json::from_str(&new_thread_body("os", "  KAGARI の見積もり  ", "req @Claude (ac.eye)", &[]).unwrap()).unwrap();
@@ -939,6 +944,11 @@ mod tests {
         assert!(unlinked(all, KEY, "58").is_empty());
         let old: AiLinks = serde_json::from_str(r#"{"1":[{"thread":"5","place":"all"}]}"#).unwrap();
         assert_eq!(old["1"][0].title, "");
+        // 削除したタスクの結びは、ほかのタスクの結びを残して外す
+        let both = linked(linked(AiLinks::new(), KEY, link("57", "a")).unwrap(), OTHER, link("58", "b")).unwrap();
+        let rest = forget(both, KEY);
+        assert!(!rest.contains_key(KEY));
+        assert_eq!(rest[OTHER].len(), 1);
     }
     #[test]
     fn reads_only_three_fixed_places() {
