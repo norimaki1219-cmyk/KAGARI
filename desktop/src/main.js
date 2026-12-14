@@ -10,6 +10,7 @@ import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
 import {quick,openQuick,quickBox} from './quick-add.js';
 import {editHead,focusEdit,rowMarks} from './task-edit.js';
+import {usageCard} from './usage-view.js';
 import glyphs from './icons.json';
 const invoke = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
 const phases = ['計画', '実行', 'チェック', '改善'];
@@ -161,6 +162,8 @@ async function choose(task,saved){
  if(check.status==='fulfilled')checkReport=check.value;else checkError=String(check.reason);
  if(!turns.some(t=>t.group===pickedGroup))pickedGroup='';
  if(!turns.some(t=>t.key===pickedTurn))pickedTurn='';
+ // 開いたら、いちばん新しい会話の「作業の途中経過」（結果と次にすること）まで出す。依頼 → AIのアイコン と押さなくてよい
+ if(!saved&&turns.length){const v=turns.at(-1);conversation=inspectorOpen=true;runTab='progress';pickedTurn=v.key;pickedGroup=v.group}
  drawDetail();
 }
 function reconcile(){const rows=visibleTasks();return choose(rows.find(t=>t.key===current?.key)||rows[0])}
@@ -454,7 +457,13 @@ function drawDetail(){
  // @ai に新しいスレッドで依頼して、そのスレッドをこのタスクに結ぶ（結べるのは番号のあるタスクだけ）。
  if(/^[0-9a-f]{32}$/.test(t.key))diagram.append(askFold({task:t,title:taskName(t),doc,btn,selector,invoke,msg,onSent:async(sent,memo,pics=[])=>{if(sent.links){aiLinks=sent.links;aiLinksError=''}if(memo||pics.length)await clearReplyText(t.key,memo,pics).catch(()=>{});drawDetail()}}));
  if(!t.key.startsWith('old-'))diagram.append(materialsFold({task:t,doc,btn,invoke,markdown,projName,taskName}));
- const panel=runPanel({task:t,turn,summary:turn?rowSummary(turn):[],when:turn?startTime(turn.stamp):'',tab:runTab,invoke,doc,btn,onTab:tab=>{runTab=tab;drawDetail()},onReply:note=>{
+ const old=t.key.startsWith('old-'),newest=turns.at(-1);
+ const panel=runPanel({task:t,turn,summary:turn?rowSummary(turn):[],when:turn?startTime(turn.stamp):'',tab:runTab,invoke,doc,btn,onTab:tab=>{runTab=tab;drawDetail()},
+  latest:!turn||turn.key===newest?.key,done:t.state===3,
+  onLatest:()=>{expandedTurns?.add(newest.key);pickedTurn=newest.key;pickedGroup=newest.group;conversation=true;inspectorOpen=true;runTab='progress';drawDetail()},
+  onWrite:old?null:()=>{const box=host.querySelector('.composer textarea');if(box){box.scrollIntoView({block:'center'});box.focus({preventScroll:true})}},
+  onDone:old?null:()=>changeState(t,3),
+  onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
  }});
  if(runTab==='quality'||runTab==='progress')reader.append(panel);
@@ -595,7 +604,7 @@ function overview(){
  const notice=btn('@ai',()=>openTool('ai'),'ai','ai-notice');notice.replaceChildren(icon('ai'),doc('span',''));notice.hidden=true;view.append(notice);
  const tasks=space.tasks.filter(t=>!project||t.project===project);
  const dashboard=doc('div','cycle-dashboard');view.append(dashboard);
- const cycle=doc('section','home-cycle');const cycleHead=doc('div','bar');cycleHead.append(doc('h3','','PDCAサイクル'),toolButton('週の計画','plan','plan'));cycle.append(cycleHead,phaseBar(tasks));dashboard.append(cycle,nextWork(tasks));view.append(toolsWidget());
+ const cycle=doc('section','home-cycle');const cycleHead=doc('div','bar');cycleHead.append(doc('h3','','PDCAサイクル'),toolButton('週の計画','plan','plan'));cycle.append(cycleHead,phaseBar(tasks));dashboard.append(cycle,nextWork(tasks));view.append(usageCard({doc,btn,invoke}),toolsWidget());
  const pending=tasks.filter(t=>t.state===2);
  const queue=doc('section','card home-queue'),queueHead=doc('div','bar');
  const review=btn('確認待ち '+pending.length+'件を開く',()=>{remember();mode='work';stateFilter=2;phase=-1;query='';reconcile()},'review');
