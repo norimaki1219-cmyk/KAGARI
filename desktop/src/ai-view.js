@@ -191,6 +191,8 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
   if(!places.length){body.append(doc('p','muted','書ける場所がありません（読むだけの場所には書けません）。'));return}
   const now=places.find(p=>p.code===st.place);
   if(!now){body.append(doc('p','muted','準備中…'));pick(places[0].code,st.to);return}
+  // 送ったあとは写しを空に戻してある。場所と宛先は覚えたまま、最初の型を作り直す（作れたら auto が入るので、繰り返さない）
+  if(!st.auto&&!st.text&&now.agents.length){body.append(doc('p','muted','準備中…'));pick(st.place,st.to);return}
   body.append(doc('p','muted','新しいスレッドを作って依頼を出し、そのスレッドをこのタスクに結びます。オーナーの名前で出ます。鍵・個人の情報・メールやチャットの中身・MEBAE のことは書きません。'),
    field('場所',selector('依頼する場所',places.map(p=>[p.code,tagOf(p.label)]),st.place,v=>pick(v,st.to))),
    doc('p','muted ai-place','読める人：'+(now.readers.join('・')||'—')));
