@@ -2,7 +2,7 @@ import {modulePage} from './modules.js';
 import {toolDialog} from './tool-dialog.js';
 import {aiLabel,askFold,askFor} from './ai-view.js';
 import {materialsFold} from './materials-view.js';
-import {projectTree,savedLayout,saveLayout} from './project-tree.js';
+import {projectTree,projectLabel,savedLayout,saveLayout} from './project-tree.js';
 import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
@@ -108,7 +108,7 @@ function toolsWidget(){
  return page;
 }
 function taskRoute(t){const i=mode==='work'&&phase>=0&&matchesPhase(phase,t.named,t.linked,t.state,+t.improvement)?phase:t.named;return t.key.startsWith('old-')?'work':'task-'+t.key+(phaseId[i]?'-'+phaseId[i]:'')}
-function projName(p){return p.split(/[\\/]/).filter(Boolean).pop()||p}
+function projName(p){return projectLabel(p)}
 function taskName(t){return t.title.replace(/^(計画|実行|チェック|改善)\s*[｜|]\s*/,'')||t.title}
 function inView(t){
  return (stateFilter<0||t.state===stateFilter)&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement));
