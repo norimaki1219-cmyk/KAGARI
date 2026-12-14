@@ -1,7 +1,7 @@
 ﻿# 新版の画面の検証をまとめて回す（隔離した保存フォルダー。実運用のタスク・ブラウザ・通信には触れない）。
-# KAGARI を閉じてから実行する。EXE を入れ替える前に、15本とも PASS になることを確かめる。
+# KAGARI を閉じてから実行する。EXE を入れ替える前に、16本とも PASS になることを確かめる。
 $ErrorActionPreference='Stop'
-foreach($name in 'check-reply','check-home','check-ai','check-ai-links','check-ai-ask','check-proposals','check-guard','check-materials','check-project-tree','check-culture','check-choices','check-task-state','check-quick-add','check-task-edit','check-usage'){
+foreach($name in 'check-reply','check-home','check-ai','check-ai-links','check-ai-ask','check-proposals','check-guard','check-materials','check-project-tree','check-culture','check-choices','check-task-state','check-quick-add','check-task-edit','check-usage','check-run-brief'){
  & (Join-Path $PSScriptRoot "$name.ps1") | Where-Object { $_ -notmatch '^検証データ ' }
 }
 # 検証用フォルダーから起動した物が残っていたら止める（返信の検証は通知から起動し直すことがある）。ふだんの KAGARI には触れない。
