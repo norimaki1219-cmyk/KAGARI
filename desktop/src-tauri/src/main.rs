@@ -351,8 +351,16 @@ struct CheckReport {
     has_error: bool,
     source: String,
 }
+// ファイルをたくさん読む・外のプログラムを待つコマンドは、画面のスレッドで動かさない（窓が「応答なし」になる）。
+// async の付かないコマンドは画面のスレッドで動くので、重いものは async にして、中身をここへ渡す。
+async fn off_screen<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())?
+}
 #[tauri::command]
-fn latest_check(key: String, source: Option<String>) -> Result<Option<CheckReport>, String> {
+async fn latest_check(key: String, source: Option<String>) -> Result<Option<CheckReport>, String> {
+    off_screen(move || check_of(key, source)).await
+}
+fn check_of(key: String, source: Option<String>) -> Result<Option<CheckReport>, String> {
     if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Ok(None);
     }
@@ -392,7 +400,10 @@ fn latest_check(key: String, source: Option<String>) -> Result<Option<CheckRepor
     }))
 }
 #[tauri::command]
-fn history(key: String) -> Result<Vec<Turn>, String> {
+async fn history(key: String) -> Result<Vec<Turn>, String> {
+    off_screen(move || history_of(key)).await
+}
+fn history_of(key: String) -> Result<Vec<Turn>, String> {
     let task = workspace()?
         .tasks
         .into_iter()
@@ -560,8 +571,23 @@ struct Picture {
     ext: String,
     data: String,
 }
+// 送るときは AI の CLI の版を確かめる（外のプログラムを待つ）ので、画面のスレッドでは動かさない。
 #[tauri::command]
-fn submit_reply(
+async fn submit_reply(
+    token: String,
+    key: String,
+    expected: String,
+    body: String,
+    pictures: Vec<Picture>,
+    draft: Option<String>,
+    agent: Option<usize>,
+    model: Option<String>,
+    effort: Option<String>,
+) -> Result<(), String> {
+    off_screen(move || send_reply(token, key, expected, body, pictures, draft, agent, model, effort)).await
+}
+#[allow(clippy::too_many_arguments)]
+fn send_reply(
     token: String,
     key: String,
     expected: String,
