@@ -224,7 +224,8 @@ pub fn propose(source:&str,title:&str,body:&str)->Result<(String,bool)>{
         let title=title.trim();
         if title.is_empty()||title.contains(['\n','\r','\t'])||body.trim().is_empty(){return Err("改善案がありません".into())}
         let source=source.to_lowercase();
-        if source!="shared"&&!app.projects.iter().any(|p|p.to_lowercase()==source){return Err("提案元がありません".into())}
+        // 提案元は、プロジェクト・共有KPI（shared）・この PC の稼働状況（os）
+        if source!="shared"&&source!="os"&&!app.projects.iter().any(|p|p.to_lowercase()==source){return Err("提案元がありません".into())}
         let found=own_root()?;
         let root=app.projects.iter().find(|p|p.eq_ignore_ascii_case(&found)).cloned().unwrap_or(found);
         let (name,key)=(format!("KAGARI改修　{title}"),format!("{source}\n{title}"));

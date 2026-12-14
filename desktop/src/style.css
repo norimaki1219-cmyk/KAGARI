@@ -156,6 +156,18 @@ header>button .ai-badge{position:absolute;top:4px;right:10px}
 .proposals .proposal-group{margin:14px 0 0;display:grid;gap:8px}
 .proposals .proposal-group>h3{margin:0}
 .proposals .proposal-scope{white-space:pre-wrap;margin:0}
+/* ホームの AI 使用状況（行は短く：枠・使用率・リセット・見込み・記録の時刻。全文は重ねると出る説明） */
+.home-usage{max-width:1200px;margin:0 auto 18px}.home-usage>.bar{gap:10px;padding-bottom:6px}.home-usage h3{margin:0}.home-usage .usage-read{margin-left:auto;font-size:13px}
+.usage-agents{display:grid;gap:10px}.usage-agent{display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 12px;align-items:start;padding-top:8px;border-top:1px solid var(--line)}
+.usage-agent-name{padding-top:2px}.usage-rows{display:grid;gap:4px;min-width:0}.usage-issue{margin:0}.usage-source{font-size:12px}
+.usage-row{display:grid;grid-template-columns:44px minmax(80px,180px) 58px minmax(0,150px) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px;white-space:nowrap}
+.usage-row>*{overflow:hidden;text-overflow:ellipsis}.usage-name{font-weight:700}.usage-value{text-align:right}.usage-from{font-size:12px}
+.usage-meter{height:8px;border-radius:4px;background:#dee7e9;overflow:hidden}.usage-meter>i{display:block;height:100%;background:#157b83}
+.usage-row.warn .usage-meter>i{background:#a56910}.usage-row.warn .usage-value{color:#7a4c06}
+.usage-row.high .usage-meter>i{background:#ad422e}.usage-row.high .usage-value,.usage-row.high .usage-note{color:#8c1d18}
+.usage-row.expired{color:var(--muted)}.usage-row.expired .usage-meter{background:repeating-linear-gradient(90deg,#dee7e9 0 6px,transparent 6px 10px)}
+@media (max-width:760px){.usage-agent{grid-template-columns:1fr}.usage-row{grid-template-columns:44px 1fr 58px}.usage-row .usage-reset,.usage-row .usage-note,.usage-row .usage-from{grid-column:1/-1}}
+@media (forced-colors:active){.usage-meter{border:1px solid CanvasText}.usage-meter>i{background:Highlight}}
 .proposals .proposal{border:1px solid var(--line,#d5dde0);border-radius:6px;padding:10px 12px;display:grid;gap:6px;justify-items:start}
 .proposals .proposal h4,.proposals .proposal p{margin:0}
 .proposals .proposal details{width:100%}
@@ -223,3 +235,7 @@ footer .undo{margin-left:12px;min-height:26px;padding:2px 8px}
 .projects-head{display:flex;align-items:center;justify-content:space-between;gap:4px}.projects-head h3{min-width:0}.projects-head .project-add{flex:none;width:auto;min-height:26px;min-width:26px;padding:2px 5px;justify-content:center}.projects-head .project-add svg{width:14px}
 .projects .projects-head{margin:0 6px 12px}.projects .projects-head h3{margin:0}.projects .projects-head .project-add{margin:0;border-color:var(--line);background:#fff}
 .execution-brief .brief-hint{margin:6px 0 0;font-size:13px;color:#4a5568}
+/* 次にすること：途中経過の結果のすぐ下に、案内の1行・回答から抜き出した文・押すボタン */
+.next-step{margin:12px 0;padding:14px 18px;border:1px solid #c9d6e8;border-radius:5px;background:#fff}.next-step h3{margin:0 0 4px;border:0;font-size:14px;color:#365376}.next-lead{margin:0 0 8px;font-weight:650;overflow-wrap:anywhere}
+.next-step h4{margin:10px 0 2px;font-size:13px;color:#4a5c70}.next-lines{margin:0 0 6px;padding-left:20px}.next-lines li{margin:3px 0;overflow-wrap:anywhere}.next-step .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.full-reply{margin:12px 0}.full-reply summary{cursor:pointer;font-size:13px}
