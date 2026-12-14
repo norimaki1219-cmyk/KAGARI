@@ -8,11 +8,92 @@ fn change<T>(f:impl FnOnce(&mut App)->Result<T>)->Result<T>{
 }
 // parent は親にするタスク（なければ最上位）。登録と親の設定は1回の保存で行う（登録だけ成功して親が付かない、を作らない）。
 // 親は「親タスクを変更」と同じ決まり（同じプロジェクトのタスク）。合わなければ何も足さない。
-pub fn add_task(project:&str,title:&str,note:&str,parent:Option<&str>)->Result<String>{
+// more は登録のときに入れる（期限・完了条件・ピン）。形の決まりは編集（edit_task・set_pin）と同じで、合わなければ何も足さない。
+pub fn add_task(project:&str,title:&str,note:&str,parent:Option<&str>,more:Option<(&str,&str,bool)>)->Result<String>{
     change(|app|{
-        let key=push_task(app,project,title,note,parent)?;
+        let key=push_with(app,project,title,note,parent,more)?;
         app.save()?;Ok(key)
     })
+}
+fn push_with(app:&mut App,project:&str,title:&str,note:&str,parent:Option<&str>,more:Option<(&str,&str,bool)>)->Result<String>{
+    let (due,condition,pinned)=more.unwrap_or(("","",false));
+    let (due,condition)=(clean_due(due)?,clean_condition(condition)?);
+    if pinned{pin_room(app)?}
+    let key=push_task(app,project,title,note,parent)?;
+    let t=app.tasks.last_mut().ok_or("タスクを足せませんでした")?;
+    t.due=due;t.completion_condition=condition;t.pinned=pinned;
+    Ok(key)
+}
+// ── タスクの編集（新版の詳細の見出しから。改善の依頼 L18） ──
+// 形の決まりは本体の今の決まりのまま：期限は YYYY-MM-DD（空は期限なし）、完了条件は240文字以内の1行、名前は空にできない1行。
+fn clean_title(v:&str)->Result<String>{
+    let v=v.trim();
+    if v.is_empty(){return Err("タスク名を入れてください".into())}
+    if v.chars().any(char::is_control){return Err("タスク名は1行で入力してください".into())}
+    Ok(v.into())
+}
+fn clean_due(v:&str)->Result<String>{
+    let v=v.trim();
+    if !v.is_empty()&&parse_date(v).is_none(){return Err("期限は YYYY-MM-DD で入力してください".into())}
+    Ok(v.into())
+}
+fn clean_condition(v:&str)->Result<String>{
+    let v=v.trim();
+    if v.chars().count()>240||v.chars().any(char::is_control){return Err("完了条件は240文字以内の1行で入力してください".into())}
+    Ok(v.into())
+}
+// ピン留めは、終わっていないタスクで7件まで（改善の依頼 L18 の受入条件。旧版のタスクのピンには上限がない）。
+pub const PIN_LIMIT:usize=7;
+fn pin_room(app:&App)->Result<()>{
+    if app.tasks.iter().filter(|t|t.pinned&&t.status!=3).count()>=PIN_LIMIT{
+        return Err(format!("ピン留めは{PIN_LIMIT}件までです。ほかのタスクのピンを外してから付けてください"))
+    }
+    Ok(())
+}
+const CHANGED:&str="ほかの所で変更されています。一覧を更新してください";
+fn edit_in(app:&mut App,id:TaskId,field:&str,value:&str,expected:&str)->Result<bool>{
+    let i=app.task_row(id).ok_or("タスクが見つかりません")?;
+    let t=&mut app.tasks[i];
+    let (slot,next)=match field{
+        "title"=>(&mut t.title,clean_title(value)?),
+        "due"=>(&mut t.due,clean_due(value)?),
+        "condition"=>(&mut t.completion_condition,clean_condition(value)?),
+        _=>return Err("直す項目が不正です".into()),
+    };
+    // expected は画面が見ていた値。ちがえば断る（ほかの所で変わったのに、古い表示から上書きしないため）
+    if slot.as_str()!=expected{return Err(CHANGED.into())}
+    if *slot==next{return Ok(false)}
+    *slot=next;Ok(true)
+}
+pub fn edit_task(key:&str,field:&str,value:&str,expected:&str)->Result<()>{
+    let id=own_task(key)?;
+    change(|app|{if edit_in(app,id,field,value,expected)?{app.save()?}Ok(())})
+}
+fn pin_in(app:&mut App,id:TaskId,pinned:bool,expected:bool)->Result<bool>{
+    let i=app.task_row(id).ok_or("タスクが見つかりません")?;
+    if app.tasks[i].pinned!=expected{return Err(CHANGED.into())}
+    if pinned==expected{return Ok(false)}
+    if pinned{pin_room(app)?}
+    app.tasks[i].pinned=pinned;Ok(true)
+}
+pub fn set_pin(key:&str,pinned:bool,expected:bool)->Result<()>{
+    let id=own_task(key)?;
+    change(|app|{if pin_in(app,id,pinned,expected)?{app.save()?}Ok(())})
+}
+// まだ送っていない依頼本文（下書き）を台帳に残す。AI には送らない。seen は画面が見ていた下書き。
+// 送ったあとの依頼・下書きに画像のあるタスク（旧版で作った下書き）は書き換えない。
+fn draft_in(app:&mut App,id:TaskId,body:&str,seen:&str)->Result<bool>{
+    let i=app.task_row(id).ok_or("タスクが見つかりません")?;
+    let t=&mut app.tasks[i];
+    if !t.submitted_action_run.is_empty(){return Err("送ったあとの依頼は書き換えられません。返信として送ってください".into())}
+    if !t.draft_images.is_empty(){return Err("画像つきの下書きがあるので、ここでは書き換えられません".into())}
+    if t.next_action!=seen{return Err(CHANGED.into())}
+    if t.next_action==body{return Ok(false)}
+    t.next_action=body.into();Ok(true)
+}
+pub fn save_draft(key:&str,body:&str,seen:&str)->Result<()>{
+    let id=own_task(key)?;
+    change(|app|{if draft_in(app,id,body,seen)?{app.save()?}Ok(())})
 }
 fn push_task(app:&mut App,project:&str,title:&str,note:&str,parent:Option<&str>)->Result<String>{
     if !app.projects.iter().any(|p|p==project) || title.trim().is_empty(){return Err("プロジェクトとタスク名を選択してください".into())}
@@ -218,5 +299,59 @@ mod tests {
         assert!(push_task(&mut app,"p","x","",Some("old-3")).unwrap_err().contains("旧版の形"));
         assert!(push_task(&mut app,"p","   ","",None).is_err()&&push_task(&mut app,"z","x","",None).is_err());
         assert_eq!(app.tasks.len(),before);
+    }
+    #[test]
+    fn edits_keep_the_shapes_and_refuse_stale_screens() {
+        let t=Task{project:"p".into(),title:"古い名前".into(),due:"2026-12-20".into(),..Default::default()};
+        let id=t.id;
+        let mut app=App{projects:vec!["p".into()],tasks:vec![t],..Default::default()};
+        // 名前：前後の空白を除く・空と改行は断る・画面が見ていた値とちがえば断る・同じなら保存しない
+        assert_eq!(edit_in(&mut app,id,"title","  新しい名前 ","古い名前"),Ok(true));
+        assert_eq!(app.tasks[0].title,"新しい名前");
+        assert_eq!(edit_in(&mut app,id,"title","新しい名前","新しい名前"),Ok(false));
+        assert_eq!(edit_in(&mut app,id,"title","別の名前","古い名前").unwrap_err(),CHANGED);
+        assert!(edit_in(&mut app,id,"title","  ","新しい名前").unwrap_err().contains("タスク名を入れて"));
+        assert!(edit_in(&mut app,id,"title","一行目\n二行目","新しい名前").unwrap_err().contains("1行"));
+        // 期限：YYYY-MM-DD だけ。空は期限なし
+        assert_eq!(edit_in(&mut app,id,"due","2027-01-09","2026-12-20"),Ok(true));
+        for bad in ["2027/01/09","2027-1-9","2027-02-30","あした"]{assert!(edit_in(&mut app,id,"due",bad,"2027-01-09").unwrap_err().contains("YYYY-MM-DD"),"{bad}")}
+        assert_eq!(edit_in(&mut app,id,"due","","2027-01-09"),Ok(true));
+        assert_eq!(app.tasks[0].due,"");
+        // 完了条件：240文字以内の1行
+        assert_eq!(edit_in(&mut app,id,"condition",&"あ".repeat(240),""),Ok(true));
+        assert!(edit_in(&mut app,id,"condition",&"あ".repeat(241),&"あ".repeat(240)).unwrap_err().contains("240文字"));
+        assert!(edit_in(&mut app,id,"condition","a\nb",&"あ".repeat(240)).is_err());
+        assert!(edit_in(&mut app,id,"status","1","0").unwrap_err().contains("項目"));
+        assert_eq!(app.tasks[0].title,"新しい名前");
+    }
+    #[test]
+    fn pins_stop_at_the_limit_and_drafts_stay_unsent() {
+        let mut tasks:Vec<Task>=(0..PIN_LIMIT).map(|n|Task{project:"p".into(),title:format!("ピン{n}"),pinned:true,..Default::default()}).collect();
+        tasks.push(Task{project:"p".into(),title:"まだ".into(),..Default::default()});
+        let (first,last)=(tasks[0].id,tasks[PIN_LIMIT].id);
+        let mut app=App{projects:vec!["p".into()],tasks,..Default::default()};
+        assert!(pin_in(&mut app,last,true,false).unwrap_err().contains("7件まで"));
+        assert_eq!(pin_in(&mut app,last,true,true).unwrap_err(),CHANGED);
+        // 外すのはいつでもできる。完了したタスクのピンは数えない
+        assert_eq!(pin_in(&mut app,first,false,true),Ok(true));
+        assert_eq!(pin_in(&mut app,last,true,false),Ok(true));
+        app.tasks[1].status=3;
+        assert_eq!(pin_in(&mut app,first,true,false),Ok(true));
+        // 登録のときのピンも同じ上限。断ったら1件も増えない
+        let before=app.tasks.len();
+        assert!(push_with(&mut app,"p","足す","",None,Some(("","",true))).unwrap_err().contains("7件まで"));
+        assert!(push_with(&mut app,"p","足す","",None,Some(("12/20","",false))).unwrap_err().contains("YYYY-MM-DD"));
+        assert_eq!(app.tasks.len(),before);
+        let key=push_with(&mut app,"p","足す","",None,Some((" 2026-12-20 "," 動くこと ",false))).unwrap();
+        let made=app.tasks.iter().find(|t|t.id.to_string()==key).unwrap();
+        assert_eq!((made.due.as_str(),made.completion_condition.as_str(),made.pinned),("2026-12-20","動くこと",false));
+        // 下書き：送っていないタスクだけ。画面が見ていた下書きとちがえば断る
+        assert_eq!(draft_in(&mut app,last,"直した文",""),Ok(true));
+        assert_eq!(draft_in(&mut app,last,"直した文","直した文"),Ok(false));
+        assert_eq!(draft_in(&mut app,last,"上書き","").unwrap_err(),CHANGED);
+        let i=app.task_row(last).unwrap();
+        app.tasks[i].submitted_action_run="20261214-090000".into();
+        assert!(draft_in(&mut app,last,"x","直した文").unwrap_err().contains("送ったあと"));
+        assert_eq!(app.tasks[i].next_action,"直した文");
     }
 }

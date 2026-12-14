@@ -9,6 +9,7 @@ import {runPanel} from './run-panel.js';
 import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
 import {quick,openQuick,quickBox} from './quick-add.js';
+import {editHead,focusEdit,rowMarks} from './task-edit.js';
 import glyphs from './icons.json';
 const invoke = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
 const phases = ['計画', '実行', 'チェック', '改善'];
@@ -361,7 +362,12 @@ function drawDetail(){
 
  const host=document.querySelector('#detail');if(!host)return;const crumbs=host.querySelector('.crumbs');host.replaceChildren();if(crumbs)host.append(crumbs);
  if(!current){emptyResults(host);return}
- const t=current,head=doc('div','heading');head.append(doc('h2','',taskName(t)));
+ // 名前・期限・完了条件・ピンは、見出しでその場で直す（task-edit.js）
+ const t=current,head=doc('div','heading');
+ const facts=editHead({t,doc,btn,invoke,taskName,old:t.key.startsWith('old-'),oldNote:oldTaskNote,redraw:drawDetail,
+  saved:async(text,what)=>{await refresh();msg(text);document.querySelector('#detail [data-edit="'+what+'"]')?.focus()},
+  failed:async text=>{await refresh();msg(text)}});
+ head.append(facts.title);
  const actions=doc('div','actions');
  // 状態はその場で選ぶ（確かめの画面は出さない）。削除は […] の中
  const pick=selector('タスクの状態',states.map((v,i)=>[String(i),v]),String(t.state),v=>changeState(t,Number(v)));pick.classList.add('state-pick');
@@ -370,7 +376,7 @@ function drawDetail(){
  actions.append(pick,more);
  const expand=btn(detailFocus?'一覧に戻る':'詳細を広げる',()=>{detailFocus=!detailFocus;render()},detailFocus?'back':'paneLeft');
  expand.setAttribute('aria-pressed',String(detailFocus));actions.append(expand);
- const files=btn('関連モジュール',()=>showModules(t),'document');expand.replaceChildren(icon(detailFocus?'back':'paneLeft'));actions.append(files);head.append(actions);host.append(head);
+ const files=btn('関連モジュール',()=>showModules(t),'document');expand.replaceChildren(icon(detailFocus?'back':'paneLeft'));actions.append(files);head.append(actions,facts.facts);host.append(head);focusEdit(head);
  const body=doc('div','details '+orientation),diagram=doc('section','card diagram'),reader=doc('details','card reader inspector');
  reader.open=inspectorOpen;reader.ontoggle=()=>{if(reader.isConnected)inspectorOpen=reader.open};
  const disclosure=doc('summary','inspector-title');disclosure.append(icon('document'),doc('strong','',({request:'依頼本文',progress:'作業の途中経過',quality:'成果の確認',answer:'この依頼の結果'})[runTab]));reader.append(disclosure);
@@ -653,6 +659,7 @@ function taskRows(rows){
   b.setAttribute('aria-pressed',current?.key===t.key);
   const state=stateFilter===2?(reasons.get(t.key)||'内容を確認'):states[t.state]||'状態不明';
   const statusIcon=icon(['pending','working','review','done'][t.state]||'tasks');const stateMark=doc('span','task-state-icon state-'+t.state);stateMark.title=state;stateMark.append(statusIcon);b.setAttribute('aria-label',taskName(t));b.replaceChildren(stateMark,doc('span','list-name',listCaption(taskName(t))));b.title=taskName(t)+' · '+state+'（右クリックで状態・親・削除）';
+  const marks=rowMarks(t,doc);if(marks)b.append(marks);
   if(all.length)b.append(doc('small','muted','子タスク完了 '+all.filter(child=>child.state===3).length+' / '+all.length));
   const item=doc('div','task-item');row.append(b);item.append(row);group.append(item);
   if(!branch.length)return;
