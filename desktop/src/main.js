@@ -876,7 +876,10 @@ function render(){
    const b=btn(title,()=>id==='modules'?showModules():navigate(id),k,mode===id?'active':'',true);b.setAttribute('aria-current',mode===id?'page':'false');header.append(b);
  }
  
- for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan','ai'].includes(item[0]))){const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');if(route==='ai')b.dataset.ai='';header.append(b)}
+ for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan','ai'].includes(item[0]))){
+  // 同梱の 3D CAD「KATACHI」のショートカット（@ai の上）。画面を切り替えず、KATACHI を別の窓で起動する。
+  if(route==='ai')header.append(btn('KATACHI（3D CAD）を開く',()=>invoke('open_cad').then(()=>msg('KATACHI（3D CAD）を開きました'),e=>msg(String(e))),'cad','',true));
+  const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');if(route==='ai')b.dataset.ai='';header.append(b)}
  const reload=btn('更新',()=>refresh(),'retry','',true);reload.classList.add('reload');header.append(reload);app.append(header);
  if(mode.startsWith('tool/')){const host=doc('main','tools feature-page');app.append(host);mountTool(mode.slice(5),host)}
  else if(mode==='modules'){app.append(modulePage({space,view:moduleView,doc,btn,icon,selector,invoke,projName,taskName,markdown,openTask:t=>openRecord(t,'','request')}))}
