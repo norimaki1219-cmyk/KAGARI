@@ -120,6 +120,18 @@ export function composer(task,invoke,onSent,onAsk){
  which.onchange=()=>{draft.model=which.value;levels();picked()};
  level.onchange=()=>{draft.effort=level.value;picked()};
  hint.querySelector('button').onclick=()=>{adopt();draft.picked=false;save().catch(e=>say(String(e)))};
+ // まだ送っていないタスクは、依頼本文（下書き）の文を台帳に保存できる（AI には送らない。画像はこの欄に残るだけ）。
+ // seen は画面が見ていた下書き：ほかの所で書き換わっていたら処理の側が断る。
+ if(!task.submitted&&!task.key.startsWith('old-')){
+  const keep=document.createElement('button');keep.type='button';keep.className='keep-draft';keep.textContent='下書きを保存';keep.title='この欄の文を、タスクの依頼本文（下書き）として保存します。AI には送りません';
+  keep.onclick=async()=>{
+   if(!draft||draft.token||submitting||keep.disabled)return;
+   keep.disabled=true;
+   try{await invoke('save_draft',{key:task.key,body:input.value,seen:task.note||''});task.note=input.value;say('下書きを保存しました（文だけ。AI には送っていません）')}
+   catch(e){say(String(e))}finally{keep.disabled=false}
+  };
+  send.after(keep);
+ }
  send.onclick=submit;paint();
  // まだ送っていないタスクは、保存してある下書き（依頼本文）を入れておく。直して送れる（送るまでは何も起きない）。
  const unsent=!task.submitted&&!!task.note;

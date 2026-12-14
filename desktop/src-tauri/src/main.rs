@@ -258,6 +258,20 @@ fn move_task(child:String,parent:Option<String>,expected:String)->Result<(),Stri
 fn set_task_state(key:String,state:usize,expected:usize)->Result<(),String>{
     kagari_core::desktop_ops::set_status(&key,state,expected)
 }
+// タスクの編集（名前・期限・完了条件）。field は title・due・condition。expected は画面が見ていた値で、ちがえば断る。
+#[tauri::command]
+fn edit_task(key:String,field:String,value:String,expected:String)->Result<(),String>{
+    kagari_core::desktop_ops::edit_task(&key,&field,&value,&expected)
+}
+#[tauri::command]
+fn pin_task(key:String,pinned:bool,expected:bool)->Result<(),String>{
+    kagari_core::desktop_ops::set_pin(&key,pinned,expected)
+}
+// まだ送っていない依頼本文（下書き）を保存する。AI には送らない。seen は画面が見ていた下書き。
+#[tauri::command]
+fn save_draft(key:String,body:String,seen:String)->Result<(),String>{
+    kagari_core::desktop_ops::save_draft(&key,&body,&seen)
+}
 // タスクを削除する（台帳の行だけ。会話の履歴のフォルダーは残す）。@ai のスレッドとの結びも外す。
 // 結びの記録が読めないときは、消してから結びが残らないように、先に断る。
 #[tauri::command]
@@ -608,7 +622,7 @@ fn main() {
         }))
         .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release()}})
         .invoke_handler(tauri::generate_handler![
-            workspace,move_task,set_task_state,delete_task,
+            workspace,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,
             week_plan,
             kpi_records,
             submit_reply,
