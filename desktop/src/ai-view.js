@@ -165,9 +165,10 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
 // 発言の読み・写しはタスクの保存データにも AI への依頼文にも入れない。書きかけはタスクごとに覚えておく（詳細を描き直しても消えない）。
 const asks=new Map();let askPlaces=null,askError='',askLoading=null;
 const tagOf=s=>!s||s.startsWith('#')?s:'# '+s;
-const askState=(key,title)=>{let st=asks.get(key);if(!st){st={open:false,place:'',to:'',want:'',note:'',title:title.trim().slice(0,100),text:'',auto:'',checked:null};asks.set(key,st)}return st};
+const askState=(key,title)=>{let st=asks.get(key);if(!st){st={open:false,place:'',to:'',want:'',note:'',memo:'',rest:0,force:false,title:title.trim().slice(0,100),text:'',auto:'',checked:null};asks.set(key,st)}return st};
 // 返信の欄で依頼先に Dots・Duet・Muse を選んで押したとき：その相手を宛先にして「@ai で依頼する」を開く（次に詳細を描いたときに効く）。
-export function askFor(key,title,to){const st=askState(key,title);st.open=true;st.want=to;st.note=''}
+// 返信の欄の文（memo）は、写しの「〜について」に添える（写しは作り直す。送るのは、読みを確かめたあと）。画面の中だけで覚え、保存しない。
+export function askFor(key,title,to,memo=''){const st=askState(key,title);st.open=true;st.want=to;st.note='';st.memo=memo.trim()?memo:'';st.rest=0;st.force=true}
 export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
  const st=askState(task.key,title);
  const fold=doc('details','map-fold ai-ask'),body=doc('div','ai-ask-body');
@@ -181,7 +182,8 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
  async function choose(place,to){
   const p=writable().find(x=>x.code===place);
   st.place=p?place:'';st.to=p?.agents.includes(to)?to:(p?.agents[0]||'');
-  if(st.to){const made=await invoke('ai_template',{to:st.to,title});if(!st.text||st.text===st.auto){st.text=made;st.checked=null}st.auto=made}
+  if(st.to){const made=await invoke('ai_template',{to:st.to,title,note:st.memo});st.rest=st.memo?await invoke('ai_note_rest',{note:st.memo}):0;if(st.force||!st.text||st.text===st.auto){st.text=made;st.checked=null}st.auto=made}
+  st.force=false;
   if(fold.isConnected)paint();
  }
  const pick=(place,to)=>choose(place,to).catch(e=>msg(String(e)));
@@ -195,9 +197,11 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
   if(st.want){
    const want=st.want,home=[places.find(p=>p.code===st.place),...places].find(p=>p?.agents.includes(want));st.want='';
    if(!home)st.note='@'+want+' が読める、書ける場所がありません。ブラウザの @ai で確かめてください';
-   else if(st.place!==home.code||st.to!==want){body.append(doc('p','muted','準備中…'));pick(home.code,want);return}
+   else if(st.force||st.place!==home.code||st.to!==want){body.append(doc('p','muted','準備中…'));pick(home.code,want);return}
   }
   if(st.note)body.append(doc('p','ai-error',st.note));
+  if(st.memo)body.append(doc('p','muted ai-memo','返信の欄の文を、写しの「〜について」に添えました（改行は空白にし、160文字ごとに分けています）。'));
+  if(st.rest)body.append(doc('p','ai-error ai-memo-rest','返信の欄の文の終わりの '+st.rest+' 文字は入りきりませんでした（160文字を6つまで）。文を短くするか、写しを直してください'));
   const now=places.find(p=>p.code===st.place);
   if(!now){body.append(doc('p','muted','準備中…'));pick(places[0].code,st.to);return}
   // 送ったあとは写しを空に戻してある。場所と宛先は覚えたまま、最初の型を作り直す（作れたら auto が入るので、繰り返さない）
@@ -230,7 +234,7 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
    run('この読みで送る',async()=>{
     const {text,d}=st.checked;
     const sent=await invoke('ai_ask',{task:task.key,place:st.place,title:st.title,text,reading:d.reading});
-    Object.assign(st,{open:false,text:'',auto:'',checked:null,note:'',title:title.trim().slice(0,100)});
+    Object.assign(st,{open:false,text:'',auto:'',checked:null,note:'',memo:'',rest:0,force:false,title:title.trim().slice(0,100)});
     onSent(sent);
     msg('送りました（新しいスレッド '+(sent.thread?.thread||'？')+' の #'+sent.n+'）'+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.linkError?'　'+sent.linkError:''));
    },'send','primary'));

@@ -307,11 +307,42 @@ pub fn quoted(title: &str) -> String {
     if joined.is_empty() { "（題なし）".into() } else { joined }
 }
 /// 写しの最初の型：「〈宛先〉への依頼：〈タスクの題〉を終える」。宛先は AGENTS の名前だけ。
-pub fn ask_template(to: &str, title: &str) -> Result<String, String> {
+/// 添える文（返信の欄の文）があれば「〜について」（on:）に入れる。1つなら on:th"…"、2〜6つなら on:(and(th"…"; th"…"))。
+pub fn ask_template(to: &str, title: &str, note: &str) -> Result<String, String> {
     if !AGENTS.iter().any(|(_, name)| *name == to) {
         return Err("宛先を選んでください".into());
     }
-    Ok(format!("req @{to} (ac.halt+fit th:th\"{}\")", quoted(title)))
+    let (parts, _) = note_parts(note);
+    let on = match parts.len() {
+        0 => String::new(),
+        1 => format!(" on:th\"{}\"", parts[0]),
+        _ => format!(" on:(and({}))", parts.iter().map(|p| format!("th\"{p}\"")).collect::<Vec<_>>().join("; ")),
+    };
+    Ok(format!("req @{to} (ac.halt+fit th:th\"{}\"{on})", quoted(title)))
+}
+/// 添える文を th"…" に入れられる形に分ける：" は ”、改行・制御文字は空白、続く空白は1つ。1つ 160文字まで・6つまで（@ai の決まり）。
+/// 切れ目は、後ろ半分に「。！？」か空白があればその後ろ。返すのは（分けた文、入りきらなかった文字数）。
+pub fn note_parts(note: &str) -> (Vec<String>, usize) {
+    const PART: usize = 160;
+    const PARTS: usize = 6;
+    let cleaned: String = note.chars().map(|c| if c == '"' { '”' } else if c.is_control() { ' ' } else { c }).collect();
+    let mut rest: Vec<char> = cleaned.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
+    let mut parts = Vec::new();
+    while !rest.is_empty() && parts.len() < PARTS {
+        let cut = if rest.len() <= PART {
+            rest.len()
+        } else {
+            (PART / 2..PART).rev().find(|&i| matches!(rest[i], '。' | '！' | '？' | ' ')).map_or(PART, |i| i + 1)
+        };
+        let part: String = rest.drain(..cut).collect::<String>().trim().to_string();
+        while rest.first() == Some(&' ') {
+            rest.remove(0);
+        }
+        if !part.is_empty() {
+            parts.push(part);
+        }
+    }
+    (parts, rest.len())
 }
 /// 前の発言を指す ^n（引用の中は数えない）。新しいスレッドには前の発言がないので送らない
 /// （@ai はスレッドを作ってから ^n を確かめるため、送ると空のスレッドだけが残る）。
@@ -446,8 +477,13 @@ pub async fn ai_post(window: tauri::WebviewWindow, thread: String, text: String,
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub fn ai_template(to: String, title: String) -> Result<String, String> {
-    ask_template(&to, &title)
+pub fn ai_template(to: String, title: String, note: Option<String>) -> Result<String, String> {
+    ask_template(&to, &title, note.as_deref().unwrap_or(""))
+}
+/// 添える文のうち、写しに入りきらなかった文字数（0 ならすべて入った）。
+#[tauri::command]
+pub fn ai_note_rest(note: String) -> usize {
+    note_parts(&note).1
 }
 /// タスクから新しいスレッドで依頼する。守りは ai_post と同じ（送る直前に検査をやり直し、見せた読みと同じときだけ送る）。
 /// 結べないタスク（番号なし・結びが20・記録が読めない）なら送らない。送れたら、できたスレッドをそのタスクに結ぶ（番号・場所・題だけ）。
@@ -574,7 +610,7 @@ pub fn ai_unlink(window: tauri::WebviewWindow, task: String, thread: String) -> 
 }
 #[cfg(test)]
 mod tests {
-    use super::{address, ask_template, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, linked, new_thread_body, path_of, points_back, posted_thread, quoted, refusal, thread_title, unlinked, AiLink, AiLinks, AiNote, AiTask};
+    use super::{address, ask_template, note_parts, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, linked, new_thread_body, path_of, points_back, posted_thread, quoted, refusal, thread_title, unlinked, AiLink, AiLinks, AiNote, AiTask};
     #[test]
     fn asks_in_a_new_thread_with_place_title_and_copy_only() {
         let body: serde_json::Value = serde_json::from_str(&new_thread_body("os", "  KAGARI の見積もり  ", "req @Claude (ac.eye)").unwrap()).unwrap();
@@ -593,14 +629,30 @@ mod tests {
         assert_eq!(thread_title(&"題".repeat(100)).unwrap().chars().count(), 100);
     }
     #[test]
+    fn template_carries_the_note_in_parts() {
+        assert_eq!(ask_template("Dots", "題", "一行目\n二行目の \"文\"").unwrap(), r#"req @Dots (ac.halt+fit th:th"題" on:th"一行目 二行目の ”文”")"#);
+        // 160文字を超えたら分ける。後ろ半分に「。」があればその後ろで切る
+        let long = format!("{}。{}", "あ".repeat(99), "い".repeat(100));
+        let (parts, rest) = note_parts(&long);
+        assert_eq!((parts.len(), rest), (2, 0));
+        assert_eq!(parts[0].chars().count(), 100);
+        assert_eq!(ask_template("Muse", "題", &long).unwrap(), format!(r#"req @Muse (ac.halt+fit th:th"題" on:(and(th"{}"; th"{}")))"#, parts[0], parts[1]));
+        // 切れ目がなければ 160文字ちょうどで切る。6つまで。入りきらない分は文字数で返す
+        let (parts, rest) = note_parts(&"う".repeat(1000));
+        assert_eq!((parts.len(), rest), (6, 40));
+        assert!(parts.iter().all(|p| p.chars().count() == 160));
+        assert!(ask_template("Duet", &"題".repeat(200), &"う".repeat(1000)).unwrap().chars().count() < 1990, "写しの上限 2000 文字に収まる");
+        assert_eq!(note_parts("  \n\t "), (vec![], 0));
+    }
+    #[test]
     fn template_quotes_the_task_title_safely() {
-        assert_eq!(ask_template("Claude", "見積もりを出す").unwrap(), r#"req @Claude (ac.halt+fit th:th"見積もりを出す")"#);
-        assert_eq!(ask_template("Duet", "「A\"B」を\t直す\n 明日").unwrap(), r#"req @Duet (ac.halt+fit th:th"「A”B」を 直す 明日")"#);
+        assert_eq!(ask_template("Claude", "見積もりを出す", "").unwrap(), r#"req @Claude (ac.halt+fit th:th"見積もりを出す")"#);
+        assert_eq!(ask_template("Duet", "「A\"B」を\t直す\n 明日", " \n ").unwrap(), r#"req @Duet (ac.halt+fit th:th"「A”B」を 直す 明日")"#);
         assert_eq!(quoted(&"あ".repeat(170)).chars().count(), 160);
         assert_eq!(quoted(" \n\" "), "”");
         assert_eq!(quoted("  \n "), "（題なし）");
         for to in ["", "Owner", "Codex", "Claude)", "@Claude"] {
-            assert!(ask_template(to, "x").is_err(), "{to}");
+            assert!(ask_template(to, "x", "").is_err(), "{to}");
         }
     }
     #[test]
