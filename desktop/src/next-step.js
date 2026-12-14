@@ -18,10 +18,12 @@ export function sentences(text){
 
 // 状態と回答から、案内の1行・抜き出した文・いちばんに押すボタンを返す
 // primary：'latest'（最新の会話を開く）・'refresh'（経過を更新）・'reply'（返信を書く）・'check'（成果をチェックする）・'done'（完了にする）・''
-export function nextStep({reply='',waiting=false,interrupted=false,verdict='',done=false,latest=true,max=3}={}){
+export function nextStep({reply='',waiting=false,running=false,stopped=false,interrupted=false,verdict='',done=false,latest=true,max=3}={}){
  const none={asks:[],pending:[],more:0};
  if(!latest)return {...none,lead:'これは前の会話です。次にすることは、いちばん新しい会話で確かめます。',primary:'latest'};
  if(interrupted)return {...none,lead:'AI の作業が途中で止まりました。上の理由を確かめて、続きを返信で頼みます（利用上限のときは、時間をおいてから）。',primary:'reply'};
+ if(waiting&&stopped)return {...none,lead:'回答を受け取る前に、AI の実行が止まりました。同じ依頼を、返信でもう一度送ります。',primary:'reply'};
+ if(waiting&&running)return {...none,lead:'AI が作業中です。終わると、ここに結果と次にすることが出ます（自動で読み直します）。',primary:''};
  if(waiting)return {...none,lead:'AI の回答がまだ届いていません。作業が終わると、ここに結果と次にすることが出ます。',primary:'refresh'};
  const all=sentences(reply),askAll=all.filter(v=>ASK.test(v)),pendingAll=all.filter(v=>!ASK.test(v)&&PENDING.test(v));
  // 問いは回答の終わりに近いものを、済んでいないことは先に書かれたものを残す

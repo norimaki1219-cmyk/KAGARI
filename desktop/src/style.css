@@ -250,3 +250,9 @@ body.pane-sizing{cursor:col-resize;user-select:none}
 .next-step{margin:12px 0;padding:14px 18px;border:1px solid #c9d6e8;border-radius:5px;background:#fff}.next-step h3{margin:0 0 4px;border:0;font-size:14px;color:#365376}.next-lead{margin:0 0 8px;font-weight:650;overflow-wrap:anywhere}
 .next-step h4{margin:10px 0 2px;font-size:13px;color:#4a5c70}.next-lines{margin:0 0 6px;padding-left:20px}.next-lines li{margin:3px 0;overflow-wrap:anywhere}.next-step .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .full-reply{margin:12px 0}.full-reply summary{cursor:pointer;font-size:13px}
+/* いちばん新しい依頼の様子（L20）：一覧の行の札・見出しの数。色だけで区別しない（印と文字の両方） */
+.run-badge{grid-column:2;justify-self:start;padding:0 7px;border:1px solid #b9c4d3;border-radius:9px;font-size:11px;line-height:17px;white-space:nowrap;color:#33475f;background:#fff}
+.run-badge.run-running{border-color:#2f6fb5;color:#1f4f86;background:#eaf2fc}.run-badge.run-stopped,.run-badge.run-error,.run-badge.run-limit{border-color:#b4552d;color:#8a3a17;background:#fdf1ea}
+.queue-task .run-badge{grid-column:1}
+.run-counts{display:flex;flex-wrap:wrap;gap:4px;margin:0 6px 8px}.run-counts[hidden]{display:none}.run-counts .run-count{width:auto;min-height:24px;padding:1px 8px;font-size:12px}.run-counts .run-count[aria-pressed=true]{background:#374559;color:#fff;border-color:#374559}
+.technical-log.live .live-log{max-height:30vh}

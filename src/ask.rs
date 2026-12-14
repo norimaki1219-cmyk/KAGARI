@@ -586,6 +586,71 @@ pub(super) fn recorded_id(run:&Path)->Option<String>{
 pub(super) fn request_running(task: &Task) -> bool {
     selected_run(task).is_some_and(|(_, _, live)| live)
 }
+// ── 新版の画面向け：タスクのいちばん新しい依頼の様子（読むだけ。台帳も履歴も書き換えない） ──
+// keys はタスクに付いた履歴のフォルダー名（選んでいるセッション＋ほかのセッション）。選び方は selected_run と同じ：
+// 実行中の回があればそれ、なければいちばん新しい回。
+// 戻り値は（回＝「フォルダー/回」, 様子, 始まった時刻, 最後の記録の時刻）。時刻は 1970 年からのミリ秒。
+// 様子：running（実行中）・stopped（回答もエラーもないのに実行のプロセスがいない）・answered（回答あり）・error・limit（利用上限）
+const GLANCE_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) fn run_glance(keys: &[String]) -> Option<(String, &'static str, u64, u64)> {
+    run_glance_at(&base().ok()?, keys, SystemTime::now())
+}
+fn limit_reply(text: &str) -> bool {
+    // 新版の画面の見分け（outcome）と同じ：回答の頭が利用上限の文面
+    let head = text.trim_start().lines().next().unwrap_or("").to_lowercase();
+    let hit = head.strip_prefix("you").and_then(|rest| {
+        let mut chars = rest.chars();
+        chars.next()?;
+        chars.as_str().strip_prefix("ve hit your ")
+    });
+    hit.is_some_and(|rest| rest.contains("limit")) || head.starts_with("usage limit reached") || head.starts_with("rate limit exceeded")
+}
+fn limit_error(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    ["5-hour limit","usage limit","usage_limit_reached","insufficient_quota","quota exceeded","weekly limit"].iter().any(|s| lower.contains(s))
+}
+fn run_glance_at(root: &Path, keys: &[String], now: SystemTime) -> Option<(String, &'static str, u64, u64)> {
+    let mut pick: Option<(&String, PathBuf, bool)> = None;
+    for key in keys.iter().filter(|k| !k.is_empty()) {
+        let mut runs = recent(&root.join(key));
+        if let Some(dir) = runs.iter().rev().find(|dir| running(dir)) {
+            pick = Some((key, dir.clone(), true));
+            break;
+        }
+        if let Some(dir) = runs.pop() {
+            if pick.as_ref().is_none_or(|(_, previous, _)| dir.file_name() > previous.file_name()) {
+                pick = Some((key, dir, false));
+            }
+        }
+    }
+    let (key, dir, live) = pick?;
+    let millis = |t: SystemTime| t.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let start = fs::metadata(dir.join("meta.txt")).and_then(|m| m.modified()).ok();
+    let head = |path: PathBuf| {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        if let Ok(file) = fs::File::open(path) { let _ = file.take(4096).read_to_end(&mut bytes); }
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    let reply = message_path(&dir, "reply");
+    let kind = if live {
+        "running"
+    } else if reply.is_file() {
+        if limit_reply(&head(reply)) { "limit" } else { "answered" }
+    } else if dir.join("error.txt").is_file() {
+        if limit_error(&head(dir.join("error.txt"))) { "limit" } else { "error" }
+    } else if !dir.join("worker.id").exists() && start.is_some_and(|t| now.duration_since(t).map_or(true, |d| d < GLANCE_GRACE)) {
+        // 始まった直後は、実行のプロセスの印（worker.id）がまだ無い。しばらくは実行中として扱う
+        "running"
+    } else {
+        "stopped"
+    };
+    let last = fs::read_dir(&dir).ok()?.flatten()
+        .filter_map(|e| e.metadata().ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok()))
+        .max().or(start);
+    let name = dir.file_name()?.to_string_lossy().into_owned();
+    Some((format!("{key}/{name}"), kind, start.map(millis).unwrap_or(0), last.map(millis).unwrap_or(0)))
+}
 pub(super) fn active_session(task: &Task) -> Option<usize> {
     let (session, _, live) = selected_run(task)?;
     live.then_some(session).flatten()
@@ -1623,6 +1688,55 @@ mod image_tests {
         assert_eq!(company_read_root(Path::new(r"\\?\D:\.company\eda")), Some(r"D:\.company".into()));
         assert_eq!(company_read_root(Path::new(r"\\?\UNC\server\share\.company\eda\docs")), Some(r"\\server\share\.company".into()));
         assert_eq!(company_read_root(Path::new(r"D:\other\eda")), None);
+    }
+
+    // 新版の画面の札：いちばん新しい依頼の様子（実行中・止まった・回答あり・エラー・上限）
+    #[test]
+    fn run_glance_tells_running_stopped_answered_error_and_limit() {
+        let root = unique_dir(&std::env::temp_dir()).unwrap();
+        let run = |key: &str, name: &str| {
+            let dir = root.join(key).join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("meta.txt"), "Codex").unwrap();
+            dir
+        };
+        let keys = |list: &[&str]| list.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        let now = SystemTime::now();
+        let glance = |list: &[&str], at: SystemTime| run_glance_at(&root, &keys(list), at).map(|(run, kind, _, _)| (run, kind));
+        let (pid, created) = (std::process::id(), process_creation(std::process::id()).unwrap());
+        // 履歴がなければ札なし
+        assert_eq!(glance(&["none"], now), None);
+        assert_eq!(glance(&[""], now), None);
+        // 始まった直後（印がまだ無い）は実行中、待ち時間を過ぎたら止まった
+        let fresh = run("a", "100-1");
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "running")));
+        assert_eq!(glance(&["a"], now + GLANCE_GRACE + std::time::Duration::from_secs(5)), Some(("a/100-1".into(), "stopped")));
+        // 生きているプロセスの印があれば実行中、印のプロセスがもう無ければ（待ち時間の中でも）止まった
+        fs::write(fresh.join("worker.id"), format!("{pid} {created}")).unwrap();
+        assert_eq!(glance(&["a"], now + GLANCE_GRACE * 4), Some(("a/100-1".into(), "running")));
+        fs::write(fresh.join("worker.id"), format!("{pid} {}", created + 1)).unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "stopped")));
+        // 回答・エラー・利用上限
+        fs::write(fresh.join("reply.md"), "done").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "answered")));
+        fs::write(fresh.join("reply.md"), "You've hit your 5-hour limit · resets 4pm").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "limit")));
+        fs::remove_file(fresh.join("reply.md")).unwrap();
+        fs::write(fresh.join("error.txt"), "invalid model").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "error")));
+        fs::write(fresh.join("error.txt"), "usage_limit_reached").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "limit")));
+        // セッションをまたいで、いちばん新しい回を見る。実行中の回があれば、古くてもそれ
+        let newer = run("b", "200-1");
+        fs::write(newer.join("reply.md"), "done").unwrap();
+        assert_eq!(glance(&["a", "b"], now), Some(("b/200-1".into(), "answered")));
+        fs::remove_file(fresh.join("error.txt")).unwrap();
+        fs::write(fresh.join("worker.id"), format!("{pid} {created}")).unwrap();
+        assert_eq!(glance(&["b", "a"], now), Some(("a/100-1".into(), "running")));
+        // 時刻：始まり＝meta.txt、最後の記録＝回のフォルダーでいちばん新しいファイル
+        let (_, _, started, last) = run_glance_at(&root, &keys(&["b"]), now).unwrap();
+        assert!(started > 0 && last >= started);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
