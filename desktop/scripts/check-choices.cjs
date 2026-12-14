@@ -78,10 +78,30 @@ const askReady=to=>until("(()=>{const f=document.querySelector('#detail .ai-ask'
 await open('アイコンを描く');await hintIs('推奨：Dots · @ai に依頼（デザイン・素材の仕事）');
 assert.equal((await values())[0],'Dots');assert.deepEqual(await hiddenPicks(),[false,true,true]);
 assert.equal(await sendLabel(),'@ai で依頼する');
-assert.match(await text('.composer small'),/この欄の文は送りません/);
+assert.match(await text('.composer small'),/この欄の文は依頼の写しに添えます/);
 await pressSend();await askReady('Dots');
 assert.equal(await ev("document.querySelector('#detail .ai-ask select[aria-label=\"依頼する場所\"]').value"),'design');
-assert.match(await ev("document.querySelector('#detail .ai-ask textarea').value"),/^req @Dots /);
+const copy=()=>ev("document.querySelector('#detail .ai-ask textarea').value");
+// まだ送っていないタスクは、返信の欄にタスクのメモが入っている。それが添えられる
+assert.equal(await copy(),'req @Dots (ac.halt+fit th:th"アイコンを描く" on:th"アプリのアイコンとロゴの素材を作る")');
+// 返信の欄が空なら、今までの型のまま
+await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');
+await type('');await pick(0,'Dots');await pressSend();
+await until("document.querySelector('#detail .ai-ask textarea')?.value==='req @Dots (ac.halt+fit th:th\"アイコンを描く\")'",'空のときの型');
+assert.equal(await ev("!!document.querySelector('#detail .ai-ask .ai-memo')"),false);
+// 4c. 返信の欄の文は、写しの「〜について」に添える（改行は空白・" は ”）。写しを手で直していても、押し直したら作り直す
+await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');
+await ev("(()=>{const a=document.querySelector('#detail .ai-ask textarea');a.value='req @Dots (ac.eye)';a.dispatchEvent(new Event('input',{bubbles:true}))})()");
+await type('アイコンの色は青で\n線は "太め" に');await pick(0,'Dots');await pressSend();
+await until("document.querySelector('#detail .ai-ask textarea')?.value==='req @Dots (ac.halt+fit th:th\"アイコンを描く\" on:th\"アイコンの色は青で 線は ”太め” に\")'",'返信の欄の文を添えた写し');
+assert.match(await text('#detail .ai-ask .ai-memo'),/返信の欄の文を、写しの「〜について」に添えました/);
+assert.equal(await ev("!!document.querySelector('#detail .ai-ask .ai-memo-rest')"),false);
+// 長い文は 160文字ごとに分け、6つを超えた分は入りきらなかった文字数を伝える
+await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');
+await type('あ'.repeat(1000));await pick(0,'Dots');await pressSend();
+await until("document.querySelector('#detail .ai-ask .ai-memo-rest')?.textContent.includes('終わりの 40 文字は入りきりませんでした')",'入りきらない文字数');
+assert.equal((await copy()).split('th"'+'あ'.repeat(160)+'"').length-1,6);assert.match(await copy(),/ on:\(and\(th"/);
+await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');await type('');
 // 読める場所のない相手は、そう伝える（宛先は変えない）
 await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');await pick(0,'Duet');await pressSend();
 await until("document.querySelector('#detail .ai-ask .ai-error')?.textContent==='@Duet が読める、書ける場所がありません。ブラウザの @ai で確かめてください'",'読める場所がない');
