@@ -59,6 +59,8 @@ assert.deepEqual(await names(),['止まった作業']);
 assert.deepEqual(await counts(),[['実行中 1件','false'],['止まった 1件','true']]);
 await click('止まった 1件');
 await until("document.querySelectorAll('.task').length===6",'絞り込みを外す');
+// 詳細の読み込みが終わってから次を押す（「前の表示に戻る」は、押したときの姿を覚える）
+await until("document.querySelector('.execution-brief h3')?.textContent==='■ 止まった'",'絞り込みを外したあとの詳細');
 await click('実行中 1件');
 await until("document.querySelectorAll('.task').length===1",'実行中だけの一覧');
 assert.deepEqual(await names(),['実行中の作業']);
