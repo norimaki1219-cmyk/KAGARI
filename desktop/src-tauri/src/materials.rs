@@ -202,6 +202,19 @@ pub fn material_text(key: String, kind: String, label: String, candidate: Option
     let (status, body) = read_text(&path);
     Ok(serde_json::json!({ "status": status, "body": body, "path": shown(&path) }))
 }
+// 左の欄の「KATACHI（3D CAD）」：同梱の 3D CAD の画面を、ファイルを渡さずに起動する。
+#[tauri::command]
+pub fn open_cad(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    // 検証用：起動する代わりに、保存フォルダーへ開く先を書き出す。
+    if std::env::var_os("KAGARI_OPEN_FIXTURE").is_some() {
+        return fs::write(home()?.join("opened-file.txt"), "cad\t").map_err(|e| e.to_string());
+    }
+    let app = cad_app().ok_or("CAD の画面（katachi.exe）が見つかりません。KAGARI のフォルダーで build-katachi-desktop.ps1 を実行して組み立ててください")?;
+    Command::new(app).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
 // 「原本を開く」（既定のアプリ。文書・画像・表だけ）と「保存場所を開く」。
 #[tauri::command]
 pub fn material_open(window: tauri::WebviewWindow, key: String, kind: String, label: String, candidate: Option<String>, how: String) -> Result<(), String> {
