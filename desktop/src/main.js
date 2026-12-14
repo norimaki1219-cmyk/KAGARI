@@ -3,6 +3,7 @@ import {toolDialog} from './tool-dialog.js';
 import {aiLabel,askFold,askFor} from './ai-view.js';
 import {materialsFold} from './materials-view.js';
 import {projectTree,savedLayout,saveLayout} from './project-tree.js';
+import {paneSizer,savedWidth} from './pane-size.js';
 import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
@@ -31,6 +32,9 @@ let expandedTurns=null;
 let runTab='request', conversation=false, inspectorOpen=false;
 let stateFilter=-1,sessionFilter='*',detailFocus=false;
 let mode = 'work', phase = 0, query = '', project = '', orientation = 'stack', projectPane = true, listPane = true;
+// 左の欄の幅（px。null は初めの幅）。境界の区切りで変え、次の起動にも残す（pane-size.js）
+let projectWidth = null, listWidth = null;
+const keepLayout=()=>saveLayout({project,projectPane,listPane,orientation,projectWidth,listWidth});
 const doc = (tag, cls, value) => {const e=document.createElement(tag);if(cls)e.className=cls;if(value!=null)e.textContent=value;return e;};
 function icon(key){
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -859,7 +863,7 @@ function listCaption(value){
  return (inner?.[1]||value).trim().split(/\r?\n/).find(Boolean)?.replace(/^[-*]\s+/,'')||'依頼';
 }
 function render(){
- saveLayout({project,projectPane,listPane,orientation});
+ keepLayout();
 
  app.querySelector('.feature-page')?.dispatchEvent(new Event('close'));
  app.replaceChildren();const header=doc('header');header.append(doc('b','brand','KAGARI'));
@@ -880,7 +884,7 @@ function render(){
    const b=btn(label,action,k,'',true);b.setAttribute('aria-pressed',pressed);layout.append(b);
   }header.insertBefore(layout,reload);
   const main=doc('main','workspace');app.append(main);
-  if(projectPane&&!detailFocus)main.append(projectTree({projects:space.projects,selected:project,doc,btn,icon,onAdd:addProject,onSelect:p=>{remember();project=p;stateFilter=-1;query='';reconcile()}}));
+  if(projectPane&&!detailFocus){const tree=projectTree({projects:space.projects,selected:project,doc,btn,icon,onAdd:addProject,onSelect:p=>{remember();project=p;stateFilter=-1;query='';reconcile()}});main.append(tree,paneSizer({doc,pane:tree,label:'プロジェクト一覧の幅',min:100,width:projectWidth,onChange:v=>{projectWidth=v;keepLayout()}}))}
   if(listPane&&!detailFocus){
    const list=doc('section','tasklist');const filter=doc('input');filter.type='search';filter.placeholder='タスクを検索';filter.setAttribute('aria-label',filter.placeholder);filter.value=query;
    let composing=false;
@@ -892,7 +896,7 @@ function render(){
    bar.append(doc('h2','','タスク一覧'),doc('small','count',rows.length+'件'),adder);
    const adderBox=quick.open&&space.projects.length?quickBox({space,doc,btn,selector,projName,taskName,invoke,added:quickAdded,close:closeQuick}):'';
    const filters=doc('details','task-filters');filters.open=!!query||stateFilter>=0;filters.append(doc('summary','','絞り込み'),btn('全タスク',()=>setPhase(-1),'tasks'),selector('状態',[['-1','すべての状態'],...states.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,adderBox,strip,filters,taskRows(rows));
-   main.append(list)
+   main.append(list,paneSizer({doc,pane:list,label:'タスク一覧の幅',min:180,width:listWidth,onChange:v=>{listWidth=v;keepLayout()}}))
   }
   const detail=doc('section','detail');detail.id='detail';main.append(detail);drawDetail();
  }
@@ -963,7 +967,7 @@ async function refresh(){try{
  }records.sort((a,b)=>b.time-a.time)}catch{kpiIssue='KPI保存記録を読み込めませんでした'}
  if(mode!=='work')render();else await reconcile()}catch(e){app.replaceChildren(doc('p','',String(e)),btn('再試行',refresh,'retry'))}}
 async function start(){const result=await fetch(wasmUrl);if(!result.ok)throw Error('表示エンジンを読み込めません');const {instance}=await WebAssembly.instantiate(await result.arrayBuffer());matchesPhase=instance.exports.visible_in_phase;
- {const v=savedLayout();if(v){if(typeof v.project==='string')project=v.project;if(typeof v.projectPane==='boolean')projectPane=v.projectPane;if(typeof v.listPane==='boolean')listPane=v.listPane;if(v.orientation==='stack'||v.orientation==='side')orientation=v.orientation}}
+ {const v=savedLayout();if(v){if(typeof v.project==='string')project=v.project;if(typeof v.projectPane==='boolean')projectPane=v.projectPane;if(typeof v.listPane==='boolean')listPane=v.listPane;if(v.orientation==='stack'||v.orientation==='side')orientation=v.orientation;projectWidth=savedWidth(v.projectWidth);listWidth=savedWidth(v.listWidth)}}
  await refresh();
  async function activate(){const key=await invoke('take_activation');if(!key)return;
   if(key==='guard'){openTool('guard');return}

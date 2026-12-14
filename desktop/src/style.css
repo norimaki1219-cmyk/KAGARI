@@ -222,3 +222,14 @@ footer .undo{margin-left:12px;min-height:26px;padding:2px 8px}
 /* プロジェクトの登録（L18）：見出しの横の＋ */
 .projects-head{display:flex;align-items:center;justify-content:space-between;gap:4px}.projects-head h3{min-width:0}.projects-head .project-add{flex:none;width:auto;min-height:26px;min-width:26px;padding:2px 5px;justify-content:center}.projects-head .project-add svg{width:14px}
 .projects .projects-head{margin:0 6px 12px}.projects .projects-head h3{margin:0}.projects .projects-head .project-add{margin:0;border-color:var(--line);background:#fff}
+/* 左の欄の幅（pane-size.js）：初めの幅を広げ、境界の区切りのドラッグ・左右キーで変えられる。画面が狭いときは欄のほうが縮み、詳細に幅を残す */
+.workspace .projects{width:clamp(120px,13vw,190px);min-width:100px;flex:0 1 auto}
+.workspace .tasklist{width:clamp(240px,26vw,340px);min-width:180px;flex:0 1 auto}
+.workspace .detail{min-width:min(320px,45%)}
+.pane-sizer{flex:none;width:8px;margin:0 -4px;position:relative;z-index:3;cursor:col-resize;touch-action:none;user-select:none}
+.pane-sizer:hover,.pane-sizer:focus-visible,.pane-sizer.dragging{background:#9db7d6}
+.pane-sizer:focus-visible{outline:2px solid #5486b0;outline-offset:-2px}
+body.pane-sizing{cursor:col-resize;user-select:none}
+/* 一覧の中身は欄の幅で折り返す（長い親タスク名の選択肢に引っぱられて、欄の中身がはみ出さないように） */
+.tasklist .bar{flex-wrap:wrap}
+.quick-add{grid-template-columns:minmax(0,1fr)}.quick-facts .quick-pin{max-width:100%;min-width:0}.quick-facts input[type=date]{flex:0 1 auto;min-width:0}
