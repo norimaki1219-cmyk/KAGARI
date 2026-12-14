@@ -1,6 +1,7 @@
 // 返信の欄の「依頼先の AI・モデル・エフォート」の一覧と、タスクの内容からの推奨。
 // 一覧：Codex はこのPCの Codex が持つモデルの控え（models_cache.json。読むだけ）から。読めなければ本体の決まった一覧。
 //       Claude Code は本体の決まった一覧（CLI に一覧を出す口がないため）。どちらも手元の設定 agent-models.json で名前を足せる。
+//       そのあとに、@ai に依頼を出す相手（Dots・Duet・Muse）が並ぶ。こちらはモデルもエフォートもない（送るのは @ai の依頼で、この PC では動かさない）。
 // 推奨：決まりの表（語の一致の数で決める）。手元の設定 recommend.json があれば、組み込みの表の代わりに使う。
 // どちらの設定も保存データのフォルダーに置く（リポジトリには入れない）。台帳は読まない・書かない。
 use serde_json::{json,Value};
@@ -11,6 +12,8 @@ use kagari_core::desktop_ops::{agent_choices as preset_models,agent_efforts as p
 pub struct Model{pub name:String,pub label:String,pub efforts:Vec<String>,pub usual:String}
 #[derive(Clone,Debug,PartialEq)]
 pub struct Agent{pub name:String,pub source:String,pub models:Vec<Model>}
+// @ai に依頼を出す相手。この PC の CLI ではないので、一覧では models が空（＝@ai の依頼として出す）。
+pub const CLOUD:[&str;3]=["Dots","Duet","Muse"];
 
 fn clean(s:&str)->Option<String>{let s=s.trim();(!s.is_empty()&&plain_choice(s)).then(||s.to_string())}
 fn json_file(path:&Path)->Option<Value>{
@@ -44,7 +47,7 @@ fn codex_home()->Option<PathBuf>{
 // 一覧を組み立てる。found は Codex の控えから読めたモデル、usual は Codex の既定のモデル、extra は手元の設定で足す名前。
 pub fn build(found:Vec<Model>,usual:&str,extra:&Value)->Vec<Agent>{
     let presets=preset_models();let levels=preset_efforts();
-    presets.iter().enumerate().map(|(i,(name,names))|{
+    let mut agents:Vec<Agent>=presets.iter().enumerate().map(|(i,(name,names))|{
         let fixed:Vec<String>=levels[i].iter().map(|s|s.to_string()).collect();
         let listed=i==0&&!found.is_empty();
         let mut models:Vec<Model>=if listed{found.clone()}else{
@@ -59,7 +62,9 @@ pub fn build(found:Vec<Model>,usual:&str,extra:&Value)->Vec<Agent>{
             efforts:known.map_or(fixed.clone(),|m|m.efforts.clone()),usual:known.map_or(String::new(),|m|m.usual.clone())};
         models.insert(0,first);
         Agent{name:name.to_string(),source:if listed{"このPCの Codex の一覧"}else{"決まった一覧"}.into(),models}
-    }).collect()
+    }).collect();
+    agents.extend(CLOUD.iter().map(|n|Agent{name:n.to_string(),source:"@ai に依頼".into(),models:vec![]}));
+    agents
 }
 fn catalog(home:&Path)->Vec<Agent>{
     let codex=codex_home();
@@ -72,7 +77,7 @@ fn catalog(home:&Path)->Vec<Agent>{
 #[derive(Clone,Debug,PartialEq)]
 pub struct Rule{pub agent:String,pub model:String,pub effort:String,pub words:Vec<String>,pub reason:String}
 // 組み込みの表（秘書の案。手元の設定 recommend.json で置き換えられる）。
-// Dots・Duet・Muse の行は、その依頼先を選べるようになるまで使われない（選べない依頼先の行は飛ばす）。
+// 一覧にない依頼先の行は飛ばす。
 const PRESET:&str=r#"{"rules":[
  {"agent":"Dots","words":["アイコン","ロゴ","イラスト","素材","配色","デザイン","バナー","見本を作","絵を"],"reason":"デザイン・素材の仕事"},
  {"agent":"Muse","words":["調べてまとめ","情報を集め","収集","要約","翻訳","リサーチ","一覧にまとめ","比較表"],"reason":"調べもの・まとめの仕事"},
@@ -113,10 +118,11 @@ pub fn pick(rules:&[Rule],agents:&[Agent],text:&str)->Option<Pick>{
 }
 
 fn listing(agents:&[Agent])->Value{
-    agents.iter().map(|a|json!({"name":a.name,"source":a.source,
+    agents.iter().map(|a|json!({"name":a.name,"source":a.source,"ai":a.models.is_empty(),
         "models":a.models.iter().map(|m|json!({"name":m.name,"label":m.label,"efforts":m.efforts,"usual":m.usual})).collect::<Vec<_>>()})).collect()
 }
-// 返信の欄の選択肢。[{name, source, models:[{name（空は既定）, label, efforts, usual（そのモデルのふだんのエフォート。分からなければ空）}]}]。並びの順が AI の番号。
+// 返信の欄の選択肢。[{name, source, ai, models:[{name（空は既定）, label, efforts, usual（そのモデルのふだんのエフォート。分からなければ空）}]}]。
+// ai が偽の物（この PC の CLI）は、並びの順が本体の AI の番号。ai が真の物は @ai に依頼を出す相手で、models は空。
 #[tauri::command]
 pub fn agent_choices()->Result<Value,String>{Ok(listing(&catalog(&super::home()?)))}
 // タスクの題と依頼文からの推奨。{agent（番号）, model, effort, reason, words, table} か、どの行にも当たらなければ null。
@@ -162,7 +168,8 @@ mod tests{
     #[test]
     fn catalog_uses_the_cache_for_codex_and_presets_otherwise(){
         let a=build(codex_models(&cache()),"m-large",&json!({"Claude Code":["full-name-1","opus","bad name"],"Codex":["m-extra"]}));
-        assert_eq!(a.iter().map(|a|a.name.as_str()).collect::<Vec<_>>(),["Codex","Claude Code"]);
+        assert_eq!(a.iter().map(|a|a.name.as_str()).collect::<Vec<_>>(),["Codex","Claude Code","Dots","Duet","Muse"]);
+        assert!(a[2..].iter().all(|a|a.models.is_empty()&&a.source=="@ai に依頼"));
         assert_eq!(a[0].source,"このPCの Codex の一覧");
         assert_eq!(a[0].models.iter().map(|m|m.name.as_str()).collect::<Vec<_>>(),["","m-large","m-small","m-extra"]);
         // 既定のモデルが一覧にあれば、名前を添えて、そのエフォートを使う
@@ -186,13 +193,14 @@ mod tests{
         assert_eq!(p.words,["設計","原因"]);
         let p=pick(&table,&agents,"一覧の画面に絞り込みを追加して実装する").unwrap();
         assert_eq!((agents[p.agent].name.as_str(),p.model.as_str(),p.effort.as_str()),("Codex","","high"));
-        // 選べない依頼先（Dots）の行は飛ばす。ほかの行にも当たらなければ推奨なし
-        assert_eq!(pick(&table,&agents,"アプリのアイコンとロゴ"),None);
+        // @ai に依頼を出す相手の行：モデルもエフォートもない
+        let p=pick(&table,&agents,"アプリのアイコンとロゴ").unwrap();
+        assert_eq!((agents[p.agent].name.as_str(),p.model.as_str(),p.effort.as_str(),p.reason.as_str()),("Dots","","","デザイン・素材の仕事"));
+        let p=pick(&table,&agents,"競合の情報を集めて要約する").unwrap();
+        assert_eq!(agents[p.agent].name,"Muse");
+        // 一覧にない依頼先の行は飛ばす。ほかの行にも当たらなければ推奨なし
+        assert_eq!(pick(&table,&agents[..2],"アプリのアイコンとロゴ"),None);
         assert_eq!(pick(&table,&agents,"こんにちは"),None);
-        // 選べるようになれば、その行が出る
-        let mut more=agents.clone();more.push(Agent{name:"Dots".into(),source:String::new(),models:vec![Model{name:String::new(),label:String::new(),efforts:vec![],usual:String::new()}]});
-        let p=pick(&table,&more,"アプリのアイコンとロゴ").unwrap();
-        assert_eq!((more[p.agent].name.as_str(),p.model.as_str(),p.effort.as_str()),("Dots","",""));
         // 一覧にないモデル・エフォートは既定に落とす。同じ数なら上の行
         let own=rules(&json!({"rules":[{"agent":"Codex","model":"gone","effort":"nope","words":["A"],"reason":"x"},{"agent":"Claude Code","words":["a"],"reason":"y"}]})).unwrap();
         let p=pick(&own,&agents,"a").unwrap();

@@ -89,10 +89,10 @@ assert.equal(await ev("document.querySelectorAll('.thumbnails img').length"),1);
 // Codex の控えがないので、一覧は本体の決まった一覧（控えから読む場合は check-choices）
 const picks=()=>ev("Array.from(document.querySelectorAll('.composer select'),s=>[s.value,Array.from(s.options,o=>o.textContent)])");
 for(let i=0;i<50&&!(await picks())[0][1].length;i++)await wait(100);
-assert.deepEqual(await picks(),[['Codex',['Codex','Claude Code']],['',['既定のモデル','gpt-6.2-sol','gpt-6.2-astra','gpt-6.1-terra']],['',['既定のエフォート','low','medium','high','xhigh','max','ultra']]]);
+assert.deepEqual(await picks(),[['Codex',['Codex','Claude Code','Dots','Duet','Muse']],['',['既定のモデル','gpt-6.2-sol','gpt-6.2-astra','gpt-6.1-terra']],['',['既定のエフォート','low','medium','high','xhigh','max','ultra']]]);
 const pick=(i,value)=>ev("(()=>{const s=document.querySelectorAll('.composer select')["+i+"];s.value="+JSON.stringify(value)+";s.dispatchEvent(new Event('change'))})()");
 await pick(1,'gpt-6.2-sol');await pick(0,'Claude Code');
-assert.deepEqual(await picks(),[['Claude Code',['Codex','Claude Code']],['',['既定のモデル','fable','opus','sonnet','haiku']],['',['既定のエフォート','low','medium','high','xhigh','max']]]);
+assert.deepEqual(await picks(),[['Claude Code',['Codex','Claude Code','Dots','Duet','Muse']],['',['既定のモデル','fable','opus','sonnet','haiku']],['',['既定のエフォート','low','medium','high','xhigh','max']]]);
 await pick(0,'Codex');await pick(1,'gpt-6.2-sol');await pick(2,'ultra');await wait(200);
 await ev("document.querySelector('.composer textarea').dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'Enter',bubbles:true,cancelable:true}))");
 const fs=require('node:fs'),root=path.join(rootDir,'local/RustAIWorkspace/desktop-replies');

@@ -1,6 +1,6 @@
 import {modulePage} from './modules.js';
 import {toolDialog} from './tool-dialog.js';
-import {aiLabel,askFold} from './ai-view.js';
+import {aiLabel,askFold,askFor} from './ai-view.js';
 import {materialsFold} from './materials-view.js';
 import {projectTree,savedLayout,saveLayout} from './project-tree.js';
 import wasmUrl from './generated/view.wasm?url';
@@ -461,7 +461,7 @@ function drawDetail(){
   reader.append(panel);
  }
  if(!t.key.startsWith('old-')){
-  const box=composer(t,invoke,async()=>{await refresh();msg('返信を受け付けました')});
+  const box=composer(t,invoke,async()=>{await refresh();msg('返信を受け付けました')},/^[0-9a-f]{32}$/.test(t.key)?name=>{askFor(t.key,taskName(t),name);drawDetail();document.querySelector('#detail .ai-ask')?.scrollIntoView({block:'center'})}:null);
   if(turn&&turn.key!==turns.at(-1)?.key)box.querySelector('h3').textContent='進行中の依頼に返信';
   box.querySelector('label').prepend(icon('document'));box.querySelector('.primary').prepend(icon('reply'));host.append(box);
  }
