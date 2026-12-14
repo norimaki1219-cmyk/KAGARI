@@ -880,7 +880,7 @@ function render(){
    const b=btn(label,action,k,'',true);b.setAttribute('aria-pressed',pressed);layout.append(b);
   }header.insertBefore(layout,reload);
   const main=doc('main','workspace');app.append(main);
-  if(projectPane&&!detailFocus)main.append(projectTree({projects:space.projects,selected:project,doc,btn,icon,onSelect:p=>{remember();project=p;stateFilter=-1;query='';reconcile()}}));
+  if(projectPane&&!detailFocus)main.append(projectTree({projects:space.projects,selected:project,doc,btn,icon,onAdd:addProject,onSelect:p=>{remember();project=p;stateFilter=-1;query='';reconcile()}}));
   if(listPane&&!detailFocus){
    const list=doc('section','tasklist');const filter=doc('input');filter.type='search';filter.placeholder='タスクを検索';filter.setAttribute('aria-label',filter.placeholder);filter.value=query;
    let composing=false;
@@ -921,6 +921,20 @@ function render(){
 }
 // ── タスクを登録する導線（すぐ足す欄。quick-add.js） ──
 // 初めのプロジェクトは、一覧で選んでいるプロジェクト → 選んでいるタスクのプロジェクト → 一覧の先頭のプロジェクト。
+// プロジェクトの登録（改善の依頼 L18）：フォルダーを選ぶ窓 → 登録 → そのプロジェクトを選ぶ。窓でやめたら何もしない。
+// 場所の決まり（実際のフォルダー・入れ子の親）は処理の側が本体と同じ決まりで決める。すでに登録してあれば、選ぶだけ。
+let addingProject=false;
+async function addProject(){
+ if(addingProject)return;addingProject=true;
+ try{
+  const folder=await invoke('pick_project_folder');if(!folder)return;
+  const [path,added]=await invoke('register_project',{folder});
+  remember();await refresh();
+  if(space.projects.includes(path)){project=path;stateFilter=-1;query='';if(mode==='work')await reconcile();else render()}
+  msg('「'+projName(path)+'」'+(added?'を登録しました。タスクは「タスクを登録」から足せます':'はすでに登録してあります'));
+  app.querySelector('.projects button.active')?.focus();
+ }catch(e){msg(String(e))}finally{addingProject=false}
+}
 function startQuick(opts={}){
  if(!space.projects.length){msg('プロジェクトがないので、タスクを登録できません');return}
  openQuick(space,{...opts,fallback:project||current?.project||space.projects[0]});

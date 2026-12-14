@@ -272,6 +272,27 @@ fn pin_task(key:String,pinned:bool,expected:bool)->Result<(),String>{
 fn save_draft(key:String,body:String,seen:String)->Result<(),String>{
     kagari_core::desktop_ops::save_draft(&key,&body,&seen)
 }
+// プロジェクトの登録：フォルダーを選ぶ窓を出す（やめたら null）。登録はしない（register_project が行う）。
+// 検証のとき（KAGARI_OPEN_FIXTURE）は窓を出さず、保存フォルダーの picked-folder.txt の中身を選んだ物にする（なければ、やめた扱い）。
+#[tauri::command]
+async fn pick_project_folder(window: tauri::WebviewWindow)->Result<Option<String>,String>{
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    if std::env::var_os("KAGARI_OPEN_FIXTURE").is_some() {
+        return Ok(fs::read_to_string(home()?.join("picked-folder.txt")).ok().map(|v|v.trim().to_owned()));
+    }
+    let owner=window.hwnd().map_err(|e|e.to_string())?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move||kagari_core::desktop_ops::choose_folder(owner)).await.map_err(|e|e.to_string())
+}
+// 返すのは［登録した場所, 新しく足したか］。すでに登録してあれば何も書かない。
+#[tauri::command]
+fn register_project(window: tauri::WebviewWindow, folder:String)->Result<(String,bool),String>{
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    kagari_core::desktop_ops::register_project(&folder)
+}
 // タスクを削除する（台帳の行だけ。会話の履歴のフォルダーは残す）。@ai のスレッドとの結びも外す。
 // 結びの記録が読めないときは、消してから結びが残らないように、先に断る。
 #[tauri::command]
@@ -622,7 +643,7 @@ fn main() {
         }))
         .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release()}})
         .invoke_handler(tauri::generate_handler![
-            workspace,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,
+            workspace,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
             week_plan,
             kpi_records,
             submit_reply,

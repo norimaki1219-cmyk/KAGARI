@@ -106,7 +106,7 @@ await until("!!document.querySelector('dialog.delete-task[open]')",'削除の確
 assert.equal(await text('dialog.delete-task strong'),'資料の見直し');
 assert.equal(await ev("document.activeElement.getAttribute('aria-label')"),'キャンセル');
 await ev("document.querySelector('dialog.delete-task [aria-label=\"キャンセル\"]').click()");
-assert.equal(await ev("!!document.querySelector('dialog.delete-task')"),false);
+await until("!document.querySelector('dialog.delete-task')",'確かめの窓が閉じる');
 assert.equal(stateOf(C),'3');
 await menu('資料の見直し');await pickMenu('タスクを削除…');
 await until("!!document.querySelector('dialog.delete-task[open]')",'削除の確かめ');

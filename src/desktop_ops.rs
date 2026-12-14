@@ -95,6 +95,32 @@ pub fn save_draft(key:&str,body:&str,seen:&str)->Result<()>{
     let id=own_task(key)?;
     change(|app|{if draft_in(app,id,body,seen)?{app.save()?}Ok(())})
 }
+// ── プロジェクトの登録（新版のプロジェクトの欄から。改善の依頼 L18） ──
+// 決まりは本体の登録（register）のまま：フォルダーの実際の場所にそろえ、移した先の決まり（migrated_path）と
+// 根の決まり（project_root＝.company の下は、いちばん上の子か、決めてある入れ子のプロジェクト）を通す。
+// 返すのは（登録した場所, 新しく足したか）。すでに登録してあれば何も書かない。
+// 自動で見つけただけのプロジェクト（タスクがなく、台帳に書かれていない）は、ここで台帳に書く物にする。
+fn register_in(app:&mut App,folder:&str)->Result<(String,bool)>{
+    let folder=folder.trim();
+    if folder.is_empty(){return Err("フォルダーを選択してください".into())}
+    let p=Path::new(folder).canonicalize().map_err(|_|"フォルダーが見つかりません")?;
+    if !p.is_dir(){return Err("フォルダーを選択してください".into())}
+    let current=migrated_path(&p);
+    let s=project_root(current.to_str().ok_or("パス変換エラー")?).to_owned();
+    if let Some(had)=app.projects.iter().find(|x|x.eq_ignore_ascii_case(&s)).cloned(){
+        let unsaved=app.discovered.iter().position(|d|d==&had).filter(|_|!app.tasks.iter().any(|t|t.project==had));
+        if let Some(i)=unsaved{app.discovered.remove(i);}
+        return Ok((had,unsaved.is_some()))
+    }
+    app.projects.push(s.clone());
+    app.discover_departments();
+    Ok((s,true))
+}
+pub fn register_project(folder:&str)->Result<(String,bool)>{
+    change(|app|{let done=register_in(app,folder)?;if done.1{app.save()?}Ok(done)})
+}
+// フォルダーを選ぶ窓（本体と同じ物）。やめたら None。
+pub fn choose_folder(owner:isize)->Option<String>{picker::folder(owner)}
 fn push_task(app:&mut App,project:&str,title:&str,note:&str,parent:Option<&str>)->Result<String>{
     if !app.projects.iter().any(|p|p==project) || title.trim().is_empty(){return Err("プロジェクトとタスク名を選択してください".into())}
     let target=match parent.filter(|p|!p.is_empty()){
@@ -323,6 +349,31 @@ mod tests {
         assert!(edit_in(&mut app,id,"condition","a\nb",&"あ".repeat(240)).is_err());
         assert!(edit_in(&mut app,id,"status","1","0").unwrap_err().contains("項目"));
         assert_eq!(app.tasks[0].title,"新しい名前");
+    }
+    #[test]
+    fn a_project_is_registered_once_by_its_real_folder() {
+        let dir=std::env::temp_dir().join(format!("kagari-register-{}",std::process::id()));
+        let sub=dir.join("sub");fs::create_dir_all(&sub).unwrap();
+        let file=dir.join("note.txt");fs::write(&file,"x").unwrap();
+        let mut app=App::default();
+        let (path,added)=register_in(&mut app,dir.to_str().unwrap()).unwrap();
+        assert!(added);assert!(app.projects.contains(&path));
+        assert_eq!(Path::new(&path),dir.canonicalize().unwrap());
+        // 同じフォルダー（大文字小文字ちがい・末尾の区切り）は足さない
+        let count=app.projects.len();
+        assert_eq!(register_in(&mut app,&format!("{}\\",dir.to_str().unwrap().to_uppercase())),Ok((path.clone(),false)));
+        assert_eq!(app.projects.len(),count);
+        // 自動で見つけただけの物は、台帳に書く物にする（1回だけ）
+        let found=sub.canonicalize().unwrap().to_str().unwrap().to_owned();
+        app.projects.push(found.clone());app.discovered.push(found.clone());
+        assert_eq!(register_in(&mut app,sub.to_str().unwrap()),Ok((found.clone(),true)));
+        assert!(!app.discovered.contains(&found));
+        assert_eq!(register_in(&mut app,sub.to_str().unwrap()),Ok((found,false)));
+        // ファイル・ない場所・空は断る
+        assert_eq!(register_in(&mut app,file.to_str().unwrap()).unwrap_err(),"フォルダーを選択してください");
+        assert_eq!(register_in(&mut app,dir.join("none").to_str().unwrap()).unwrap_err(),"フォルダーが見つかりません");
+        assert_eq!(register_in(&mut app,"  ").unwrap_err(),"フォルダーを選択してください");
+        let _=fs::remove_dir_all(&dir);
     }
     #[test]
     fn pins_stop_at_the_limit_and_drafts_stay_unsent() {

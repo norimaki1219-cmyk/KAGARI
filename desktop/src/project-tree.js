@@ -34,9 +34,12 @@ function save(){try{localStorage.setItem(KEY,JSON.stringify({open:[...state.open
 const LAYOUT='kagari.layout';
 export function savedLayout(){try{const v=JSON.parse(localStorage.getItem(LAYOUT)||'null');return v&&typeof v==='object'?v:null}catch{return null}}
 export function saveLayout(v){try{localStorage.setItem(LAYOUT,JSON.stringify(v))}catch{}}
-export function projectTree({projects,selected,doc,btn,icon,onSelect}){
+// onAdd：見出しの「プロジェクトを登録」（フォルダーを選ぶ。改善の依頼 L18）
+export function projectTree({projects,selected,doc,btn,icon,onSelect,onAdd}){
  const aside=doc('aside','projects'),forest=projectForest(projects);
- aside.append(doc('h3','','プロジェクト'));
+ const head=doc('div','projects-head');head.append(doc('h3','','プロジェクト'));
+ if(onAdd){const add=btn('プロジェクトを登録',onAdd,'plus','project-add',true);add.title='プロジェクトを登録（フォルダーを選ぶ）';head.append(add)}
+ aside.append(head);
  const all=btn('すべて',()=>onSelect(''),'folder',selected===''?'active':'');all.title='すべて';all.replaceChildren(icon('folder'),doc('span','project-label','すべて'));aside.append(all);
  // プロジェクトを選び替えたときは、そこまでの親を自動で開く（そのあと自分で閉じることはできる）
  const chosen=selected?parts(selected).map(s=>s.toLowerCase()).join('\\'):'';
