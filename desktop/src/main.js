@@ -2,7 +2,7 @@ import {modulePage} from './modules.js';
 import {toolDialog} from './tool-dialog.js';
 import {aiLabel,askFold,askFor} from './ai-view.js';
 import {materialsFold} from './materials-view.js';
-import {projectTree,savedLayout,saveLayout} from './project-tree.js';
+import {projectTree,projectLabel,savedLayout,saveLayout} from './project-tree.js';
 import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
@@ -111,7 +111,7 @@ function toolsWidget(){
  return page;
 }
 function taskRoute(t){const i=mode==='work'&&phase>=0&&matchesPhase(phase,t.named,t.linked,t.state,+t.improvement)?phase:t.named;return t.key.startsWith('old-')?'work':'task-'+t.key+(phaseId[i]?'-'+phaseId[i]:'')}
-function projName(p){return p.split(/[\\/]/).filter(Boolean).pop()||p}
+function projName(p){return projectLabel(p)}
 function taskName(t){return t.title.replace(/^(計画|実行|チェック|改善)\s*[｜|]\s*/,'')||t.title}
 function inView(t){
  return (stateFilter<0||t.state===stateFilter)&&(!runFilter||glances.get(t.key)?.kind===runFilter)&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement));
@@ -880,7 +880,10 @@ function render(){
    const b=btn(title,()=>id==='modules'?showModules():navigate(id),k,mode===id?'active':'',true);b.setAttribute('aria-current',mode===id?'page':'false');header.append(b);
  }
  
- for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan','ai'].includes(item[0]))){const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');if(route==='ai')b.dataset.ai='';header.append(b)}
+ for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan','ai'].includes(item[0]))){
+  // 同梱の 3D CAD「KATACHI」のショートカット（@ai の上）。画面を切り替えず、KATACHI を別の窓で起動する。
+  if(route==='ai')header.append(btn('KATACHI（3D CAD）を開く',()=>invoke('open_cad').then(()=>msg('KATACHI（3D CAD）を開きました'),e=>msg(String(e))),'cad','',true));
+  const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');if(route==='ai')b.dataset.ai='';header.append(b)}
  const reload=btn('更新',()=>refresh(),'retry','',true);reload.classList.add('reload');header.append(reload);app.append(header);
  if(mode.startsWith('tool/')){const host=doc('main','tools feature-page');app.append(host);mountTool(mode.slice(5),host)}
  else if(mode==='modules'){app.append(modulePage({space,view:moduleView,doc,btn,icon,selector,invoke,projName,taskName,markdown,openTask:t=>openRecord(t,'','request')}))}

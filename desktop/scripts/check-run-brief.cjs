@@ -17,8 +17,8 @@ const q=s=>JSON.stringify(s);
 const row=name=>"document.querySelector('.task[aria-label="+q(name).replace(/"/g,'\\"')+"]')";
 const brief=async name=>{
  await ev(row(name)+".click()");await until("document.querySelector('#detail h2')?.textContent==="+q(name),name+' の詳細');
- // タスクを選ぶと、最新の会話の途中経過まで開く（押さなくてよい）
- await until("!!document.querySelector('#detail .execution-brief .brief-conclusion')",'途中経過');
+ // タスクを開くと、いちばん新しい会話の「作業の途中経過」まで自動で出る（「会話」「作業記録」を押すと閉じてしまうので押さない）
+ await until("document.querySelector('#detail h2')?.textContent==="+q(name)+"&&!!document.querySelector('#detail .execution-brief .brief-conclusion')",name+' の途中経過');
 };
 await until("!!document.querySelector('[aria-label=\"全プロジェクトの全タスクを表示\"]')",'起動した直後の一覧');await click('全プロジェクトの全タスクを表示');
 await until('!!'+row('モデルで止まった作業'),'一覧');
