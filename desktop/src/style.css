@@ -222,3 +222,4 @@ footer .undo{margin-left:12px;min-height:26px;padding:2px 8px}
 /* プロジェクトの登録（L18）：見出しの横の＋ */
 .projects-head{display:flex;align-items:center;justify-content:space-between;gap:4px}.projects-head h3{min-width:0}.projects-head .project-add{flex:none;width:auto;min-height:26px;min-width:26px;padding:2px 5px;justify-content:center}.projects-head .project-add svg{width:14px}
 .projects .projects-head{margin:0 6px 12px}.projects .projects-head h3{margin:0}.projects .projects-head .project-add{margin:0;border-color:var(--line);background:#fff}
+.execution-brief .brief-hint{margin:6px 0 0;font-size:13px;color:#4a5568}

@@ -33,11 +33,11 @@ const hintIs=expected=>until("!document.querySelector('.composer .recommend')?.h
 async function open(name){await until("!!document.querySelector('.task[aria-label="+JSON.stringify(name).replace(/"/g,'\"')+"]')",name+'の行');await ev("document.querySelector('.task[aria-label="+JSON.stringify(name).replace(/"/g,'\"')+"]').click()");await until("document.querySelector('#detail h2')?.textContent==="+JSON.stringify(name)+"&&document.querySelectorAll('.composer select')[0]?.options.length>0",name+'の返信の欄')}
 // 起動した直後は「計画」で絞った一覧なので、全タスクにする
 await until("!!document.querySelector('[aria-label=\"全プロジェクトの全タスクを表示\"]')",'起動した直後の一覧');await click('全プロジェクトの全タスクを表示');
-const hard='推奨：Claude Code · opus · high（設計・原因の切り分けなど、考える量の多い仕事）';
+const hard='推奨：Claude Code · fable · high（設計・原因の切り分けなど、考える量の多い仕事）';
 
 // 1. まだ送っていないタスク：題と下書きから推奨が出て、選択の初めの値になる
 await open('保存の見直し');await hintIs(hard);
-assert.deepEqual(await values(),['Claude Code','opus','high']);
+assert.deepEqual(await values(),['Claude Code','fable','high']);
 assert.equal(await adoptHidden(),true);
 assert.deepEqual(await labels(0),['Codex','Claude Code','Dots','Duet','Muse']);
 assert.deepEqual(await labels(1),['既定のモデル','fable','opus','sonnet','haiku']);
@@ -48,9 +48,9 @@ assert.match(await ev("document.querySelector('.composer .recommend').title"),/�
 await pick(2,'low');
 assert.equal(await adoptHidden(),false);
 await type('保存の失敗の原因を切り分けて、設計を見直す。移行の方針も決める');await wait(900);
-assert.deepEqual(await values(),['Claude Code','opus','low']);
+assert.deepEqual(await values(),['Claude Code','fable','low']);
 await ev("document.querySelector('.composer .recommend button').click()");
-assert.deepEqual(await values(),['Claude Code','opus','high']);
+assert.deepEqual(await values(),['Claude Code','fable','high']);
 assert.equal(await adoptHidden(),true);
 
 // 3. Codex の一覧は、このPCの Codex の控えから（隠すモデルは出ない）。エフォートはモデルごと。既定のモデルの名前を添える

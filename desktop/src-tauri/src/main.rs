@@ -336,6 +336,13 @@ struct Turn {
     request: String,
     reply: String,
     failed: bool,
+    // この回を実行した AI とモデル（回の記録 meta.txt から。例：Codex / CLIの既定）。タスクの今の担当とはちがうことがある。
+    agent: String,
+}
+// 回の記録の1行（「日時　AI / モデル」）から、AI とモデルの所だけを取る。日時のない古い形は、そのまま。
+fn run_agent(meta: &str) -> String {
+    let m = meta.lines().next().unwrap_or("").trim();
+    m.split_once('\u{3000}').map_or(m, |(_, rest)| rest).trim().chars().take(80).collect()
 }
 #[derive(Serialize)]
 struct CheckReport {
@@ -486,6 +493,7 @@ fn task_history(task: Task, summaries: bool) -> Result<Vec<Turn>, String> {
                 session: sid.trim().to_string(),
                 request: message(&dir, "request"),
                 failed: reply.is_empty() && dir.join("error.txt").is_file(),
+                agent: run_agent(&read(&dir, "meta.txt", 240)),
                 reply: if reply.is_empty() {
                     read(&dir, "error.txt", 65536)
                 } else {

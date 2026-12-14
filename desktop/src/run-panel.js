@@ -31,11 +31,15 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    const limited=/^(?:you.ve hit your .*limit|usage limit reached|rate limit exceeded)/i.test(data.output.trim());
    const interrupted=turn.failed||limited,received=!!data.revision&&!interrupted;
    const report=doc('section','execution-brief');
-   report.append(doc('small','muted',when+' · '+task.agent));
+   // この回を実行した AI（回の記録から）。タスクの今の担当は、あとから替えられるので使わない
+   report.append(doc('small','muted',when+' · '+(turn.agent||task.agent)));
    const heading=interrupted?'中断の理由':received?'AIが報告した結果':'回答待ち';
    report.append(doc('h3','',heading));
    const conclusion=received||interrupted?summary[1]:'この実行の回答はまだ届いていません。';
    report.append(doc('p','brief-conclusion',conclusion));
+   // モデルが使えないと断られたとき：次にできることを添える（CLI が古いと、新しいモデルが使えないことがある）
+   if(interrupted&&/model\b.{0,120}(is not supported|does not exist|not found|not available)/i.test(turn.reply))
+    report.append(doc('p','brief-hint','このモデルは、依頼を出した CLI では使えませんでした。返信の欄で別のモデルを選んで送り直せます。既定のモデルで出たときは、KAGARI 用の CLI が古いことがあります（更新すると直ります）。'));
    if(received)report.append(btn('成果をチェックする',()=>onTab('quality'),'check','primary'));
    content.append(report);
    const lastReport=data.operations.filter(([label,body])=>label==='AIの報告'&&body.trim()).at(-1)?.[1];
