@@ -336,6 +336,13 @@ struct Turn {
     request: String,
     reply: String,
     failed: bool,
+    // この回を実行した AI とモデル（回の記録 meta.txt から。例：Codex / CLIの既定）。タスクの今の担当とはちがうことがある。
+    agent: String,
+}
+// 回の記録の1行（「日時　AI / モデル」）から、AI とモデルの所だけを取る。日時のない古い形は、そのまま。
+fn run_agent(meta: &str) -> String {
+    let m = meta.lines().next().unwrap_or("").trim();
+    m.split_once('\u{3000}').map_or(m, |(_, rest)| rest).trim().chars().take(80).collect()
 }
 #[derive(Serialize)]
 struct CheckReport {
@@ -344,8 +351,16 @@ struct CheckReport {
     has_error: bool,
     source: String,
 }
+// ファイルをたくさん読む・外のプログラムを待つコマンドは、画面のスレッドで動かさない（窓が「応答なし」になる）。
+// async の付かないコマンドは画面のスレッドで動くので、重いものは async にして、中身をここへ渡す。
+async fn off_screen<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())?
+}
 #[tauri::command]
-fn latest_check(key: String, source: Option<String>) -> Result<Option<CheckReport>, String> {
+async fn latest_check(key: String, source: Option<String>) -> Result<Option<CheckReport>, String> {
+    off_screen(move || check_of(key, source)).await
+}
+fn check_of(key: String, source: Option<String>) -> Result<Option<CheckReport>, String> {
     if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Ok(None);
     }
@@ -385,7 +400,10 @@ fn latest_check(key: String, source: Option<String>) -> Result<Option<CheckRepor
     }))
 }
 #[tauri::command]
-fn history(key: String) -> Result<Vec<Turn>, String> {
+async fn history(key: String) -> Result<Vec<Turn>, String> {
+    off_screen(move || history_of(key)).await
+}
+fn history_of(key: String) -> Result<Vec<Turn>, String> {
     let task = workspace()?
         .tasks
         .into_iter()
@@ -486,6 +504,7 @@ fn task_history(task: Task, summaries: bool) -> Result<Vec<Turn>, String> {
                 session: sid.trim().to_string(),
                 request: message(&dir, "request"),
                 failed: reply.is_empty() && dir.join("error.txt").is_file(),
+                agent: run_agent(&read(&dir, "meta.txt", 240)),
                 reply: if reply.is_empty() {
                     read(&dir, "error.txt", 65536)
                 } else {
@@ -552,8 +571,23 @@ struct Picture {
     ext: String,
     data: String,
 }
+// 送るときは AI の CLI の版を確かめる（外のプログラムを待つ）ので、画面のスレッドでは動かさない。
 #[tauri::command]
-fn submit_reply(
+async fn submit_reply(
+    token: String,
+    key: String,
+    expected: String,
+    body: String,
+    pictures: Vec<Picture>,
+    draft: Option<String>,
+    agent: Option<usize>,
+    model: Option<String>,
+    effort: Option<String>,
+) -> Result<(), String> {
+    off_screen(move || send_reply(token, key, expected, body, pictures, draft, agent, model, effort)).await
+}
+#[allow(clippy::too_many_arguments)]
+fn send_reply(
     token: String,
     key: String,
     expected: String,
@@ -657,7 +691,8 @@ fn main() {
             run_review::save_review,
             run_review::move_conversation,
             model_pane::model_bounds,tools_view::feed_action,tools_view::take_activation,tools_view::tool_records,tools_view::guard_task,tools_view::create_task,tools_view::attach_task,
-            proposals::proposal_facts,proposals::propose_task,materials::task_materials,materials::material_text,materials::material_open,
+            usage::usage_limits,
+            proposals::proposal_facts,proposals::propose_task,materials::task_materials,materials::material_text,materials::material_open,materials::open_cad,
             ai_place::open_ai,ai_place::ai_counts,ai_place::ai_threads,ai_place::ai_messages,ai_place::ai_links,ai_place::ai_link,ai_place::ai_unlink,ai_place::ai_check,ai_place::ai_post,ai_place::ai_template,ai_place::ai_note_rest,ai_place::ai_ask,
             document_map::document_map,tools_view::save_period,tools_view::task_files,tools_view::start_shell,tools_view::project_graph,tools_view::project_document,tools_view::save_graph,
             attachment
@@ -669,6 +704,7 @@ fn main() {
 mod ai_place;
 mod choices;
 mod proposals;
+mod usage;
 mod materials;
 mod global_files;
 mod document_map;

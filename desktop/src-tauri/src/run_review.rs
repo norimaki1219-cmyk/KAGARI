@@ -96,7 +96,10 @@ pub struct Inspection {
     check: Option<CheckReport>,
 }
 #[tauri::command]
-pub fn inspect_run(key: String, run: String) -> Result<Inspection, String> {
+pub async fn inspect_run(key: String, run: String) -> Result<Inspection, String> {
+    off_screen(move || inspect(key, run)).await
+}
+fn inspect(key: String, run: String) -> Result<Inspection, String> {
     let dir = run_dir(&key, &run)?;
     let revision = revision(&dir)?;
     let review = match fs::read(dir.join("quality-review.json")) {
@@ -114,7 +117,7 @@ pub fn inspect_run(key: String, run: String) -> Result<Inspection, String> {
         output: message(&dir, "reply"),
         revision,
         review,
-        check: latest_check(key, Some(run))?,
+        check: check_of(key, Some(run))?,
     })
 }
 #[tauri::command]
@@ -153,7 +156,7 @@ pub fn save_review(
 pub fn move_conversation(key: String, run: String, target: String) -> Result<String,String> {
     use std::io::Write;
     let dir = run_dir(&key, &run)?;
-    let turns = history(key)?;
+    let turns = history_of(key)?;
     let group = if target == "new" {
         format!("manual-{}-{}", run, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos())
     } else {

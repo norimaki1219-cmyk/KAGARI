@@ -51,12 +51,21 @@ pub fn place(root: &Path, label: &str) -> (&'static str, PathBuf) {
         Err(_) => ("unreadable", raw),
     }
 }
+// 移動先を探す名前か。AI が入力資料に書く「ファイルの場所でない書き方」（%LOCALAPPDATA%\… のような環境変数・
+// ファイル名に使えない字を含む説明）は、プロジェクトの中に同じ名前があっても移動先ではないので探さない。
+pub fn searchable(label: &str) -> bool {
+    !label.starts_with('%')
+        && !label.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+        && !label.char_indices().any(|(i, c)| c == ':' && i != 1)
+}
 // 同じ名前のファイルをプロジェクトの中から探す（移動先の候補）。深さ・数に上限を置く。
-pub fn candidates(root: &Path, name: &str) -> Vec<String> {
-    fn walk(dir: &Path, root: &Path, name: &str, depth: usize, budget: &mut usize, found: &mut Vec<String>) {
+// 名前がいくつあっても、たどるのは1回だけ（見つからない資料1件ごとにたどり直すと、その数だけ待ち時間が延びる）。
+// 戻り値は、小文字にした名前 → 候補（プロジェクトからの相対パス。1つの名前に20件まで）。
+pub fn candidates(root: &Path, names: &[String]) -> HashMap<String, Vec<String>> {
+    fn walk(dir: &Path, root: &Path, depth: usize, budget: &mut usize, found: &mut HashMap<String, Vec<String>>) {
         let Ok(entries) = fs::read_dir(dir) else { return };
         for entry in entries.flatten() {
-            if *budget == 0 || found.len() >= 20 {
+            if *budget == 0 || found.values().all(|v| v.len() >= 20) {
                 return;
             }
             *budget -= 1;
@@ -66,21 +75,27 @@ pub fn candidates(root: &Path, name: &str) -> Vec<String> {
             }
             let file = entry.file_name().to_string_lossy().into_owned();
             if kind.is_dir() {
-                if depth < 8 && !matches!(file.as_str(), "node_modules" | ".git" | "target" | "dist" | "bin" | "obj" | ".venv" | "EBWebView") {
-                    walk(&entry.path(), root, name, depth + 1, budget, found)
+                // 取り込んだ外のソース（vendor）と、ほかの枝の作業フォルダー（.worktrees）は、数が多く移動先でもないので入らない
+                if depth < 8 && !matches!(file.as_str(), "node_modules" | ".git" | "target" | "dist" | "bin" | "obj" | ".venv" | "EBWebView" | "vendor" | ".worktrees") {
+                    walk(&entry.path(), root, depth + 1, budget, found)
                 }
-            } else if file.eq_ignore_ascii_case(name) {
-                if let Ok(rel) = entry.path().strip_prefix(root) {
-                    found.push(rel.to_string_lossy().into_owned())
+            } else if let Some(list) = found.get_mut(&file.to_ascii_lowercase()) {
+                if list.len() < 20 {
+                    if let Ok(rel) = entry.path().strip_prefix(root) {
+                        list.push(rel.to_string_lossy().into_owned())
+                    }
                 }
             }
         }
     }
-    let (mut found, mut budget) = (Vec::new(), 20000);
-    if !name.is_empty() {
-        walk(root, root, name, 0, &mut budget, &mut found);
+    let mut found: HashMap<String, Vec<String>> = names.iter().filter(|n| !n.is_empty()).map(|n| (n.to_ascii_lowercase(), Vec::new())).collect();
+    let mut budget = 20000;
+    if !found.is_empty() {
+        walk(root, root, 0, &mut budget, &mut found);
     }
-    found.sort();
+    for list in found.values_mut() {
+        list.sort();
+    }
     found
 }
 pub fn openable(path: &Path) -> bool {
@@ -102,7 +117,8 @@ fn shown(path: &Path) -> String {
     s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned()
 }
 // そのタスクの資料：台帳の3つ（仕様書・作業ログ・成果物）と、実行記録にある入力資料・成果物（新しい実行から）。
-pub fn list(project: &str, docs: &[String], reported: &[(&'static str, String)]) -> Vec<Material> {
+// search は移動先の候補を探すか（プロジェクトの中をたどるので時間がかかる。候補を使わない呼び出しでは探さない）。
+pub fn list(project: &str, docs: &[String], reported: &[(&'static str, String)], search: bool) -> Vec<Material> {
     let root = Path::new(project).canonicalize();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -112,16 +128,20 @@ pub fn list(project: &str, docs: &[String], reported: &[(&'static str, String)])
         if label.is_empty() || label.chars().count() > 400 || out.len() >= 60 || !seen.insert((kind, label.to_lowercase())) {
             continue;
         }
-        let (state, path, found) = match &root {
-            Ok(root) => {
-                let (state, path) = place(root, &label);
-                let name = Path::new(&label).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let found = if state == "missing" { candidates(root, &name) } else { Vec::new() };
-                (state, path, found)
-            }
-            Err(_) => ("unreadable", Path::new(project).join(&label), Vec::new()),
+        let (state, path) = match &root {
+            Ok(root) => place(root, &label),
+            Err(_) => ("unreadable", Path::new(project).join(&label)),
         };
-        out.push(Material { kind: kind.into(), openable: state == "ok" && openable(&path), cad: state == "ok" && cad_file(&path), path: shown(&path), label, state, candidates: found });
+        out.push(Material { kind: kind.into(), openable: state == "ok" && openable(&path), cad: state == "ok" && cad_file(&path), path: shown(&path), label, state, candidates: Vec::new() });
+    }
+    // 見つからない資料の移動先は、まとめて1回で探す
+    let name_of = |m: &Material| Path::new(&m.label).file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let wanted: Vec<String> = out.iter().filter(|m| search && m.state == "missing" && searchable(&m.label)).map(name_of).collect();
+    if let (Ok(root), false) = (&root, wanted.is_empty()) {
+        let found = candidates(root, &wanted);
+        for m in out.iter_mut().filter(|m| m.state == "missing" && searchable(&m.label)) {
+            m.candidates = found.get(&name_of(m)).cloned().unwrap_or_default();
+        }
     }
     out
 }
@@ -148,18 +168,20 @@ fn reported(task: &Task) -> Result<Vec<(&'static str, String)>, String> {
     }
     Ok(out)
 }
-fn of_task(key: &str) -> Result<(PathBuf, Vec<Material>), String> {
+fn of_task(key: &str, search: bool) -> Result<(PathBuf, Vec<Material>), String> {
     let task = workspace()?.tasks.into_iter().find(|t| t.key == key).ok_or("タスクが見つかりません")?;
-    let items = list(&task.project, &task.docs, &reported(&task)?);
+    let items = list(&task.project, &task.docs, &reported(&task)?, search);
     Ok((PathBuf::from(&task.project), items))
 }
+// 資料の一覧・プレビュー・開く は、ファイルを読み、プロジェクトの中をたどるので、画面のスレッドでは動かさない（off_screen）。
 #[tauri::command]
-pub fn task_materials(key: String) -> Result<Vec<Material>, String> {
-    Ok(of_task(&key)?.1)
+pub async fn task_materials(key: String) -> Result<Vec<Material>, String> {
+    off_screen(move || Ok(of_task(&key, true)?.1)).await
 }
 // 画面が選んだ資料（種類と名前）を、もう一度そのタスクの記録から探して場所を決める。候補は、その資料の候補の一覧にあるものだけ。
+// 候補を選んでいないとき（資料そのものを開く）は、移動先を探し直さない。
 fn chosen(key: &str, kind: &str, label: &str, candidate: Option<&str>) -> Result<PathBuf, String> {
-    let (project, items) = of_task(key)?;
+    let (project, items) = of_task(key, candidate.is_some())?;
     let item = items.into_iter().find(|m| m.kind == kind && m.label == label).ok_or("このタスクの資料ではありません")?;
     let root = project.canonicalize().map_err(|_| "プロジェクトの場所を確認できません")?;
     let target = match candidate {
@@ -197,17 +219,36 @@ pub fn read_text(path: &Path) -> (&'static str, String) {
 }
 // 読み取り専用のプレビュー（UTF-8・512 KiB まで）。
 #[tauri::command]
-pub fn material_text(key: String, kind: String, label: String, candidate: Option<String>) -> Result<serde_json::Value, String> {
-    let path = chosen(&key, &kind, &label, candidate.as_deref())?;
-    let (status, body) = read_text(&path);
-    Ok(serde_json::json!({ "status": status, "body": body, "path": shown(&path) }))
+pub async fn material_text(key: String, kind: String, label: String, candidate: Option<String>) -> Result<serde_json::Value, String> {
+    off_screen(move || {
+        let path = chosen(&key, &kind, &label, candidate.as_deref())?;
+        let (status, body) = read_text(&path);
+        Ok(serde_json::json!({ "status": status, "body": body, "path": shown(&path) }))
+    })
+    .await
 }
-// 「原本を開く」（既定のアプリ。文書・画像・表だけ）と「保存場所を開く」。
+// 左の欄の「KATACHI（3D CAD）」：同梱の 3D CAD の画面を、ファイルを渡さずに起動する。
 #[tauri::command]
-pub fn material_open(window: tauri::WebviewWindow, key: String, kind: String, label: String, candidate: Option<String>, how: String) -> Result<(), String> {
+pub fn open_cad(window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "main" {
         return Err("メイン画面から操作してください".into());
     }
+    // 検証用：起動する代わりに、保存フォルダーへ開く先を書き出す。
+    if std::env::var_os("KAGARI_OPEN_FIXTURE").is_some() {
+        return fs::write(home()?.join("opened-file.txt"), "cad\t").map_err(|e| e.to_string());
+    }
+    let app = cad_app().ok_or("CAD の画面（katachi.exe）が見つかりません。KAGARI のフォルダーで build-katachi-desktop.ps1 を実行して組み立ててください")?;
+    Command::new(app).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+// 「原本を開く」（既定のアプリ。文書・画像・表だけ）と「保存場所を開く」。
+#[tauri::command]
+pub async fn material_open(window: tauri::WebviewWindow, key: String, kind: String, label: String, candidate: Option<String>, how: String) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    off_screen(move || open_chosen(key, kind, label, candidate, how)).await
+}
+fn open_chosen(key: String, kind: String, label: String, candidate: Option<String>, how: String) -> Result<(), String> {
     let path = chosen(&key, &kind, &label, candidate.as_deref())?;
     let plain = shown(&path);
     let args = match how.as_str() {
@@ -252,8 +293,8 @@ mod tests {
         let project = root.to_string_lossy().into_owned();
         let docs = ["spec.md".to_string(), "moved/log.md".to_string(), "out/spec.md".to_string()];
         let reported = [("入力資料", "..\\outside.md".to_string()), ("成果物", "gone.md".to_string()), ("成果物", "tool.exe".to_string()), ("成果物", "out/spec.md".to_string()), ("入力資料", "../never/x.md".to_string())];
-        let items = list(&project, &docs, &reported);
-        let row = |i: usize| (items[i].kind.as_str(), items[i].label.as_str(), items[i].state, items[i].openable, items[i].candidates.clone());
+        let items = list(&project, &docs, &reported, true);
+        let row =|i: usize| (items[i].kind.as_str(), items[i].label.as_str(), items[i].state, items[i].openable, items[i].candidates.clone());
         assert_eq!(items.len(), 7); // 同じ種類・同じ名前の重なり（成果物 out/spec.md）は1つ
         assert_eq!(row(0), ("仕様書", "spec.md", "ok", true, vec![]));
         assert_eq!(row(1), ("作業ログ", "moved/log.md", "missing", false, vec!["archive\\2026\\log.md".to_string()])); // node_modules の中は候補にしない
@@ -263,7 +304,35 @@ mod tests {
         assert_eq!(row(4), ("成果物", "gone.md", "missing", false, vec![]));
         assert_eq!(row(5), ("成果物", "tool.exe", "ok", false, vec![])); // 実行される種類は「原本を開く」にしない
         assert_eq!(row(6).2, "outside"); // 無いファイルでも、範囲の外へ出る書き方は外
-        assert_eq!(list("Z:\\no\\such\\project", &docs, &[])[0].state, "unreadable");
+        assert_eq!(list("Z:\\no\\such\\project", &docs, &[], true)[0].state, "unreadable");
+        // 候補を使わない呼び出し（資料そのものを開く）では、移動先を探さない
+        assert!(list(&project, &docs, &reported, false).iter().all(|m| m.candidates.is_empty()));
+    }
+    #[test]
+    fn candidates_are_found_in_one_pass_and_skip_what_is_not_a_place() {
+        let (_keep, root) = tree();
+        for d in ["vendor/lib", ".worktrees/other/archive", "deep/a"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+        }
+        for f in ["vendor/lib/log.md", ".worktrees/other/archive/log.md", "deep/a/Note.MD", "deep/workspace.tsv"] {
+            fs::write(root.join(f), "x").unwrap();
+        }
+        // 名前が2つでも1回でたどる。大文字小文字は区別しない。vendor・.worktrees・node_modules の中は候補にしない
+        let found = candidates(&root, &["LOG.md".to_string(), "note.md".to_string(), "none.md".to_string(), String::new()]);
+        assert_eq!(found.len(), 3);
+        assert_eq!(found["log.md"], vec!["archive\\2026\\log.md".to_string()]);
+        assert_eq!(found["note.md"], vec!["deep\\a\\Note.MD".to_string()]);
+        assert!(found["none.md"].is_empty());
+        // ファイルの場所でない書き方（環境変数・使えない字・説明の中のコロン）は、同じ名前があっても探さない
+        for (label, yes) in [("moved/log.md", true), ("C:\\x\\log.md", true), ("%LOCALAPPDATA%\\RustAIWorkspace\\workspace.tsv", false), ("workspace.tsv の行: P", false), ("what?.md", false), ("a|b", false)] {
+            assert_eq!(searchable(label), yes, "{label}");
+        }
+        let project = root.to_string_lossy().into_owned();
+        let reported = [("入力資料", "%LOCALAPPDATA%\\RustAIWorkspace\\workspace.tsv".to_string()), ("入力資料", "old/workspace.tsv".to_string()), ("成果物", "moved/note.md".to_string())];
+        let items = list(&project, &[], &reported, true);
+        assert_eq!((items[0].state, items[0].candidates.len()), ("missing", 0));
+        assert_eq!(items[1].candidates, vec!["deep\\workspace.tsv".to_string()]);
+        assert_eq!(items[2].candidates, vec!["deep\\a\\Note.MD".to_string()]);
     }
     #[test]
     fn preview_reads_utf8_text_up_to_the_limit() {

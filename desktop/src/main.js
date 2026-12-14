@@ -2,7 +2,7 @@ import {modulePage} from './modules.js';
 import {toolDialog} from './tool-dialog.js';
 import {aiLabel,askFold,askFor} from './ai-view.js';
 import {materialsFold} from './materials-view.js';
-import {projectTree,savedLayout,saveLayout} from './project-tree.js';
+import {projectTree,projectLabel,savedLayout,saveLayout} from './project-tree.js';
 import {paneSizer,savedWidth} from './pane-size.js';
 import wasmUrl from './generated/view.wasm?url';
 import './style.css';
@@ -11,6 +11,7 @@ import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
 import {quick,openQuick,quickBox} from './quick-add.js';
 import {editHead,focusEdit,rowMarks} from './task-edit.js';
+import {usageCard} from './usage-view.js';
 import glyphs from './icons.json';
 const invoke = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
 const phases = ['計画', '実行', 'チェック', '改善'];
@@ -111,7 +112,7 @@ function toolsWidget(){
  return page;
 }
 function taskRoute(t){const i=mode==='work'&&phase>=0&&matchesPhase(phase,t.named,t.linked,t.state,+t.improvement)?phase:t.named;return t.key.startsWith('old-')?'work':'task-'+t.key+(phaseId[i]?'-'+phaseId[i]:'')}
-function projName(p){return p.split(/[\\/]/).filter(Boolean).pop()||p}
+function projName(p){return projectLabel(p)}
 function taskName(t){return t.title.replace(/^(計画|実行|チェック|改善)\s*[｜|]\s*/,'')||t.title}
 function inView(t){
  return (stateFilter<0||t.state===stateFilter)&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement));
@@ -165,6 +166,8 @@ async function choose(task,saved){
  if(check.status==='fulfilled')checkReport=check.value;else checkError=String(check.reason);
  if(!turns.some(t=>t.group===pickedGroup))pickedGroup='';
  if(!turns.some(t=>t.key===pickedTurn))pickedTurn='';
+ // 開いたら、いちばん新しい会話の「作業の途中経過」（結果と次にすること）まで出す。依頼 → AIのアイコン と押さなくてよい
+ if(!saved&&turns.length){const v=turns.at(-1);conversation=inspectorOpen=true;runTab='progress';pickedTurn=v.key;pickedGroup=v.group}
  drawDetail();
 }
 function reconcile(){const rows=visibleTasks();return choose(rows.find(t=>t.key===current?.key)||rows[0])}
@@ -458,7 +461,13 @@ function drawDetail(){
  // @ai に新しいスレッドで依頼して、そのスレッドをこのタスクに結ぶ（結べるのは番号のあるタスクだけ）。
  if(/^[0-9a-f]{32}$/.test(t.key))diagram.append(askFold({task:t,title:taskName(t),doc,btn,selector,invoke,msg,onSent:async(sent,memo,pics=[])=>{if(sent.links){aiLinks=sent.links;aiLinksError=''}if(memo||pics.length)await clearReplyText(t.key,memo,pics).catch(()=>{});drawDetail()}}));
  if(!t.key.startsWith('old-'))diagram.append(materialsFold({task:t,doc,btn,invoke,markdown,projName,taskName}));
- const panel=runPanel({task:t,turn,summary:turn?rowSummary(turn):[],when:turn?startTime(turn.stamp):'',tab:runTab,invoke,doc,btn,onTab:tab=>{runTab=tab;drawDetail()},onReply:note=>{
+ const old=t.key.startsWith('old-'),newest=turns.at(-1);
+ const panel=runPanel({task:t,turn,summary:turn?rowSummary(turn):[],when:turn?startTime(turn.stamp):'',tab:runTab,invoke,doc,btn,onTab:tab=>{runTab=tab;drawDetail()},
+  latest:!turn||turn.key===newest?.key,done:t.state===3,
+  onLatest:()=>{expandedTurns?.add(newest.key);pickedTurn=newest.key;pickedGroup=newest.group;conversation=true;inspectorOpen=true;runTab='progress';drawDetail()},
+  onWrite:old?null:()=>{const box=host.querySelector('.composer textarea');if(box){box.scrollIntoView({block:'center'});box.focus({preventScroll:true})}},
+  onDone:old?null:()=>changeState(t,3),
+  onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
  }});
  if(runTab==='quality'||runTab==='progress')reader.append(panel);
@@ -599,7 +608,7 @@ function overview(){
  const notice=btn('@ai',()=>openTool('ai'),'ai','ai-notice');notice.replaceChildren(icon('ai'),doc('span',''));notice.hidden=true;view.append(notice);
  const tasks=space.tasks.filter(t=>!project||t.project===project);
  const dashboard=doc('div','cycle-dashboard');view.append(dashboard);
- const cycle=doc('section','home-cycle');const cycleHead=doc('div','bar');cycleHead.append(doc('h3','','PDCAサイクル'),toolButton('週の計画','plan','plan'));cycle.append(cycleHead,phaseBar(tasks));dashboard.append(cycle,nextWork(tasks));view.append(toolsWidget());
+ const cycle=doc('section','home-cycle');const cycleHead=doc('div','bar');cycleHead.append(doc('h3','','PDCAサイクル'),toolButton('週の計画','plan','plan'));cycle.append(cycleHead,phaseBar(tasks));dashboard.append(cycle,nextWork(tasks));view.append(usageCard({doc,btn,invoke}),toolsWidget());
  const pending=tasks.filter(t=>t.state===2);
  const queue=doc('section','card home-queue'),queueHead=doc('div','bar');
  const review=btn('確認待ち '+pending.length+'件を開く',()=>{remember();mode='work';stateFilter=2;phase=-1;query='';reconcile()},'review');
@@ -871,7 +880,10 @@ function render(){
    const b=btn(title,()=>id==='modules'?showModules():navigate(id),k,mode===id?'active':'',true);b.setAttribute('aria-current',mode===id?'page':'false');header.append(b);
  }
  
- for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan','ai'].includes(item[0]))){const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');if(route==='ai')b.dataset.ai='';header.append(b)}
+ for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan','ai'].includes(item[0]))){
+  // 同梱の 3D CAD「KATACHI」のショートカット（@ai の上）。画面を切り替えず、KATACHI を別の窓で起動する。
+  if(route==='ai')header.append(btn('KATACHI（3D CAD）を開く',()=>invoke('open_cad').then(()=>msg('KATACHI（3D CAD）を開きました'),e=>msg(String(e))),'cad','',true));
+  const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');if(route==='ai')b.dataset.ai='';header.append(b)}
  const reload=btn('更新',()=>refresh(),'retry','',true);reload.classList.add('reload');header.append(reload);app.append(header);
  if(mode.startsWith('tool/')){const host=doc('main','tools feature-page');app.append(host);mountTool(mode.slice(5),host)}
  else if(mode==='modules'){app.append(modulePage({space,view:moduleView,doc,btn,icon,selector,invoke,projName,taskName,markdown,openTask:t=>openRecord(t,'','request')}))}
