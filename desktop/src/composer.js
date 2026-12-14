@@ -11,6 +11,13 @@ async function storage(key,value){
   tx.oncomplete=()=>resolve(req.result);tx.onabort=tx.onerror=()=>reject(tx.error);
  });
 }
+// @ai の依頼に添えて送ったあと、返信の欄の文を消す（画像と依頼先の選択は残す）。添えたあとに欄の文を書き換えていたら消さない。
+// まだ送っていないタスクは、下書きがないとタスクのメモが入り直すので、空の文を保存しておく。
+export async function clearReplyText(key,memo){
+ const v=await storage(key);
+ if(v&&(v.token||v.text!==memo))return false;
+ await storage(key,{...(v||{images:[],token:''}),text:''});return true;
+}
 function readFile(file){
  return new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>fail(r.error);r.readAsDataURL(file)});
 }

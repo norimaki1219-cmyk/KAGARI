@@ -105,7 +105,32 @@ await press('この読みで送る');
 await until("document.querySelector('#status')?.textContent==='新しいスレッドには前の発言がないので、^n（前の発言を指す書き方）は使えません'",'^n');
 assert.equal(posts().length,3);
 
-// 8. 結べないものには送らない（番号のないタスク・場所の名前・題・記録が読めない・結びが20）
+// 7b. 返信の欄の文を添えて送ったら、返信の欄の文を消す。添えたあとに欄を書き換えていたら消さない
+const reply=value=>ev("(()=>{const t=document.querySelector('.composer textarea');t.value="+JSON.stringify(value)+";t.dispatchEvent(new Event('input'))})()");
+const replyText=()=>ev("document.querySelector('.composer textarea')?.value");
+const viaReply=async words=>{
+ await until("[...(document.querySelectorAll('.composer select')[0]?.options||[])].some(o=>o.value==='Muse')",'返信の欄');
+ await reply(words);
+ await ev("(()=>{const s=document.querySelectorAll('.composer select')[0];s.value='Muse';s.dispatchEvent(new Event('change'))})()");
+ await ev("document.querySelector('.composer .bar button.primary').click()");
+ const made='req @Muse (ac.halt+fit th:th"見積もりを”出す”" on:th"'+words+'")';
+ await until(opened("document.querySelector('"+box+" textarea')?.value==="+JSON.stringify(made)),'添えた写し');
+ checked('#1 '+made);await checkCopy();return made;
+};
+posted(63);let made=await viaReply('ここを見てください');
+await reply('書き換えた文');await new Promise(r=>setTimeout(r,300));
+await press('この読みで送る');
+await until("(document.querySelector('#status')?.textContent||'').startsWith('送りました（新しいスレッド 63 ')",'送った（書き換えたあと）');
+assert.equal(posts().length,4);assert.equal(posts()[3].body.text,'#1 '+made);
+await until("document.querySelector('.composer textarea')?.value==='書き換えた文'",'書き換えた文は残る');
+posted(64);made=await viaReply('色は青で');
+await press('この読みで送る');
+await until("(document.querySelector('#status')?.textContent||'').startsWith('送りました（新しいスレッド 64 ')",'送った（添えた文のまま）');
+assert.equal(posts().length,5);assert.equal(posts()[4].body.text,'#1 '+made);
+await until("document.querySelector('.composer textarea')?.value===''",'返信の欄の文が消える');
+assert.equal(await replyText(),'');
+
+// 8.結べないものには送らない（番号のないタスク・場所の名前・題・記録が読めない・結びが20）
 const call=args=>ev("window.__TAURI__.core.invoke('ai_ask',"+JSON.stringify({task:B,place:'os',title:'題',text:copy,reading,...args})+").then(()=>'sent',e=>String(e))");
 checked();
 assert.equal(await call({task:'old-3'}),'このタスクは @ai と結べません（番号のないタスクです）');
@@ -116,7 +141,7 @@ assert.equal(await call({}),'@ai との結びの記録（ai-links.json）を読�
 assert.equal(fs.readFileSync(linksFile,'utf8'),'{broken');
 fs.writeFileSync(linksFile,JSON.stringify({[B]:Array.from({length:20},(_,i)=>({thread:String(i+1),place:'os'}))}));
 assert.equal(await call({}),'1つのタスクに結べるスレッドは20までです');
-assert.equal(posts().length,3,'どれも送っていない');
+assert.equal(posts().length,5,'どれも送っていない');
 assert.equal(await ev("window.__TAURI__.core.invoke('ai_template',{to:'Owner',title:'x'}).then(v=>v,e=>String(e))"),'宛先を選んでください');
 console.log('PASS @ai ask: writable places and readers only, template, edit hides send, recheck, new thread body, linked once per send, refusal keeps copy, ^n refused, unlinkable refused');
 }finally{k.close()}

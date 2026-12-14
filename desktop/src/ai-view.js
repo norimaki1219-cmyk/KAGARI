@@ -232,10 +232,10 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
   for(const n of d.notes)result.append(doc('p','muted','知らせ：'+n));
   result.append(doc('p','ai-effect',['新しいスレッドができ、このタスクに結びます。',d.effect].filter(Boolean).join('')),
    run('この読みで送る',async()=>{
-    const {text,d}=st.checked;
+    const {text,d}=st.checked,memo=st.memo;
     const sent=await invoke('ai_ask',{task:task.key,place:st.place,title:st.title,text,reading:d.reading});
     Object.assign(st,{open:false,text:'',auto:'',checked:null,note:'',memo:'',rest:0,force:false,title:title.trim().slice(0,100)});
-    onSent(sent);
+    await onSent(sent,memo); // 添えた文があれば、返信の欄の文を消してから描き直す
     msg('送りました（新しいスレッド '+(sent.thread?.thread||'？')+' の #'+sent.n+'）'+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.linkError?'　'+sent.linkError:''));
    },'send','primary'));
  }
