@@ -223,7 +223,7 @@ pub async fn ai_messages(window: tauri::WebviewWindow, thread: String) -> Result
     tauri::async_runtime::spawn_blocking(move || fetch("messages", &thread).and_then(|raw| digest_messages(&raw))).await.map_err(|e| e.to_string())?
 }
 // ---- 書く：写しを検査して日本語の読みを確かめてから、今あるスレッドへ（または、タスクから新しいスレッドで）送る。
-// 送る先は /api/ai/check（保存しない）と /api/ai/messages（発言）だけ。提案を認める/断る・場所の権限を変える・依頼の表を直す口は持たない。
+// 送る先は /api/ai/check（保存しない）と /api/ai/messages（発言）、依頼に付ける画像の /api/ai/images（上げる・付かなかった分を消す）だけ。提案を認める/断る・場所の権限を変える・依頼の表を直す口は持たない。
 // 合言葉で送るので、発言はオーナーの名前になる。送るのは画面の「この読みで送る」を押したときだけで、
 // ai_post は検査をやり直し、画面に見せた読みと同じときだけ送る（読みを見ていない写しは送らない）。
 const SEND: &str = r#"
@@ -291,12 +291,177 @@ pub fn thread_title(title: &str) -> Result<String, String> {
     }
     Ok(title.to_string())
 }
-pub fn new_thread_body(place: &str, title: &str, text: &str) -> Result<String, String> {
+/// images は、先に上げた画像の番号（0〜3個）。なければ項目ごと付けない（今までの本文と同じ）。
+pub fn new_thread_body(place: &str, title: &str, text: &str, images: &[u64]) -> Result<String, String> {
     if !word(place) {
         return Err("場所の名前を確認してください".into());
     }
     let title = thread_title(title)?;
-    Ok(serde_json::json!({ "place": place, "title": title, "text": copy_of(text)? }).to_string())
+    if images.len() > MAX_PICTURES {
+        return Err(TOO_MANY.into());
+    }
+    let mut body = serde_json::json!({ "place": place, "title": title, "text": copy_of(text)? });
+    if !images.is_empty() {
+        body["images"] = serde_json::json!(images);
+    }
+    Ok(body.to_string())
+}
+// ---- 依頼に付ける画像（2026-12-14〜）。@ai の決まり：1つの発言に3枚・1枚 1MB・PNG／JPEG／GIF／WebP。写しには入れず、発言に付く物。
+// 先に1枚ずつ上げて番号をもらい（POST /api/ai/images。本文＝画像そのまま）、発言の images に番号を入れる。
+// 大きい画像を縮めるのは画面の側（送る前）。ここでは大きさと種類を確かめるだけで、合わなければ何も送らない。
+pub const MAX_PICTURES: usize = 3;
+pub const MAX_PICTURE_BYTES: usize = 1024 * 1024;
+const TOO_MANY: &str = "依頼に付けられる画像は3枚までです。外してから送ってください";
+#[derive(serde::Deserialize)]
+pub struct AskPicture {
+    data: String,
+}
+/// 中身の頭のバイトから種類を見分ける（@ai の側と同じ見分け方）。
+pub fn picture_type(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("image/png")
+    } else if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if b.len() >= 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+/// 画面から来た画像（base64）を、送れる形（種類とバイト列）にする。枚数・大きさ・種類が合わなければ全体を断る。
+pub fn pictures_of(list: &[AskPicture]) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    if list.len() > MAX_PICTURES {
+        return Err(TOO_MANY.into());
+    }
+    list.iter()
+        .enumerate()
+        .map(|(i, p)| {
+            // base64 は元の 4/3 倍。読む前に大きさで断る
+            if p.data.len() > MAX_PICTURE_BYTES / 3 * 4 + 8 {
+                return Err(format!("{}枚目の画像が 1MB を超えています。小さくしてから送ってください", i + 1));
+            }
+            let bytes = STANDARD.decode(&p.data).map_err(|_| format!("{}枚目の画像を読み取れません", i + 1))?;
+            if bytes.len() > MAX_PICTURE_BYTES {
+                return Err(format!("{}枚目の画像が 1MB を超えています。小さくしてから送ってください", i + 1));
+            }
+            let kind = picture_type(&bytes).ok_or_else(|| format!("{}枚目の画像は PNG・JPEG・GIF・WebP のどれでもありません", i + 1))?;
+            Ok((kind, bytes))
+        })
+        .collect()
+}
+const PICTURE: &str = r#"
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+$keyfile=Join-Path $env:LOCALAPPDATA 'progress/secrets/view.dpapi'
+if(!(Test-Path -LiteralPath $keyfile)){exit 4}
+$path=$env:KAGARI_AI_PATH
+$up=$path -ceq 'images'
+if($up){if($env:KAGARI_AI_TYPE -cnotmatch '^image/(png|jpeg|gif|webp)$' -or !(Test-Path -LiteralPath $env:KAGARI_AI_FILE -PathType Leaf)){exit 2}}
+elseif($path -cnotmatch '^images/[0-9]{1,12}$'){exit 2}
+try{
+ $secret=ConvertTo-SecureString ([IO.File]::ReadAllText($keyfile).Trim())
+ $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)
+ try{$auth=@{Authorization='Bearer '+[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)}}finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)}
+ $url='https://progress.eda-edamap.workers.dev/api/ai/'+$path
+ if($up){$r=Invoke-WebRequest $url -Method Post -InFile $env:KAGARI_AI_FILE -ContentType $env:KAGARI_AI_TYPE -Headers $auth -MaximumRedirection 0 -TimeoutSec 60 -UseBasicParsing}
+ else{$r=Invoke-WebRequest $url -Method Delete -Headers $auth -MaximumRedirection 0 -TimeoutSec 20 -UseBasicParsing}
+ [Console]::Out.Write([Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()))
+}catch{
+ $res=$_.Exception.Response
+ if(!$res){exit 2}
+ $code=$res.StatusCode.value__
+ if($code -eq 401){exit 3}
+ if($code -lt 400 -or $code -ge 500){exit 2}
+ try{
+  $stream=$res.GetResponseStream();try{$stream.Position=0}catch{}
+  [Console]::Out.Write((New-Object IO.StreamReader($stream,[Text.Encoding]::UTF8)).ReadToEnd())
+ }catch{}
+ exit 5
+}
+"#;
+/// 画像の口（上げる＝file あり・消す＝file なし）を1回呼ぶ。送る先は /api/ai/images と /api/ai/images/<番号> だけ。
+fn picture_call(path: &str, kind: &str, file: Option<&Path>) -> Result<String, Fail> {
+    use std::os::windows::process::CommandExt;
+    let other = |e: String| Fail::Other(e);
+    let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or_else(|| other("Windowsの場所が不明です".into()))?);
+    let mut cmd = Command::new(system.join("System32/WindowsPowerShell/v1.0/powershell.exe"));
+    cmd.creation_flags(0x08000000).env("KAGARI_AI_PATH", path).env("KAGARI_AI_TYPE", kind);
+    if let Some(file) = file {
+        cmd.env("KAGARI_AI_FILE", file);
+    }
+    let out = cmd
+        .args(["-NoProfile", "-NonInteractive", "-Command", PICTURE])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map_err(|e| other(e.to_string()))?;
+    match out.status.code() {
+        Some(0) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Some(4) => Err(other(NO_KEY.into())),
+        Some(3) => Err(other("合言葉が合いません。進捗ダッシュボードの鍵の保管を確かめてください".into())),
+        Some(5) => Err(Fail::Refused(refusal(&String::from_utf8_lossy(&out.stdout)))),
+        _ => Err(other("画像を送れませんでした。通信を確かめて、もう一度押してください".into())),
+    }
+}
+/// 上げた結果の番号。
+pub fn uploaded_id(raw: &str) -> Result<u64, String> {
+    parsed(raw)?["id"].as_u64().filter(|n| *n > 0).ok_or_else(|| "画像を上げましたが、番号を読み取れません。もう一度押してください".to_string())
+}
+/// 画像を1枚上げて番号を返す。
+/// 検証用：通信の代わりに ai-image.json を読む（並びなら、これまでに上げた回数の番目。足りなければ最後の物）。error のある応答は「断られた」。
+/// 上げた種類と大きさは ai-sent.jsonl に書き足す（中身は書かない）。
+fn upload(kind: &str, bytes: &[u8]) -> Result<u64, Fail> {
+    let other = |e: String| Fail::Other(e);
+    if std::env::var_os("KAGARI_AI_FIXTURE").is_some() {
+        let dir = home().map_err(other)?;
+        let before = fs::read_to_string(dir.join("ai-sent.jsonl")).unwrap_or_default().lines().filter(|l| l.contains(r#""path":"images""#)).count();
+        fixture_log(&serde_json::json!({ "path": "images", "type": kind, "bytes": bytes.len() })).map_err(other)?;
+        let raw = fs::read_to_string(dir.join("ai-image.json")).map_err(|_| other("画像を送れませんでした。通信を確かめて、もう一度押してください".into()))?;
+        let v = parsed(&raw).map_err(other)?;
+        let one = match v.as_array() {
+            Some(list) => list.get(before.min(list.len().saturating_sub(1))).cloned().unwrap_or_default(),
+            None => v,
+        };
+        if one.get("error").is_some() {
+            return Err(Fail::Refused(refusal(&one.to_string())));
+        }
+        return uploaded_id(&one.to_string()).map_err(other);
+    }
+    let dir = tempfile::tempdir().map_err(|e| other(e.to_string()))?;
+    let file = dir.path().join("picture");
+    fs::write(&file, bytes).map_err(|e| other(e.to_string()))?;
+    uploaded_id(&picture_call("images", kind, Some(&file))?).map_err(other)
+}
+/// 発言に付かなかった画像を消す（うまくいかなくても先へ進む。付かない画像は @ai の側でも1日で消える）。
+fn discard(ids: &[u64]) {
+    for id in ids {
+        if std::env::var_os("KAGARI_AI_FIXTURE").is_some() {
+            let _ = fixture_log(&serde_json::json!({ "path": format!("images/{id}"), "method": "delete" }));
+        } else {
+            let _ = picture_call(&format!("images/{id}"), "", None);
+        }
+    }
+}
+fn fixture_log(line: &serde_json::Value) -> Result<(), String> {
+    use std::io::Write;
+    let mut log = fs::OpenOptions::new().create(true).append(true).open(home()?.join("ai-sent.jsonl")).map_err(|e| e.to_string())?;
+    writeln!(log, "{line}").map_err(|e| e.to_string())
+}
+/// 送れなかったわけ：@ai が断った（保存されていないと分かる）か、それ以外（通信など。送れたか分からない場合を含む）。
+pub enum Fail {
+    Refused(String),
+    Other(String),
+}
+impl Fail {
+    fn text(self) -> String {
+        match self {
+            Fail::Refused(s) | Fail::Other(s) => s,
+        }
+    }
 }
 /// タスクの題を th"…" の中に入れられる形にする：" は ”、改行・制御文字は空白、続く空白は1つ、160文字まで（@ai の値の決まり）。
 /// 鍵らしい英数字の並びはそのまま残す（@ai の検査が断り、写しを直してから送る）。
@@ -373,18 +538,20 @@ pub fn refusal(raw: &str) -> String {
     if said.is_empty() { "@ai に断られました。写しと場所を確かめてください".into() } else { said }
 }
 fn send(what: &str, body: String) -> Result<String, String> {
-    let unsure = || if what == "messages" { "送れたか分かりません。「スレッドを更新」で確かめてから、送り直してください".to_string() } else { "@ai で確かめられませんでした。通信を確かめて、もう一度押してください".to_string() };
+    send_raw(what, body).map_err(Fail::text)
+}
+fn send_raw(what: &str, body: String) -> Result<String, Fail> {
+    let other = |e: String| Fail::Other(e);
+    let unsure = || Fail::Other(if what == "messages" { "送れたか分かりません。「スレッドを更新」で確かめてから、送り直してください".to_string() } else { "@ai で確かめられませんでした。通信を確かめて、もう一度押してください".to_string() });
     // 検証用：通信の代わりに、保存フォルダーの応答のファイルを読む。送る本文は ai-sent.jsonl に書き足す。error のある応答は「断られた」として扱う。
     if std::env::var_os("KAGARI_AI_FIXTURE").is_some() {
-        use std::io::Write;
-        let dir = home()?;
-        let mut log = fs::OpenOptions::new().create(true).append(true).open(dir.join("ai-sent.jsonl")).map_err(|e| e.to_string())?;
-        writeln!(log, "{}", serde_json::json!({ "path": what, "body": serde_json::from_str::<serde_json::Value>(&body).map_err(|e| e.to_string())? })).map_err(|e| e.to_string())?;
+        let dir = home().map_err(other)?;
+        fixture_log(&serde_json::json!({ "path": what, "body": serde_json::from_str::<serde_json::Value>(&body).map_err(|e| other(e.to_string()))? })).map_err(other)?;
         let raw = fs::read_to_string(dir.join(if what == "check" { "ai-check.json" } else { "ai-post.json" })).map_err(|_| unsure())?;
-        return if parsed(&raw).map(|v| v.get("error").is_some()).unwrap_or(false) { Err(refusal(&raw)) } else { Ok(raw) };
+        return if parsed(&raw).map(|v| v.get("error").is_some()).unwrap_or(false) { Err(Fail::Refused(refusal(&raw))) } else { Ok(raw) };
     }
     use std::os::windows::process::CommandExt;
-    let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windowsの場所が不明です")?);
+    let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or_else(|| other("Windowsの場所が不明です".into()))?);
     let out = Command::new(system.join("System32/WindowsPowerShell/v1.0/powershell.exe"))
         .creation_flags(0x08000000)
         .env("KAGARI_AI_PATH", what)
@@ -393,12 +560,12 @@ fn send(what: &str, body: String) -> Result<String, String> {
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| other(e.to_string()))?;
     match out.status.code() {
         Some(0) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
-        Some(4) => Err(NO_KEY.into()),
-        Some(3) => Err("合言葉が合いません。進捗ダッシュボードの鍵の保管を確かめてください".into()),
-        Some(5) => Err(refusal(&String::from_utf8_lossy(&out.stdout))),
+        Some(4) => Err(other(NO_KEY.into())),
+        Some(3) => Err(other("合言葉が合いません。進捗ダッシュボードの鍵の保管を確かめてください".into())),
+        Some(5) => Err(Fail::Refused(refusal(&String::from_utf8_lossy(&out.stdout)))),
         _ => Err(unsure()),
     }
 }
@@ -488,12 +655,14 @@ pub fn ai_note_rest(note: String) -> usize {
 /// タスクから新しいスレッドで依頼する。守りは ai_post と同じ（送る直前に検査をやり直し、見せた読みと同じときだけ送る）。
 /// 結べないタスク（番号なし・結びが20・記録が読めない）なら送らない。送れたら、できたスレッドをそのタスクに結ぶ（番号・場所・題だけ）。
 #[tauri::command]
-pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, title: String, text: String, reading: String) -> Result<serde_json::Value, String> {
+pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, title: String, text: String, reading: String, pictures: Option<Vec<AskPicture>>) -> Result<serde_json::Value, String> {
     if window.label() != "main" {
         return Err("メイン画面から操作してください".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let body = new_thread_body(&place, &title, &text)?;
+        // 画像は、ほかの確かめ（題・場所・結び・読み）がすべて通ってから上げる。合わない画像が1枚でもあれば、何も送らない。
+        let pictures = pictures_of(&pictures.unwrap_or_default())?;
+        new_thread_body(&place, &title, &text, &[])?;
         linked(read_links()?, &task, AiLink { thread: "0".into(), place: place.clone(), place_label: String::new(), title: String::new() })?;
         let now = digest_check(&send("check", body_of("check", "", &text)?)?)?;
         if !now.ok || reading.is_empty() || now.reading != reading {
@@ -502,8 +671,28 @@ pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, t
         if points_back(&now.text) {
             return Err("新しいスレッドには前の発言がないので、^n（前の発言を指す書き方）は使えません".to_string());
         }
-        let raw = send("messages", body)?;
+        // 1枚ずつ上げる。途中で止まったら、そこまでに上げた分を消して、発言は送らない。
+        let mut ids = Vec::new();
+        for (i, (kind, bytes)) in pictures.iter().enumerate() {
+            match upload(kind, bytes) {
+                Ok(id) => ids.push(id),
+                Err(e) => {
+                    discard(&ids);
+                    return Err(format!("{}枚目の画像を送れなかったので、依頼は送っていません：{}", i + 1, e.text()));
+                }
+            }
+        }
+        let raw = match send_raw("messages", new_thread_body(&place, &title, &text, &ids)?) {
+            Ok(raw) => raw,
+            // 断られた＝発言は保存されていないので、上げた画像を消す。送れたか分からないときは消さない（付いているかもしれない）。
+            Err(Fail::Refused(e)) => {
+                discard(&ids);
+                return Err(e);
+            }
+            Err(Fail::Other(e)) => return Err(e),
+        };
         let mut done = digest_posted(&raw)?;
+        done["images"] = ids.len().into();
         let tied = posted_thread(&raw).and_then(|link| {
             let all = linked(read_links()?, &task, link.clone())?;
             write_links(&all)?;
@@ -610,10 +799,10 @@ pub fn ai_unlink(window: tauri::WebviewWindow, task: String, thread: String) -> 
 }
 #[cfg(test)]
 mod tests {
-    use super::{address, ask_template, note_parts, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, linked, new_thread_body, path_of, points_back, posted_thread, quoted, refusal, thread_title, unlinked, AiLink, AiLinks, AiNote, AiTask};
+    use super::{picture_type, pictures_of, uploaded_id, AskPicture, MAX_PICTURE_BYTES, address, ask_template, note_parts, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, linked, new_thread_body, path_of, points_back, posted_thread, quoted, refusal, thread_title, unlinked, AiLink, AiLinks, AiNote, AiTask};
     #[test]
     fn asks_in_a_new_thread_with_place_title_and_copy_only() {
-        let body: serde_json::Value = serde_json::from_str(&new_thread_body("os", "  KAGARI の見積もり  ", "req @Claude (ac.eye)").unwrap()).unwrap();
+        let body: serde_json::Value = serde_json::from_str(&new_thread_body("os", "  KAGARI の見積もり  ", "req @Claude (ac.eye)", &[]).unwrap()).unwrap();
         assert_eq!(body, serde_json::json!({"place":"os","title":"KAGARI の見積もり","text":"#1 req @Claude (ac.eye)"}));
         assert!(body.get("thread").is_none(), "thread を付けない＝新しいスレッド");
         for (place, title, text, why) in [
@@ -624,9 +813,37 @@ mod tests {
             ("os", &"題".repeat(101), "req @Claude (ac.eye)", "スレッドの題は 100文字までです"),
             ("os", "題", "  ", "写しを入れてください"),
         ] {
-            assert_eq!(new_thread_body(place, title, text).unwrap_err(), why, "{place} {title}");
+            assert_eq!(new_thread_body(place, title, text, &[]).unwrap_err(), why, "{place} {title}");
         }
         assert_eq!(thread_title(&"題".repeat(100)).unwrap().chars().count(), 100);
+    }
+    #[test]
+    fn pictures_go_as_numbers_and_only_when_small_and_known() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let body: serde_json::Value = serde_json::from_str(&new_thread_body("os", "題", "req @Dots (ac.eye)", &[71, 72]).unwrap()).unwrap();
+        assert_eq!(body, serde_json::json!({"place":"os","title":"題","text":"#1 req @Dots (ac.eye)","images":[71,72]}));
+        assert!(new_thread_body("os", "題", "req @Dots (ac.eye)", &[1, 2, 3, 4]).is_err());
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0];
+        let pic = |b: &[u8]| AskPicture { data: STANDARD.encode(b) };
+        assert_eq!(picture_type(&png), Some("image/png"));
+        assert_eq!(picture_type(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
+        assert_eq!(picture_type(b"GIF89a.."), Some("image/gif"));
+        assert_eq!(picture_type(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(picture_type(b"<svg xmlns"), None);
+        let ok = pictures_of(&[pic(&png), pic(&[0xFF, 0xD8, 0xFF, 0xE0])]).unwrap();
+        assert_eq!((ok[0].0, ok[0].1.len(), ok[1].0), ("image/png", 10, "image/jpeg"));
+        assert!(pictures_of(&[]).unwrap().is_empty());
+        // ちょうど 1MB は通る。1バイトでも超えたら断る。4枚・知らない種類・base64 でない物も断る
+        let mut big = png.to_vec();
+        big.resize(MAX_PICTURE_BYTES, 0);
+        assert!(pictures_of(&[pic(&big)]).is_ok());
+        big.push(0);
+        assert_eq!(pictures_of(&[pic(&png), pic(&big)]).unwrap_err(), "2枚目の画像が 1MB を超えています。小さくしてから送ってください");
+        assert_eq!(pictures_of(&[pic(&png), pic(&png), pic(&png), pic(&png)]).unwrap_err(), "依頼に付けられる画像は3枚までです。外してから送ってください");
+        assert_eq!(pictures_of(&[pic(b"<svg xmlns='x'/>")]).unwrap_err(), "1枚目の画像は PNG・JPEG・GIF・WebP のどれでもありません");
+        assert_eq!(pictures_of(&[AskPicture { data: "＊".into() }]).unwrap_err(), "1枚目の画像を読み取れません");
+        assert_eq!(uploaded_id(r#"{"ok":true,"id":71,"type":"image/png","bytes":10}"#).unwrap(), 71);
+        assert!(uploaded_id(r#"{"ok":true}"#).is_err() && uploaded_id(r#"{"id":0}"#).is_err() && uploaded_id("<html>").is_err());
     }
     #[test]
     fn template_carries_the_note_in_parts() {

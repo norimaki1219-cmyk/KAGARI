@@ -430,7 +430,7 @@ function drawDetail(){
   diagram.append(fold);
  }
  // @ai に新しいスレッドで依頼して、そのスレッドをこのタスクに結ぶ（結べるのは番号のあるタスクだけ）。
- if(/^[0-9a-f]{32}$/.test(t.key))diagram.append(askFold({task:t,title:taskName(t),doc,btn,selector,invoke,msg,onSent:async(sent,memo)=>{if(sent.links){aiLinks=sent.links;aiLinksError=''}if(memo)await clearReplyText(t.key,memo).catch(()=>{});drawDetail()}}));
+ if(/^[0-9a-f]{32}$/.test(t.key))diagram.append(askFold({task:t,title:taskName(t),doc,btn,selector,invoke,msg,onSent:async(sent,memo,pics=[])=>{if(sent.links){aiLinks=sent.links;aiLinksError=''}if(memo||pics.length)await clearReplyText(t.key,memo,pics).catch(()=>{});drawDetail()}}));
  if(!t.key.startsWith('old-'))diagram.append(materialsFold({task:t,doc,btn,invoke,markdown,projName,taskName}));
  const panel=runPanel({task:t,turn,summary:turn?rowSummary(turn):[],when:turn?startTime(turn.stamp):'',tab:runTab,invoke,doc,btn,onTab:tab=>{runTab=tab;drawDetail()},onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
@@ -461,7 +461,7 @@ function drawDetail(){
   reader.append(panel);
  }
  if(!t.key.startsWith('old-')){
-  const box=composer(t,invoke,async()=>{await refresh();msg('返信を受け付けました')},/^[0-9a-f]{32}$/.test(t.key)?(name,text)=>{askFor(t.key,taskName(t),name,text);drawDetail();document.querySelector('#detail .ai-ask')?.scrollIntoView({block:'center'})}:null);
+  const box=composer(t,invoke,async()=>{await refresh();msg('返信を受け付けました')},/^[0-9a-f]{32}$/.test(t.key)?(name,text,images)=>{askFor(t.key,taskName(t),name,text,images);drawDetail();document.querySelector('#detail .ai-ask')?.scrollIntoView({block:'center'})}:null);
   if(turn&&turn.key!==turns.at(-1)?.key)box.querySelector('h3').textContent='進行中の依頼に返信';
   box.querySelector('label').prepend(icon('document'));box.querySelector('.primary').prepend(icon('reply'));host.append(box);
  }

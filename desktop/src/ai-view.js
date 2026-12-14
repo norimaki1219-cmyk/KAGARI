@@ -165,10 +165,28 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
 // 発言の読み・写しはタスクの保存データにも AI への依頼文にも入れない。書きかけはタスクごとに覚えておく（詳細を描き直しても消えない）。
 const asks=new Map();let askPlaces=null,askError='',askLoading=null;
 const tagOf=s=>!s||s.startsWith('#')?s:'# '+s;
-const askState=(key,title)=>{let st=asks.get(key);if(!st){st={open:false,place:'',to:'',want:'',note:'',memo:'',rest:0,force:false,title:title.trim().slice(0,100),text:'',auto:'',checked:null};asks.set(key,st)}return st};
+const askState=(key,title)=>{let st=asks.get(key);if(!st){st={open:false,place:'',to:'',want:'',note:'',memo:'',pics:[],rest:0,force:false,title:title.trim().slice(0,100),text:'',auto:'',checked:null};asks.set(key,st)}return st};
 // 返信の欄で依頼先に Dots・Duet・Muse を選んで押したとき：その相手を宛先にして「@ai で依頼する」を開く（次に詳細を描いたときに効く）。
 // 返信の欄の文（memo）は、写しの「〜について」に添える（写しは作り直す。送るのは、読みを確かめたあと）。画面の中だけで覚え、保存しない。
-export function askFor(key,title,to,memo=''){const st=askState(key,title);st.open=true;st.want=to;st.note='';st.memo=memo.trim()?memo:'';st.rest=0;st.force=true}
+// 返信の欄の画像（pics）は、依頼の発言に付ける（写しには入れない）。ここで外しても、返信の欄の画像は消えない。
+export function askFor(key,title,to,memo='',pics=[]){const st=askState(key,title);st.open=true;st.want=to;st.note='';st.memo=memo.trim()?memo:'';st.pics=pics.map(p=>({name:p.name,url:p.url}));st.rest=0;st.force=true}
+// @ai の画像の決まり：1つの発言に3枚・1枚 1MB。大きい画像は、送る前に JPEG に縮める（長い辺と画質を順に下げ、最初に 1MB に収まった物）。
+export const ASK_PICS=3,ASK_BYTES=1024*1024;
+export const picBytes=url=>{const b=url.slice(url.indexOf(',')+1);return Math.floor(b.length*3/4)-(b.endsWith('==')?2:b.endsWith('=')?1:0)};
+const STEPS=[[2000,.85],[1600,.8],[1280,.75],[1024,.7],[800,.6],[640,.5]];
+export async function shrink(url){
+ if(picBytes(url)<=ASK_BYTES)return url;
+ const img=new Image();img.src=url;
+ try{await img.decode()}catch{throw '画像を開けないので、縮められません。小さい画像に替えてください'}
+ for(const [side,quality] of STEPS){
+  const k=Math.min(1,side/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(img.naturalWidth*k));c.height=Math.max(1,Math.round(img.naturalHeight*k));
+  const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);
+  const out=c.toDataURL('image/jpeg',quality);
+  if(out.startsWith('data:image/jpeg')&&picBytes(out)<=ASK_BYTES)return out;
+ }
+ throw '画像を 1MB まで縮められませんでした。小さい画像に替えてください';
+}
 export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
  const st=askState(task.key,title);
  const fold=doc('details','map-fold ai-ask'),body=doc('div','ai-ask-body');
@@ -202,6 +220,17 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
   if(st.note)body.append(doc('p','ai-error',st.note));
   if(st.memo)body.append(doc('p','muted ai-memo','返信の欄の文を、写しの「〜について」に添えました（改行は空白にし、160文字ごとに分けています）。'));
   if(st.rest)body.append(doc('p','ai-error ai-memo-rest','返信の欄の文の終わりの '+st.rest+' 文字は入りきりませんでした（160文字を6つまで）。文を短くするか、写しを直してください'));
+  // 付ける画像：送る前に人が見る（写しと違い、画像の中の文字は @ai の検査で確かめられない）。× で外せる。
+  if(st.pics.length){
+   const big=st.pics.filter(p=>picBytes(p.url)>ASK_BYTES).length,row=doc('div','thumbnails ai-pics');
+   for(const [i,p] of st.pics.entries()){
+    const b=doc('button'),img=doc('img');b.type='button';img.src=p.url;img.alt=p.name;
+    b.title=p.name+' を外す';b.setAttribute('aria-label',b.title);b.append(img,'×');
+    b.onclick=()=>{st.pics.splice(i,1);paint()};row.append(b);
+   }
+   body.append(doc('p','muted ai-pics-note','返信の欄の画像 '+st.pics.length+'枚を、依頼に付けます（'+ASK_PICS+'枚まで・1枚 1MB まで）。'+(big?'大きい '+big+'枚は、送るときに縮めます。':'')+'鍵・個人の情報・メールやチャットの中身・MEBAE のことが写っていないか、送る前に見てください。'),row);
+   if(st.pics.length>ASK_PICS)body.append(doc('p','ai-error ai-pics-over','付けられる画像は '+ASK_PICS+'枚までです。× で外してください（外しても、返信の欄の画像は消えません）'));
+  }
   const now=places.find(p=>p.code===st.place);
   if(!now){body.append(doc('p','muted','準備中…'));pick(places[0].code,st.to);return}
   // 送ったあとは写しを空に戻してある。場所と宛先は覚えたまま、最初の型を作り直す（作れたら auto が入るので、繰り返さない）
@@ -230,13 +259,16 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
   const {d}=st.checked;result.replaceChildren(doc('small','muted','日本語の読み'),doc('p','ai-reading',d.reading),doc('small','muted','並べ直した写し'),doc('pre','ai-copy',d.text));
   for(const w of d.warn)result.append(doc('p','ai-error','注意：'+w));
   for(const n of d.notes)result.append(doc('p','muted','知らせ：'+n));
-  result.append(doc('p','ai-effect',['新しいスレッドができ、このタスクに結びます。',d.effect].filter(Boolean).join('')),
+  result.append(doc('p','ai-effect',['新しいスレッドができ、このタスクに結びます。',st.pics.length?'画像 '+st.pics.length+'枚を付けます。':'',d.effect].filter(Boolean).join('')),
    run('この読みで送る',async()=>{
-    const {text,d}=st.checked,memo=st.memo;
-    const sent=await invoke('ai_ask',{task:task.key,place:st.place,title:st.title,text,reading:d.reading});
-    Object.assign(st,{open:false,text:'',auto:'',checked:null,note:'',memo:'',rest:0,force:false,title:title.trim().slice(0,100)});
-    await onSent(sent,memo); // 添えた文があれば、返信の欄の文を消してから描き直す
-    msg('送りました（新しいスレッド '+(sent.thread?.thread||'？')+' の #'+sent.n+'）'+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.linkError?'　'+sent.linkError:''));
+    const {text,d}=st.checked,memo=st.memo,pics=st.pics.slice();
+    if(pics.length>ASK_PICS)throw '付けられる画像は '+ASK_PICS+'枚までです。外してから送ってください';
+    const pictures=[];
+    for(const p of pics)pictures.push({data:(await shrink(p.url)).split(',')[1]});
+    const sent=await invoke('ai_ask',{task:task.key,place:st.place,title:st.title,text,reading:d.reading,pictures});
+    Object.assign(st,{open:false,text:'',auto:'',checked:null,note:'',memo:'',pics:[],rest:0,force:false,title:title.trim().slice(0,100)});
+    await onSent(sent,memo,pics); // 添えた文・付けた画像があれば、返信の欄から消してから描き直す
+    msg('送りました（新しいスレッド '+(sent.thread?.thread||'？')+' の #'+sent.n+'）'+(sent.images?'　画像 '+sent.images+'枚を付けました':'')+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.linkError?'　'+sent.linkError:''));
    },'send','primary'));
  }
  if(fold.open)paint();
