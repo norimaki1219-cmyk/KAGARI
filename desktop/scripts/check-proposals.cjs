@@ -43,7 +43,11 @@ assert.deepEqual(await texts(group(1)+' .proposal:nth-of-type(3) .prose'),['7日
 assert.deepEqual(await texts(group(2)+' .proposal h4'),['課題が増えたプロジェクトの原因を比較できるようにする','プロジェクトをまたぐ確認依頼をまとめて表示する']);
 assert.equal((await texts(group(2)+' .proposal:nth-of-type(1) .prose'))[0],'共有KPI全体の「課題あり」　1件 → 3件\n両時点で比較でき、課題が増えたプロジェクト\nalpha　0件 → 2件');
 assert((await text(group(2)+' .proposal-scope')).endsWith('全体 10件（課題あり 3件、確認待ち 1件）'));
-assert((await text(group(3))).includes('この版では出しません'));
+// この PC の稼働状況：使用枠の記録がない（検証では Codex・Claude Code の記録の場所を空にしてある）。くわしくは check-usage
+await until("document.querySelector("+JSON.stringify(group(3)+' .proposal-scope')+")?.textContent.includes('確認')",'この PC の稼働状況');
+assert((await text(group(3)+' .proposal-scope')).endsWith('確認　Codex　有効な記録なし　Claude Code　有効な記録なし'));
+assert((await text(group(3))).includes('取得済みの稼働記録からの改善提案はありません。'));
+assert.equal(await ev("document.querySelectorAll("+JSON.stringify(group(3)+' .proposal')+").length"),0);
 // まだ作っていない提案は「改修の依頼内容を確認」、前からあるタスク（目印なし・同じ題）は「登録済み」と出る
 assert.deepEqual(await texts(group(1)+' .proposal button'),['改修の依頼内容を確認','改修の依頼内容を確認','改修の依頼内容を確認']);
 assert.equal(await text(group(2)+' .proposal:nth-of-type(2) .proposal-made'),'この提案のタスクがあります（作業中）。開くと同じ下書きに戻ります。');
