@@ -17,11 +17,8 @@ const q=s=>JSON.stringify(s);
 const row=name=>"document.querySelector('.task[aria-label="+q(name).replace(/"/g,'\\"')+"]')";
 const brief=async name=>{
  await ev(row(name)+".click()");await until("document.querySelector('#detail h2')?.textContent==="+q(name),name+' の詳細');
- // 依頼の関連図の依頼（「1会話 ›」）を開くと、回の行（依頼・作業記録・成果）が出る
- await until("[...document.querySelectorAll('#detail .diagram button')].some(b=>b.textContent.includes('会話'))",'依頼の行');
- await ev("[...document.querySelectorAll('#detail .diagram button')].find(b=>b.textContent.includes('会話')).click()");
- await until("!!document.querySelector('#detail [aria-label=\"作業記録\"]')",'回の行');await ev("document.querySelector('#detail [aria-label=\"作業記録\"]').click()");
- await until("!!document.querySelector('#detail .execution-brief .brief-conclusion')",'途中経過');
+ // タスクを開くと、いちばん新しい会話の「作業の途中経過」まで自動で出る（「会話」「作業記録」を押すと閉じてしまうので押さない）
+ await until("document.querySelector('#detail h2')?.textContent==="+q(name)+"&&!!document.querySelector('#detail .execution-brief .brief-conclusion')",name+' の途中経過');
 };
 await until("!!document.querySelector('[aria-label=\"全プロジェクトの全タスクを表示\"]')",'起動した直後の一覧');await click('全プロジェクトの全タスクを表示');
 await until('!!'+row('モデルで止まった作業'),'一覧');
