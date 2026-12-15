@@ -28,11 +28,12 @@ async function launch(rootDir,port,extraEnv={}){
  }catch(e){child.kill();throw e}
  let id=0;const pending=new Map();ws.onmessage=e=>{const m=JSON.parse(e.data);if(pending.has(m.id)){pending.get(m.id)(m);pending.delete(m.id)}};
  const ev=expression=>new Promise((r,j)=>{pending.set(++id,m=>m.result.exceptionDetails?j(Error(JSON.stringify(m.result.exceptionDetails))):r(m.result.result.value));ws.send(JSON.stringify({id,method:"Runtime.evaluate",params:{expression,returnByValue:true,awaitPromise:true}}))});
+ const cdp=(method,params={})=>new Promise((r,j)=>{pending.set(++id,m=>m.error?j(Error(JSON.stringify(m.error))):r(m.result));ws.send(JSON.stringify({id,method,params}))});
  const text=sel=>ev('document.querySelector('+JSON.stringify(sel)+')?.textContent');
  const texts=sel=>ev('Array.from(document.querySelectorAll('+JSON.stringify(sel)+'),e=>e.textContent)');
  async function until(expression,what){for(let i=0;i<80;i++){if(await ev(expression))return;await wait(100)}assert.fail('表示待ち：'+what+'\n'+await ev("document.body.innerText.slice(0,600)"))}
  const click=label=>ev('document.querySelector('+JSON.stringify('[aria-label="'+label+'"]')+').click()');
  await until("!!document.querySelector('header')",'起動');
- return {ev,text,texts,until,click,wait,close(){ws.close();child.kill()}};
+ return {ev,cdp,text,texts,until,click,wait,close(){ws.close();child.kill()}};
 }
 module.exports={launch,taskRow,writeSpace,writeRun,wait,assert,fs,path};

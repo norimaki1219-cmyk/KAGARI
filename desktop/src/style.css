@@ -230,7 +230,11 @@ footer .undo{margin-left:12px;min-height:26px;padding:2px 8px}
 .due-tag.over{background:#fde8e6;color:#a12a1f}.due-tag.today{background:#fff0d6;color:#8a5200}.due-tag.soon{background:#e6eef7;color:#1d4f91}
 .task .row-marks{display:flex;gap:5px;align-items:center;margin-top:2px}.pin-mark{font-size:12px;line-height:1}
 .quick-facts input:not([type=checkbox]){width:auto;flex:1 1 130px;min-width:0}.quick-facts input[type=date]{flex:0 0 auto}.quick-pin{display:inline-flex;gap:4px;align-items:center;font-size:12px;white-space:nowrap}.quick-pin input{width:auto}
-.composer .keep-draft{font:inherit;font-size:13px;min-height:28px;padding:2px 10px}
+/* 画像は左端、依頼先〜送信〜再送〜下書きは右にまとめて詰める。幅が足りなければ選択欄を縮めて1行に収め、それでも狭いときだけ折り返す */
+.composer .bar{flex-wrap:nowrap;align-items:flex-start}.composer .bar>label{flex:none}
+.composer{container-type:inline-size}.composer .send-row{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:4px}.composer .send-row select{flex:0 1 auto;min-width:64px}.composer .send-row button{flex:none}
+@container (max-width:570px){.composer .send-row{flex-wrap:wrap}}
+.composer :is(.keep-draft,.resend){font:inherit;font-size:13px;min-height:28px;padding:2px 10px}
 /* プロジェクトの登録（L18）：見出しの横の＋ */
 .projects-head{display:flex;align-items:center;justify-content:space-between;gap:4px}.projects-head h3{min-width:0}.projects-head .project-add{flex:none;width:auto;min-height:26px;min-width:26px;padding:2px 5px;justify-content:center}.projects-head .project-add svg{width:14px}
 .projects .projects-head{margin:0 6px 12px}.projects .projects-head h3{margin:0}.projects .projects-head .project-add{margin:0;border-color:var(--line);background:#fff}

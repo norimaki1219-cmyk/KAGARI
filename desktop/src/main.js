@@ -499,9 +499,16 @@ function drawDetail(){
   reader.append(panel);
  }
  if(!t.key.startsWith('old-')){
-  const box=composer(t,invoke,async()=>{await refresh();msg('返信を受け付けました')},/^[0-9a-f]{32}$/.test(t.key)?(name,text,images)=>{askFor(t.key,taskName(t),name,text,images);drawDetail();document.querySelector('#detail .ai-ask')?.scrollIntoView({block:'center'})}:null);
+  // 「再送」は、いちばん新しい依頼が止まった・失敗した・利用上限で中断したときだけ（回答が届いた依頼は二重に動かさない）
+  const last=()=>{
+   if(!newest)return {reason:loading?'履歴を読み込んでいます':historyError?'履歴を確認できません':'送った依頼がありません'};
+   const g=glances.get(t.key),kind=g?.run===newest.key?g.kind:newest.failed?'error':newest.reply?'answered':'';
+   const reason=['error','limit','stopped'].includes(kind)?'':kind==='answered'?'直前の依頼には回答が届いています':kind==='running'?'AI が依頼を実行中です':'直前の依頼の様子を確かめています';
+   return {run:newest.key,request:newest.request,reason};
+  };
+  const box=composer(t,invoke,async()=>{await refresh();msg('返信を受け付けました')},/^[0-9a-f]{32}$/.test(t.key)?(name,text,images)=>{askFor(t.key,taskName(t),name,text,images);drawDetail();document.querySelector('#detail .ai-ask')?.scrollIntoView({block:'center'})}:null,last);
   if(turn&&turn.key!==turns.at(-1)?.key)box.querySelector('h3').textContent='進行中の依頼に返信';
-  box.querySelector('label').prepend(icon('document'));box.querySelector('.primary').prepend(icon('reply'));host.append(box);
+  box.querySelector('label').prepend(icon('document'));box.querySelector('.primary').prepend(icon('reply'));box.querySelector('.resend').prepend(icon('retry'));host.append(box);
  }
 
 }
@@ -982,6 +989,7 @@ async function loadGlance(){
 }
 // 一覧の行の札・ホームの確認待ちの行の札・見出しの数を、今ある画面の上で差し替える（描き直さない）
 function paintGlance(){
+ document.querySelector('#detail .composer')?.paintResend?.();
  const now=Date.now();
  for(const row of document.querySelectorAll('.task[data-key],.queue-task[data-key]')){
   const g=glances.get(row.dataset.key);let badge=row.querySelector(':scope>.run-badge');
