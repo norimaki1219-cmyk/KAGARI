@@ -147,7 +147,7 @@ export function nextStep({reply='',request='',waiting=false,running=false,stoppe
 
  const rows=decisions(reply),ids=rows.map(r=>r.id).filter(Boolean);
  // 「Q1 を決める」という項目は、決めることの表から作る候補と重なるので外す
- const steps=listUnder(reply,STEPS).filter(s=>!(s.who==='you'&&rows.length&&/決め(?:る|て|ます)/.test(s.text)&&(!ids.length||ids.some(id=>s.text.includes(id)))));
+ const steps=listUnder(reply,STEPS).filter(s=>!(s.who==='you'&&rows.length&&/決め(?:る|て|ます)/.test(s.topic+s.text)&&(!ids.length||ids.some(id=>(s.topic+s.text).includes(id)))));
  const ideas=listUnder(reply,IDEAS),all=sentences(reply),listed=steps.length+ideas.length;
  const asks=rows.length?[]:all.filter(v=>(listed?QUESTION:ASK).test(v)).slice(-2);
  const pending=listed||rows.length?[]:all.filter(v=>!ASK.test(v)&&PENDING.test(v)).slice(0,2);
