@@ -100,7 +100,7 @@ assert.equal(await ev("!!document.querySelector('#detail .ai-ask .ai-memo-rest')
 await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');
 await type('あ'.repeat(1000));await pick(0,'Dots');await pressSend();
 await until("document.querySelector('#detail .ai-ask .ai-memo-rest')?.textContent.includes('終わりの 40 文字は入りきりませんでした')",'入りきらない文字数');
-assert.equal((await copy()).split('th"'+'あ'.repeat(160)+'"').length-1,6);assert.match(await copy(),/ on:\(and\(th"/);
+assert.equal((await copy()).split('txt"'+'あ'.repeat(160)+'"').length-1,6);assert.match(await copy(),/ on:\(and\(txt"/);
 await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');await type('');
 // 読める場所のない相手は、そう伝える（宛先は変えない）
 await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');await pick(0,'Duet');await pressSend();
