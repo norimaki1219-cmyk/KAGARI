@@ -11,7 +11,7 @@ pub struct Material {
     label: String,           // 記録されているとおりの名前（プロジェクトからの相対パス）
     state: &'static str,     // ok・missing・outside・unreadable
     path: String,            // 解決した場所（表示用）
-    candidates: Vec<String>, // 見つからないときの移動先の候補（プロジェクトからの相対パス）。自動では開かない
+    findable: bool,          // 「移動先を探す」ができるか（見つからない・ファイルの場所の書き方である）。探すのは押したときだけ
     openable: bool,          // 「原本を開く」ができる種類か（文書・画像・表だけ。実行される種類は開かない）
     cad: bool,               // 「CAD の画面で開く」ができる種類か（同梱の 3D CAD「KATACHI」の設計と STEP）
 }
@@ -59,6 +59,7 @@ pub fn searchable(label: &str) -> bool {
         && !label.char_indices().any(|(i, c)| c == ':' && i != 1)
 }
 // 同じ名前のファイルをプロジェクトの中から探す（移動先の候補）。深さ・数に上限を置く。
+// 探すのは、画面で「移動先を探す」を押した資料だけ（一覧を出すときは探さない。プロジェクトの中をたどるので時間がかかる）。
 // 名前がいくつあっても、たどるのは1回だけ（見つからない資料1件ごとにたどり直すと、その数だけ待ち時間が延びる）。
 // 戻り値は、小文字にした名前 → 候補（プロジェクトからの相対パス。1つの名前に20件まで）。
 pub fn candidates(root: &Path, names: &[String]) -> HashMap<String, Vec<String>> {
@@ -117,8 +118,8 @@ fn shown(path: &Path) -> String {
     s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned()
 }
 // そのタスクの資料：台帳の3つ（仕様書・作業ログ・成果物）と、実行記録にある入力資料・成果物（新しい実行から）。
-// search は移動先の候補を探すか（プロジェクトの中をたどるので時間がかかる。候補を使わない呼び出しでは探さない）。
-pub fn list(project: &str, docs: &[String], reported: &[(&'static str, String)], search: bool) -> Vec<Material> {
+// ここでは移動先の候補は探さない（ファイルの有無を見るだけ。プロジェクトの中はたどらない）。
+pub fn list(project: &str, docs: &[String], reported: &[(&'static str, String)]) -> Vec<Material> {
     let root = Path::new(project).canonicalize();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -132,18 +133,17 @@ pub fn list(project: &str, docs: &[String], reported: &[(&'static str, String)],
             Ok(root) => place(root, &label),
             Err(_) => ("unreadable", Path::new(project).join(&label)),
         };
-        out.push(Material { kind: kind.into(), openable: state == "ok" && openable(&path), cad: state == "ok" && cad_file(&path), path: shown(&path), label, state, candidates: Vec::new() });
-    }
-    // 見つからない資料の移動先は、まとめて1回で探す
-    let name_of = |m: &Material| Path::new(&m.label).file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    let wanted: Vec<String> = out.iter().filter(|m| search && m.state == "missing" && searchable(&m.label)).map(name_of).collect();
-    if let (Ok(root), false) = (&root, wanted.is_empty()) {
-        let found = candidates(root, &wanted);
-        for m in out.iter_mut().filter(|m| m.state == "missing" && searchable(&m.label)) {
-            m.candidates = found.get(&name_of(m)).cloned().unwrap_or_default();
-        }
+        out.push(Material { kind: kind.into(), openable: state == "ok" && openable(&path), cad: state == "ok" && cad_file(&path), path: shown(&path), findable: state == "missing" && searchable(&label), label, state });
     }
     out
+}
+// 見つからない資料1件の、移動先の候補（プロジェクトからの相対パス）。
+pub fn candidates_of(root: &Path, item: &Material) -> Vec<String> {
+    let name = Path::new(&item.label).file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if !item.findable || name.is_empty() {
+        return Vec::new();
+    }
+    candidates(root, std::slice::from_ref(&name)).remove(&name).unwrap_or_default()
 }
 fn reported(task: &Task) -> Result<Vec<(&'static str, String)>, String> {
     let base = home()?.join("history");
@@ -168,25 +168,36 @@ fn reported(task: &Task) -> Result<Vec<(&'static str, String)>, String> {
     }
     Ok(out)
 }
-fn of_task(key: &str, search: bool) -> Result<(PathBuf, Vec<Material>), String> {
+fn of_task(key: &str) -> Result<(PathBuf, Vec<Material>), String> {
     let task = workspace()?.tasks.into_iter().find(|t| t.key == key).ok_or("タスクが見つかりません")?;
-    let items = list(&task.project, &task.docs, &reported(&task)?, search);
+    let items = list(&task.project, &task.docs, &reported(&task)?);
     Ok((PathBuf::from(&task.project), items))
 }
-// 資料の一覧・プレビュー・開く は、ファイルを読み、プロジェクトの中をたどるので、画面のスレッドでは動かさない（off_screen）。
+// 資料の一覧・移動先の候補・プレビュー・開く は、ファイルを読み、プロジェクトの中をたどるので、画面のスレッドでは動かさない（off_screen）。
 #[tauri::command]
 pub async fn task_materials(key: String) -> Result<Vec<Material>, String> {
-    off_screen(move || Ok(of_task(&key, true)?.1)).await
+    off_screen(move || Ok(of_task(&key)?.1)).await
 }
-// 画面が選んだ資料（種類と名前）を、もう一度そのタスクの記録から探して場所を決める。候補は、その資料の候補の一覧にあるものだけ。
-// 候補を選んでいないとき（資料そのものを開く）は、移動先を探し直さない。
+// 「移動先を探す」：画面が選んだ資料（種類と名前）1件だけ、同じ名前のファイルをプロジェクトの中から探す。
+#[tauri::command]
+pub async fn material_candidates(key: String, kind: String, label: String) -> Result<Vec<String>, String> {
+    off_screen(move || {
+        let (project, items) = of_task(&key)?;
+        let item = items.into_iter().find(|m| m.kind == kind && m.label == label).ok_or("このタスクの資料ではありません")?;
+        let root = project.canonicalize().map_err(|_| "プロジェクトの場所を確認できません")?;
+        Ok(candidates_of(&root, &item))
+    })
+    .await
+}
+// 画面が選んだ資料（種類と名前）を、もう一度そのタスクの記録から探して場所を決める。候補は、その資料の候補の一覧にあるものだけ
+// （画面から来た候補は信じず、その資料の候補を探し直して確かめる）。候補を選んでいないとき（資料そのものを開く）は探さない。
 fn chosen(key: &str, kind: &str, label: &str, candidate: Option<&str>) -> Result<PathBuf, String> {
-    let (project, items) = of_task(key, candidate.is_some())?;
+    let (project, items) = of_task(key)?;
     let item = items.into_iter().find(|m| m.kind == kind && m.label == label).ok_or("このタスクの資料ではありません")?;
     let root = project.canonicalize().map_err(|_| "プロジェクトの場所を確認できません")?;
     let target = match candidate {
         Some(c) => {
-            if !item.candidates.iter().any(|v| v == c) {
+            if !candidates_of(&root, &item).iter().any(|v| v == c) {
                 return Err("この資料の候補ではありません".into());
             }
             c.to_owned()
@@ -293,8 +304,9 @@ mod tests {
         let project = root.to_string_lossy().into_owned();
         let docs = ["spec.md".to_string(), "moved/log.md".to_string(), "out/spec.md".to_string()];
         let reported = [("入力資料", "..\\outside.md".to_string()), ("成果物", "gone.md".to_string()), ("成果物", "tool.exe".to_string()), ("成果物", "out/spec.md".to_string()), ("入力資料", "../never/x.md".to_string())];
-        let items = list(&project, &docs, &reported, true);
-        let row =|i: usize| (items[i].kind.as_str(), items[i].label.as_str(), items[i].state, items[i].openable, items[i].candidates.clone());
+        let items = list(&project, &docs, &reported);
+        // 一覧では移動先を探さない。候補は、押した資料1件だけ探す
+        let row =|i: usize| (items[i].kind.as_str(), items[i].label.as_str(), items[i].state, items[i].openable, candidates_of(&root, &items[i]));
         assert_eq!(items.len(), 7); // 同じ種類・同じ名前の重なり（成果物 out/spec.md）は1つ
         assert_eq!(row(0), ("仕様書", "spec.md", "ok", true, vec![]));
         assert_eq!(row(1), ("作業ログ", "moved/log.md", "missing", false, vec!["archive\\2026\\log.md".to_string()])); // node_modules の中は候補にしない
@@ -304,9 +316,10 @@ mod tests {
         assert_eq!(row(4), ("成果物", "gone.md", "missing", false, vec![]));
         assert_eq!(row(5), ("成果物", "tool.exe", "ok", false, vec![])); // 実行される種類は「原本を開く」にしない
         assert_eq!(row(6).2, "outside"); // 無いファイルでも、範囲の外へ出る書き方は外
-        assert_eq!(list("Z:\\no\\such\\project", &docs, &[], true)[0].state, "unreadable");
-        // 候補を使わない呼び出し（資料そのものを開く）では、移動先を探さない
-        assert!(list(&project, &docs, &reported, false).iter().all(|m| m.candidates.is_empty()));
+        assert_eq!(list("Z:\\no\\such\\project", &docs, &[])[0].state, "unreadable");
+        // 「移動先を探す」ができるのは、見つからない資料だけ（ある・範囲の外・読めない は探さない）
+        assert_eq!(items.iter().map(|m| m.findable).collect::<Vec<_>>(), [false, true, false, false, true, false, false]);
+        assert!(!list("Z:\\no\\such\\project", &docs, &[])[0].findable);
     }
     #[test]
     fn candidates_are_found_in_one_pass_and_skip_what_is_not_a_place() {
@@ -329,10 +342,10 @@ mod tests {
         }
         let project = root.to_string_lossy().into_owned();
         let reported = [("入力資料", "%LOCALAPPDATA%\\RustAIWorkspace\\workspace.tsv".to_string()), ("入力資料", "old/workspace.tsv".to_string()), ("成果物", "moved/note.md".to_string())];
-        let items = list(&project, &[], &reported, true);
-        assert_eq!((items[0].state, items[0].candidates.len()), ("missing", 0));
-        assert_eq!(items[1].candidates, vec!["deep\\workspace.tsv".to_string()]);
-        assert_eq!(items[2].candidates, vec!["deep\\a\\Note.MD".to_string()]);
+        let items = list(&project, &[], &reported);
+        assert_eq!((items[0].state, items[0].findable, candidates_of(&root, &items[0]).len()), ("missing", false, 0));
+        assert_eq!(candidates_of(&root, &items[1]), vec!["deep\\workspace.tsv".to_string()]);
+        assert_eq!(candidates_of(&root, &items[2]), vec!["deep\\a\\Note.MD".to_string()]);
     }
     #[test]
     fn preview_reads_utf8_text_up_to_the_limit() {

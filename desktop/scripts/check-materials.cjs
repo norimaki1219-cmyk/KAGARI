@@ -1,6 +1,7 @@
 // タスクの資料の検証（改善点の整理 B2。旧版の「タスク資料」の移し替え）。
 // 隔離した保存フォルダーと架空の資料で確かめる（実資料・ふだんの KAGARI には触れない。開く操作は書き出すだけ）。
-// 同名の資料の見分け、見つからない（候補 0/1）、範囲の外、読み取り専用のプレビュー（空・テキスト・Markdown）、
+// 同名の資料の見分け、見つからない（移動先は「移動先を探す」を押した資料だけ探す。候補 0/1・場所でない書き方は探さない）、
+// 範囲の外、読み取り専用のプレビュー（空・テキスト・Markdown）、
 // 「原本を開く」は文書だけ、候補は選んだものだけ、タスクにない資料は開かない。
 const {launch,taskRow,assert,fs,path}=require('./harness.cjs');
 (async()=>{
@@ -13,7 +14,7 @@ const withDocs=taskRow({project,title:'資料のある仕事',state:1,id:A,histo
 fs.writeFileSync(path.join(store,'workspace.tsv'),['V\t0','P\t'+project,withDocs.join('\t'),taskRow({project,title:'資料のない仕事',state:0,id:B})].join('\n')+'\n');
 const run=path.join(store,'history/701/001');fs.mkdirSync(run,{recursive:true});
 fs.writeFileSync(path.join(run,'meta.txt'),'Codex');fs.writeFileSync(path.join(run,'request.md'),'資料を作る');fs.writeFileSync(path.join(run,'reply.md'),'作りました');
-fs.writeFileSync(path.join(run,'task-materials.json'),JSON.stringify({log:'',result:'',inputs:['../outside.md','data.txt'],outputs:['empty.md','tool.exe','gone.md','out/spec.md','cad/part.sc']}));
+fs.writeFileSync(path.join(run,'task-materials.json'),JSON.stringify({log:'',result:'',inputs:['../outside.md','data.txt'],outputs:['empty.md','tool.exe','gone.md','out/spec.md','cad/part.sc','%LOCALAPPDATA%\\store\\log.md']}));
 const k=await launch(rootDir,19088);
 try{
 const {ev,text,texts,until,wait}=k;
@@ -31,23 +32,26 @@ const call=(name,args)=>ev("window.__TAURI__.core.invoke("+JSON.stringify(name)+
 
 // 1. 資料の一覧：プロジェクト › 種類 › 名前で見分ける（同じ名前の spec.md が2つ）。状態を分けて出す
 await openTask('資料のある仕事');
-await until(folded("document.querySelectorAll('#detail .materials .material').length===9"),'資料の一覧');
-assert.equal(await text('#detail .materials summary'),'タスクの資料　9件');
+await until(folded("document.querySelectorAll('#detail .materials .material').length===10"),'資料の一覧');
+assert.equal(await text('#detail .materials summary'),'タスクの資料　10件');
 assert.equal(await text('#detail .materials .material-context'),'選択中のタスク　project › 資料のある仕事');
-assert.deepEqual(await texts('#detail .materials .material-head small.muted'),['project › 仕様書','project › 作業ログ','project › 成果物','project › 入力資料','project › 入力資料','project › 成果物','project › 成果物','project › 成果物','project › 成果物']);
-assert.deepEqual(await texts('#detail .materials .material-head strong'),['spec.md','moved/log.md','out/spec.md','../outside.md','data.txt','empty.md','tool.exe','gone.md','cad/part.sc']);
+assert.deepEqual(await texts('#detail .materials .material-head small.muted'),['project › 仕様書','project › 作業ログ','project › 成果物','project › 入力資料','project › 入力資料','project › 成果物','project › 成果物','project › 成果物','project › 成果物','project › 成果物']);
+assert.deepEqual(await texts('#detail .materials .material-head strong'),['spec.md','moved/log.md','out/spec.md','../outside.md','data.txt','empty.md','tool.exe','gone.md','cad/part.sc','%LOCALAPPDATA%\\store\\log.md']);
 const paths=await texts('#detail .materials .material-head .source-path');
 assert(paths[0].endsWith('\\project\\spec.md')&&paths[2].endsWith('\\project\\out\\spec.md'),paths.join('|'));
-assert.equal(await text(row(2)+' .material-state'),'見つかりません（移動先の候補 1件。自動では開きません）');
+// 一覧を出しただけでは移動先を探さない（候補は出ない）。場所でない書き方（環境変数）は、同じ名前のファイルがあっても探さない
+assert.equal(await text(row(2)+' .material-state'),'見つかりません');
+assert.equal(await ev("document.querySelectorAll('#detail .materials .material-candidates').length"),0);
+assert.equal(await text(row(10)+' .material-state'),'見つかりません（ファイルの場所の書き方ではないので、移動先は探しません）');
 assert.equal(await text(row(4)+' .material-state'),'このプロジェクトで参照できる範囲の外にあります（開きません。移動先も探しません）');
-assert.equal(await text(row(8)+' .material-state'),'見つかりません（移動先の候補はありません）');
+assert.equal(await text(row(8)+' .material-state'),'見つかりません');
 // 押せるもの：読める文書は3つ、実行される種類は「原本を開く」なし、見つからない・範囲の外は何も開けない
 const labels=i=>ev("[...document.querySelectorAll("+JSON.stringify(row(i)+' button')+")].map(b=>b.getAttribute('aria-label'))");
 assert.deepEqual(await labels(1),['プレビュー','原本を開く','保存場所を開く']);
 assert.deepEqual(await labels(7),['プレビュー','保存場所を開く']);
-assert.deepEqual(await labels(2),['この候補をプレビュー','この候補の保存場所を開く']);
+assert.deepEqual(await labels(2),['移動先を探す']);
 assert.deepEqual(await labels(9),['CAD の画面で開く','保存場所を開く']);
-assert.deepEqual(await labels(4),[]);assert.deepEqual(await labels(8),[]);
+assert.deepEqual(await labels(4),[]);assert.deepEqual(await labels(8),['移動先を探す']);assert.deepEqual(await labels(10),[]);
 assert(!(await text(row(4))).includes('outside.md\\')&&!await ev("!!document.querySelector("+JSON.stringify(row(4)+' .source-path')+")"));
 
 // 2. 読み取り専用のプレビュー：同名でも選んだほうの本文。Markdown・テキスト・空
@@ -64,6 +68,13 @@ await press(3,'原本を開く');assert((await openedPath()).match(/^original\t.
 assert.equal(await text(row(3)+' .material-note'),'既定のアプリで開きました');
 await press(1,'保存場所を開く');assert((await openedPath()).match(/^folder\t.*\\project\\spec\.md$/));
 assert(!fs.existsSync(openedFile));
+// 「移動先を探す」：押した資料だけ探す。候補があれば出し、なければそう書く。押す物は消える
+await press(2,'移動先を探す');await until("document.querySelector("+JSON.stringify(row(2)+' .material-state')+")?.textContent==='見つかりません（移動先の候補 1件。自動では開きません）'",'移動先の候補');
+assert.deepEqual(await labels(2),['この候補をプレビュー','この候補の保存場所を開く']);
+assert.equal(await text(row(2)+' .material-candidates .source-path'),'archive\\log.md');
+assert.equal(await text(row(8)+' .material-state'),'見つかりません');
+await press(8,'移動先を探す');await until("document.querySelector("+JSON.stringify(row(8)+' .material-state')+")?.textContent==='見つかりません（移動先の候補はありません）'",'候補なし');
+assert.deepEqual(await labels(8),[]);
 await press(2,'この候補をプレビュー');await until("document.querySelector("+JSON.stringify(row(2)+' .material-view')+")?.textContent.includes('記録の本文')",'候補のプレビュー');
 await press(2,'この候補の保存場所を開く');assert((await openedPath()).match(/^folder\t.*\\project\\archive\\log\.md$/));
 
@@ -81,12 +92,18 @@ assert.equal(await open('archive/log.md','成果物','original'),'ERR このタ�
 assert.equal(await open('moved/log.md','作業ログ','original','spec.md'),'ERR この資料の候補ではありません');
 assert.equal(await open('moved/log.md','作業ログ','folder','..\\..\\outside.md'),'ERR この資料の候補ではありません');
 assert.equal(await call('material_text',{key:B,kind:'仕様書',label:'spec.md',candidate:null}),'ERR このタスクの資料ではありません');
+// 移動先を探すのも、そのタスクの見つからない資料だけ（ある資料・範囲の外・場所でない書き方・タスクにない資料は探さない）
+const find=(label,kind,key=A)=>call('material_candidates',{key,kind,label});
+assert.equal(await find('moved/log.md','作業ログ'),'["archive\\\\log.md"]');
+assert.equal(await find('spec.md','仕様書'),'[]');assert.equal(await find('../outside.md','入力資料'),'[]');
+assert.equal(await find('%LOCALAPPDATA%\\store\\log.md','成果物'),'[]');
+assert.equal(await find('log.md','作業ログ'),'ERR このタスクの資料ではありません');assert.equal(await find('moved/log.md','作業ログ',B),'ERR このタスクの資料ではありません');
 assert(!fs.existsSync(openedFile),'断ったのに開いている');
 
 // 5. 資料のないタスク
 await openTask('資料のない仕事');
 await until(folded("document.querySelector('#detail .materials summary')?.textContent==='タスクの資料　0件'"),'0件');
 assert((await text('#detail .materials .material-list')).includes('このタスクに記録されている資料はありません。'));
-console.log('PASS materials: same names told apart, missing with/without candidates, outside, read-only preview (markdown/text/empty), open original for documents only, open designs in the CAD window, chosen candidate only, refusals, no materials');
+console.log('PASS materials: same names told apart, missing (candidates searched only on request, 0/1, not for non-paths), outside, read-only preview (markdown/text/empty), open original for documents only, open designs in the CAD window, chosen candidate only, refusals, no materials');
 }finally{k.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
