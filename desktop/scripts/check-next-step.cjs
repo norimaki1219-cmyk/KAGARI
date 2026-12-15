@@ -1,0 +1,78 @@
+// 「次にすること」の候補づくりの検証（画面は使わない。回答は架空の物）。
+const assert=require('node:assert/strict'),path=require('node:path'),{pathToFileURL}=require('node:url');
+(async()=>{
+const {nextStep,decisions}=await import(pathToFileURL(path.join(__dirname,'../src/next-step.js')).href);
+const titles=s=>s.choices.map(c=>c.title),ranks=s=>s.choices.map(c=>c.rank);
+
+// 1. 「次にすること」の節があれば、その項目を候補にする。わざとしなかった説明（流用していません・追加していません）は拾わない
+const report=`| 工程 | 結果 |
+|---|---|
+| 配置 | 完了 |
+
+**架空の町は作業中です。** 本編には反映していません。他の町の配置は流用していません。偏りを考慮し、交差部には拠点を追加していません。
+
+## 次にすること
+
+- **利用者** — 架空ツールの利用権を有効にし、認識を確認する。
+- **AI｜実通行** — 検証用の場面を開き、12方向の通行結果を保存する。
+- **AI** — 4つの班の往復を測る。結果を表にする。
+
+補足の文です。
+`;
+let s=nextStep({reply:report});
+assert.equal(s.lead,'まだ残っている作業があります。次にすることを選んでください（上ほど優先）。');
+assert.deepEqual(titles(s),['架空ツールの利用権を有効にし、認識を確認する','実通行','4つの班の往復を測る','AI の作業2件をまとめて頼む','成果をチェックする']);
+assert.deepEqual(ranks(s),['最優先','高','高','中','中']);
+assert.deepEqual(s.choices.map(c=>c.who),['you','ai','ai','ai','app']);
+assert.equal(s.choices[0].text,'次のことを済ませました。続きを進めてください。\n・架空ツールの利用権を有効にし、認識を確認する。');
+assert.equal(s.choices[1].text,'次の作業を進めてください。\n・実通行：検証用の場面を開き、12方向の通行結果を保存する。');
+assert.equal(s.choices[2].detail,'4つの班の往復を測る。結果を表にする。');
+assert(!JSON.stringify(s).includes('流用')&&!JSON.stringify(s).includes('追加していません'));
+
+// 2. 担当の書き方の違いを読む
+const owner=line=>{const c=nextStep({reply:'## 次にすること\n'+line}).choices[0];return [c.who,c.title]};
+assert.deepEqual(owner('1. **利用者**：画面を閉じる。'),['you','画面を閉じる']);
+assert.deepEqual(owner('- 利用者＋AI：画面を閉じて検証する。'),['you','画面を閉じて検証する']);
+assert.deepEqual(owner('- **本人・AI｜実機検証**　許可済みの枠で開く。'),['you','実機検証']);
+assert.deepEqual(owner('- **AI**（マージのあと）：片付ける。'),['ai','（マージのあと）片付ける']);
+assert.deepEqual(owner('- [記録](./a.md) を読み直す。'),['ai','記録 を読み直す']);
+
+// 3. AI が書いた「次の候補」は、付いている優先度の順に並べる
+s=nextStep({reply:'終わりました。\n\n## 次の候補\n1. 【中】AI｜横展開 — ほかの画面にも広げる。\n2. 【最優先】利用者｜成果を見る — 画面を開いて確かめる。\n3. 【高】AI｜試験を足す — 架空の条件を足す。\n4. 【低】AI｜記録 — 経緯を書く。\n'});
+assert.deepEqual(titles(s),['成果を見る','試験を足す','横展開','成果をチェックする','記録']);
+assert.deepEqual(ranks(s),['最優先','高','中','中','低']);
+
+// 4. 決めることの表：1件なら選択肢がそのまま候補になり、おすすめが先頭。複数ならまとめて答えられる
+const table=rows=>'| ID | 決めること | 課題 | 選択肢 |\n|---|---|---|---|\n'+rows.join('\n');
+s=nextStep({reply:table(['| Q1 | 公開するか | 外に出るため | 見送る<br>おすすめ：検証のあとに公開する |'])+'\n\n## 次にすること\n- 利用者：Q1 を決める。'});
+assert.equal(s.lead,'AI が返事を待っています。答えを選んでください（上ほど優先）。');
+assert.deepEqual(titles(s).slice(0,2),['おすすめ：検証のあとに公開する','見送る']);
+assert.equal(s.choices[0].text,'Q1（公開するか）は「検証のあとに公開する」でお願いします。');
+assert.equal(s.choices.length,5);assert(!titles(s).some(t=>t.includes('Q1 を決める')));
+s=nextStep({reply:table(['| Q1 | 公開するか | 外に出るため | おすすめ：公開する<br>見送る |','| Q2 | 期限 | 過ぎたため | （自由入力） |'])});
+assert.deepEqual(titles(s).slice(0,3),['おすすめの案で、2件まとめて答える','Q1：公開するかを自分で選ぶ','Q2：期限に答える']);
+assert.equal(s.choices[0].text,'Q1（公開するか）：公開する\nQ2（期限）：');
+assert.equal(decisions('| 選択肢 | 差 |\n|---|---|\n| A | 速い |').length,0); // 比較の表は、決めることではない
+assert.equal(decisions('```\n'+table(['| Q1 | 例 | 例 | A |'])+'\n```').length,0);
+
+// 5. 問い：はい・いいえで答えられる物は、答えを候補にする
+s=nextStep({reply:'書き出しました。\n\n印刷用の余白は確かめていません。\n\nこのまま進めてよいですか？'});
+assert.deepEqual(titles(s).slice(0,3),['「はい」と答える','「いいえ」と答えて、理由を伝える','残りの作業を進めてもらう']);
+assert.equal(titles(nextStep({reply:'どの色にしますか？'}))[0],'AI の問いに答える');
+
+// 6. 回答から読めないとき・判定のあと・完了のあとも、5つの候補が出る
+for(const [name,input,first] of [['報告だけ',{reply:'終わりました。'},'成果をチェックする'],['合格',{reply:'終わりました。',verdict:'合格'},'完了にする'],['要修正',{reply:'終わりました。',verdict:'要修正',note:'余白を直す'},'修正点を伝えて、直してもらう'],['完了',{reply:'終わりました。',done:true},'次に進める案を出してもらう'],
+ ['中断',{interrupted:true},'続きを頼む'],['利用上限',{interrupted:true,limited:true},'別の AI・モデルで続きを頼む'],['止まった',{waiting:true,stopped:true,request:'架空の依頼'},'同じ依頼をもう一度送る']]){
+ const v=nextStep(input);
+ assert.equal(v.choices.length,name==='完了'?4:5,name+' '+titles(v));assert.equal(v.choices[0].title,first,name);
+ assert.equal(v.choices[0].rank,name==='完了'?'任意':'最優先',name);assert.equal(new Set(titles(v)).size,v.choices.length,name);
+}
+assert.equal(nextStep({waiting:true,stopped:true,request:'架空の依頼'}).choices[0].text,'架空の依頼');
+assert(nextStep({reply:'終わりました。',verdict:'要修正',note:'余白を直す'}).choices[0].text.includes('余白を直す'));
+for(const v of [nextStep({latest:false}),nextStep({waiting:true}),nextStep({waiting:true,running:true})])assert.equal(v.choices.length,0);
+
+// 7. 6つ以上あれば5つに絞り、入らなかった数を返す
+s=nextStep({reply:'## 次にすること\n'+Array.from({length:7},(_,i)=>'- AI：作業'+(i+1)+'をする。').join('\n')});
+assert.deepEqual([s.choices.length,s.more],[5,2]);
+console.log('PASS 次にすることの候補（節・担当・優先度・決めることの表・問い・状態・絞り込み）');
+})().catch(e=>{console.error(e);process.exitCode=1});

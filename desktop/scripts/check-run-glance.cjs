@@ -71,8 +71,9 @@ assert.deepEqual(await counts(),[['実行中 1件','false'],['止まった 1件'
 // 3. 詳細の途中経過：止まった回は「止まった」と返信の案内、実行中の回は時間・最後の記録・ログの末尾（開いている）
 await ev("document.querySelector('.task[data-key="+q(B)+"]').click()");
 await until("document.querySelector('.execution-brief h3')?.textContent==='■ 止まった'",'止まった回の途中経過');
-assert.equal(await text('.next-lead'),'回答を受け取る前に、AI の実行が止まりました。同じ依頼を、返信でもう一度送ります。');
-assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step .actions button'),b=>[b.getAttribute('aria-label'),b.classList.contains('primary')])"),[['返信を書く',true],['経過を読み直す',false]]);
+assert.equal(await text('.next-lead'),'回答を受け取る前に、AI の実行が止まりました。次にすることを選んでください（上ほど優先）。');
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-choices button'),b=>b.getAttribute('aria-label'))"),['同じ依頼をもう一度送る','別の AI・モデルで続きを頼む','作業を小さく分けて頼む','止まった理由と直し方を説明してもらう','経過を読み直す']);
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step .actions button'),b=>b.getAttribute('aria-label'))"),['自分で返信を書く']);
 await ev("document.querySelector('.task[data-key="+q(A)+"]').click()");
 await until("document.querySelector('.execution-brief h3')?.textContent==='▶ 実行中'",'実行中の回の途中経過');
 assert.match(await text('.brief-conclusion'),/^開始 \d\d:\d\d（.+）　最後の記録 \d\d:\d\d$/);
@@ -99,8 +100,8 @@ await waitFor("document.querySelectorAll('.run-counts button').length===1",'見�
 assert.deepEqual(await counts(),[['止まった 1件','false']]);
 await waitFor("document.querySelector('.execution-brief h3')?.textContent==='AIが報告した結果'",'途中経過が結果に替わる');
 assert.equal(await text('.brief-conclusion'),'架空の作業を終えました。');
-assert.equal(await text('.next-lead'),'AI が返事を待っています。下の問い・お願いに、返信で答えます。');
-assert.deepEqual(await texts('.next-lines li'),['このまま進めてよいですか？']);
+assert.equal(await text('.next-lead'),'AI が返事を待っています。答えを選んでください（上ほど優先）。');
+assert.deepEqual((await texts('.next-choices strong')).slice(0,2),['「はい」と答える','「いいえ」と答えて、理由を伝える']);
 assert.deepEqual(await typing(),['かきかけの返信',3,true,true]);
 
 // 7. 台帳がほかの所で変わる（確認待ちになる）→ 入力の途中は描き直さない。入力から離れて窓を前に出すと、すぐ読み直す。
