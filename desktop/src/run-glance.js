@@ -33,6 +33,17 @@ export function badgeTitle(g,now){
  if(g.last)parts.push('最後の記録 '+clock(g.last));
  return parts.filter(Boolean).join('　·　');
 }
+// 実行中の「最新の状況」の1行：時刻・直近の動き・AI の最後の報告。
+// latest は記録の latest-event.txt（「時:分:秒　種類　内容」。動きのたびに書き換わる）、operations は処理履歴。
+// ツールの出力の中身は出さない（下の技術ログで読める）。最後の項目は、時刻の付いた記録があったか
+const EVENTS={AI:'AIの報告',file_change:'ファイル変更',web_search:'ウェブ検索',mcp_tool_call:'ツール呼び出し',collab_tool_call:'他のAIへ依頼'};
+export function latestLine(latest,operations){
+ const plain=v=>String(v||'').replace(/\*\*|`/g,'').replace(/\s+/g,' ').trim();
+ const [,time='',kind='',body='']=/^(\d\d:\d\d:\d\d)　([^　]+)　?([\s\S]*)$/.exec(String(latest||'').trim())||[];
+ const report=operations.filter(([label,text])=>label==='AIの報告'&&text.trim()).at(-1)?.[1];
+ const move=kind?EVENTS[kind]||kind:operations.at(-1)?.[0]||'';
+ return {time,move:move||'AI の最初の記録を待っています',report:plain(kind==='AI'?body:report),timed:!!time};
+}
 // 変わったかどうかを見分ける印（台帳の更新時刻と、タスクごとの回と様子。時間の進みは入れない）
 export function signature(stamp,map){
  return stamp+'|'+[...map].map(([key,g])=>key+':'+g.run+':'+g.kind).sort().join(',');
