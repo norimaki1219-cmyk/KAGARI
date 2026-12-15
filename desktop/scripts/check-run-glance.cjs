@@ -79,6 +79,11 @@ assert.match(await text('.brief-conclusion'),/^開始 \d\d:\d\d（.+）　最後
 assert.equal(await text('.next-lead'),'AI が作業中です。終わると、ここに結果と次にすることが出ます（自動で読み直します）。');
 assert(await ev("document.querySelector('.technical-log').open&&document.querySelector('.live-log').textContent.includes('はじめの記録')"));
 
+// 最新の状況の1行：時刻の記録がまだ無いときは処理履歴から。実行中は、進まない「作業」の行を出さない
+const latest=()=>texts('.run-latest span');
+assert.deepEqual(await latest(),['AIの報告','はじめの記録']);
+assert.equal(await ev("document.querySelectorAll('.run-facts').length"),0);
+
 // 4. 入れている途中の物を置く：返信の欄の文とカーソル、開いた折りたたみ（詳細の中と途中経過の中）
 await ev("document.querySelector('.operation-details').open=true");
 await until("!!document.querySelector('.composer textarea')&&!document.querySelector('.composer textarea').disabled",'返信の欄');
@@ -89,6 +94,21 @@ assert.deepEqual(await typing(),['かきかけの返信',3,true,true]);
 // 5. 押さずに待つと、ログの末尾が進む。入れている途中の物は残る
 fs.writeFileSync(path.join(run('100-01','20261214-090000'),'partial.txt'),'AI　はじめの記録\nAI　つぎの記録');
 await waitFor("document.querySelector('.live-log')?.textContent.includes('つぎの記録')",'ログの末尾が自動で進む');
+assert.deepEqual(await typing(),['かきかけの返信',3,true,true]);
+
+// 最新の状況の1行：押さずに待つと、その行だけが書き換わる（同じ要素のまま）。ツールの出力は出さず、AI の最後の報告を残す。長くても1行
+const latestFile=path.join(run('100-01','20261214-090000'),'latest-event.txt'),long='つぎの記録'.repeat(40);
+await ev("window.latestRow=document.querySelector('.run-latest')");
+fs.writeFileSync(latestFile,'09:01:02　AI　**'+long+'**');
+await waitFor("document.querySelector('.run-latest .latest-time')?.textContent==='09:01:02'",'最新の状況が進む');
+assert.deepEqual(await latest(),['09:01:02','AIの報告',long]);
+assert(await ev("(()=>{const r=document.querySelector('.run-latest');return r===window.latestRow&&r.getClientRects().length===1&&r.clientHeight<30&&r.scrollWidth>r.clientWidth&&r.title.includes("+q(long)+")})()"));
+fs.writeFileSync(latestFile,'09:01:09　file_change　{"id":"item_1","changes":[]}');
+await waitFor("document.querySelector('.run-latest .latest-time')?.textContent==='09:01:09'",'ツールの動きで進む');
+assert.deepEqual(await latest(),['09:01:09','ファイル変更','つぎの記録']);
+fs.writeFileSync(latestFile,'');await wait(6500); // 書き込みの途中で空に見えても、前の行を残す
+assert.deepEqual(await latest(),['09:01:09','ファイル変更','つぎの記録']);
+assert(await ev("document.querySelector('.run-latest')===window.latestRow"));
 assert.deepEqual(await typing(),['かきかけの返信',3,true,true]);
 
 // 6. 履歴に回答を置く → 押さずに待つと、行の札と見出しの数が変わり、途中経過が結果に替わる。
@@ -102,6 +122,8 @@ assert.equal(await text('.brief-conclusion'),'架空の作業を終えました�
 assert.equal(await text('.next-lead'),'AI が返事を待っています。下の問い・お願いに、返信で答えます。');
 assert.deepEqual(await texts('.next-lines li'),['このまま進めてよいですか？']);
 assert.deepEqual(await typing(),['かきかけの返信',3,true,true]);
+assert.equal(await ev("document.querySelectorAll('.run-latest').length"),0); // 終わったら1行は消え、「作業」の行に戻る
+assert.equal(await ev("document.querySelectorAll('.run-facts').length"),1);
 
 // 7. 台帳がほかの所で変わる（確認待ちになる）→ 入力の途中は描き直さない。入力から離れて窓を前に出すと、すぐ読み直す。
 //    選んでいるタスクと会話・開いた折りたたみ・返信の欄の文は残る
@@ -121,6 +143,6 @@ assert.equal(await badge(A),'● 回答あり');
 
 // 8. 読むだけ：台帳は書き換えていない（検証が書いた中身のまま）
 assert.equal(fs.readFileSync(path.join(store,'workspace.tsv'),'utf8'),['V\t0','P\t'+project,...rows(2)].join('\n')+'\n');
-console.log('PASS run glance: row badges (running/stopped/answered/error, none for unsent and done), counts filter and back, live progress and stopped guidance, log tail and badges advance without clicking, typing/caret/open folds kept, ledger reread after leaving the field, read-only');
+console.log('PASS run glance: row badges (running/stopped/answered/error, none for unsent and done), counts filter and back, live progress and stopped guidance, log tail, one-line latest status and badges advance without clicking, typing/caret/open folds kept, ledger reread after leaving the field, read-only');
 }finally{k.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
