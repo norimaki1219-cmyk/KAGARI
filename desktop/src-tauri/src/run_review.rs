@@ -88,6 +88,7 @@ pub struct Inspection {
     operations: Vec<(String,String)>,
     stage: String,
     tool: String,
+    latest: String,
     log: String,
     plan: String,
     output: String,
@@ -111,6 +112,7 @@ fn inspect(key: String, run: String) -> Result<Inspection, String> {
     Ok(Inspection {
         operations: operations(&dir)?,
         tool: read(&dir, "last-tool.txt", 2048),
+        latest: read(&dir, "latest-event.txt", 2048),
         stage: read(&dir, "activity.txt", 2048),
         log: log_tail(&dir)?,
         plan: read(&dir, "execution-plan.md", 65536),

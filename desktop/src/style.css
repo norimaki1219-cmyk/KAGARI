@@ -260,3 +260,5 @@ body.pane-sizing{cursor:col-resize;user-select:none}
 .queue-task .run-badge{grid-column:1}
 .run-counts{display:flex;flex-wrap:wrap;gap:4px;margin:0 6px 8px}.run-counts[hidden]{display:none}.run-counts .run-count{width:auto;min-height:24px;padding:1px 8px;font-size:12px}.run-counts .run-count[aria-pressed=true]{background:#374559;color:#fff;border-color:#374559}
 .technical-log.live .live-log{max-height:30vh}
+/* 実行中の「最新の状況」：いつも1行。長い報告は切り、全文は重ねたときに出す */
+.run-latest{margin:0;font-size:13px;color:#33475f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.run-latest .latest-time{margin-right:8px;font-variant-numeric:tabular-nums}.run-latest .latest-move{margin-right:8px;font-weight:650}

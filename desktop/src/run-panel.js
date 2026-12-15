@@ -1,6 +1,6 @@
 import {markdown} from './markdown.js';
 import {nextStep,sentences} from './next-step.js';
-import {KINDS,DETAIL,elapsed,clock} from './run-glance.js';
+import {KINDS,DETAIL,elapsed,clock,latestLine} from './run-glance.js';
 
 // latest：見ている会話がいちばん新しいか。onLatest・onWrite・onDone は「次にすること」のボタン（無ければ出さない）
 export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply,latest=true,done=false,onLatest,onWrite,onDone,glance}){
@@ -23,6 +23,13 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
  // いちばん新しい依頼の様子のうち、この会話の回のもの
  const mine=()=>{const g=glance?.();return g&&g.run===run?g:null};
  const liveLine=g=>'開始 '+clock(g.started)+'（'+elapsed(g.started,Date.now())+'）　最後の記録 '+clock(g.last);
+ // 「最新の状況」の1行を、今の記録に合わせる。書き込みの途中で読めなかったとき（時刻の付いた記録が空）は、前の行を残す
+ function paintLatest(row,data){
+  const v=latestLine(data.latest,data.operations);if(row.dataset.timed&&!v.timed)return;
+  if(v.timed)row.dataset.timed='1';
+  const full=[v.time,v.move,v.report].filter(Boolean).join('　');if(row.title===full)return;
+  row.title=full;row.replaceChildren(...[['latest-time',v.time],['latest-move',v.move],['latest-report',v.report]].filter(([,value])=>value).map(([kind,value])=>doc('span',kind,value)));
+ }
  const text=(label,value)=>content.append(doc('h3','',label),doc('p','prose',value));
  // quiet：自動の読み直しから。「読み込み中…」を挟まず、開いていた折りたたみを開いたままにする
  async function load(quiet=false){
@@ -50,7 +57,7 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    report.append(doc('h3','',heading));
    const arrived=stale?sentences(data.output)[0]||'回答が届きました。':turn.reply||turn.failed?summary[1]:g?DETAIL[g.kind]+'。':summary[1];
    const conclusion=received||interrupted?arrived:live?liveLine(g):stopped?DETAIL.stopped+'。最後の記録 '+clock(g.last):'この実行の回答はまだ届いていません。';
-   const line=doc('p','brief-conclusion',conclusion);report.append(line);
+   const line=doc('p','brief-conclusion',conclusion);report.append(line);if(live){shown.now=doc('p','run-latest');paintLatest(shown.now,data);report.append(shown.now)}
    if(shown)shown.line=line;
    // モデルが使えないと断られたとき：次にできることを添える（CLI が古いと、新しいモデルが使えないことがある）
    if(interrupted&&/model\b.{0,120}(is not supported|does not exist|not found|not available)/i.test(reply))
@@ -77,11 +84,14 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    if(reply.trim()&&!interrupted){
     const full=doc('details','full-reply');full.append(doc('summary','','回答全文'),markdown(reply,task.key,run,invoke));content.append(full);
    }
-   const lastReport=data.operations.filter(([label,body])=>label==='AIの報告'&&body.trim()).at(-1)?.[1];
-   const work=turn.work_note.trim()||(summary[0]==='具体的な作業の記録なし'?lastReport:null)||summary[0];
-   const facts=doc('dl','run-facts');
-   facts.append(doc('dt','','作業'),doc('dd','',work));
-   content.append(facts);
+   // 実行中は「最新の状況」の1行が代わりになる（この行は自動では進まない）
+   if(!live){
+    const lastReport=data.operations.filter(([label,body])=>label==='AIの報告'&&body.trim()).at(-1)?.[1];
+    const work=turn.work_note.trim()||(summary[0]==='具体的な作業の記録なし'?lastReport:null)||summary[0];
+    const facts=doc('dl','run-facts');
+    facts.append(doc('dt','','作業'),doc('dd','',work));
+    content.append(facts);
+   }
    const evidence=doc('details','operation-details');evidence.append(doc('summary','','依頼・成果の内訳'));
    evidence.append(doc('h4','','依頼'),markdown(turn.request||'依頼本文なし',task.key,run,invoke));
    if(turn.result_note.trim())evidence.append(doc('h4','','記録された成果'),doc('p','prose',turn.result_note.trim()));
@@ -142,6 +152,7 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
   if(!panel.isConnected||!shown)return;
   if(data.revision){await load(true);return}
   if(shown.line){const text=liveLine(g);if(shown.line.textContent!==text)shown.line.textContent=text}
+  if(shown.now)paintLatest(shown.now,data);
   const log=data.log.trim()||data.stage.trim();
   if(shown.pre&&log&&shown.pre.textContent!==log){const pre=shown.pre,stick=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-4;pre.textContent=log;if(stick)pre.scrollTop=pre.scrollHeight}
  };
