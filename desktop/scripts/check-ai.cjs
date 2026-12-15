@@ -27,6 +27,7 @@ ws=new WebSocket(tabs.find(t=>t.url.includes("tauri.localhost")).webSocketDebugg
 let id=0;const pending=new Map();ws.onmessage=e=>{const m=JSON.parse(e.data);if(pending.has(m.id)){pending.get(m.id)(m);pending.delete(m.id)}};
 const ev=expression=>new Promise((r,j)=>{pending.set(++id,m=>m.result.exceptionDetails?j(Error(JSON.stringify(m.result.exceptionDetails))):r(m.result.result.value));ws.send(JSON.stringify({id,method:"Runtime.evaluate",params:{expression,returnByValue:true,awaitPromise:true}}))});
 const text=sel=>ev('document.querySelector('+JSON.stringify(sel)+')?.textContent');
+const texts=sel=>ev('Array.from(document.querySelectorAll('+JSON.stringify(sel)+'),e=>e.textContent)');
 async function until(expression,what){for(let i=0;i<60;i++){if(await ev(expression))return;await wait(100)}assert.fail('表示待ち：'+what+'　'+await ev("document.body.innerText.slice(0,400)"))}
 await until("!!document.querySelector('header')",'起動');
 const click=label=>ev('document.querySelector('+JSON.stringify('[aria-label="'+label+'"]')+').click()');
@@ -83,13 +84,24 @@ const sent=()=>fs.existsSync(sentFile)?fs.readFileSync(sentFile,'utf8').trim().s
 const type=v=>ev("(()=>{const a=document.querySelector('.ai-write textarea');a.value="+JSON.stringify(v)+";a.dispatchEvent(new Event('input'))})()");
 const status=what=>until("document.querySelector('.feature-status')?.textContent==="+JSON.stringify(what),what);
 const draft='req @Duet (ac.eye th:th"見積もり")',draftReading='Duet への依頼：見積もりを確かめる。';
-const checked=ja=>JSON.stringify({ok:true,text:'#1 '+draft,utterances:[{text:draft,act:'req',ja,en:'x',warn:['宛先を確かめる']}],scenes:[{a:1}],notes:[],roundTrip:true});
+const checked=ja=>JSON.stringify({ok:true,text:'#1 '+draft,utterances:[{text:draft,act:'req',ja,en:'x',warn:['宛先を確かめる']}],scenes:[{a:1}],notes:[],roundTrip:true,
+ advice:['#1：th"見積もり" の中に期限がある'],hints:[{n:1,quote:'th"見積もり"',time:['by:tm"08:54"'],words:['止める → ac.halt'],forms:[]},{n:1,quote:'th"空"',time:[],words:[],forms:[]}]});
 assert((await text('.ai-write p')).includes('オーナーの名前で「# Duet」に出ます（読める人：オーナー・Duet）'));
 assert(await ev("!document.querySelector('.ai-write [aria-label=\"この読みで送る\"]')"),'確かめる前は送れない');
 fs.writeFileSync(checkFile,JSON.stringify({ok:false,reason:'1行目：語が読めません'}));
 await type('say (zz)');await click("読みを確かめる");
 await until("document.querySelector('.ai-draft .ai-error')?.textContent==='この写しは読めません：1行目：語が読めません'",'読めない写し');
 assert(await ev("!document.querySelector('.ai-write [aria-label=\"この読みで送る\"]')"),'読めない写しは送れない');
+assert(await ev("!document.querySelector('.ai-write [aria-label=\"この直しを欄に入れる\"]')"),'直しの案がなければ出さない');
+// 読めない写しに @ai の直しの案が付いていたら見せる。欄に入れるだけで、送るには確かめ直す
+fs.writeFileSync(checkFile,JSON.stringify({ok:false,reason:'#1：時の値は決まった形で書く',suggest:{text:'#1 req @Duet (ac.eye by:tm"08:54")',ja:['Duet への依頼：08:54 までに確かめる。'],en:['x']}}));
+await type('req @Duet (ac.eye by:tm"8時54分")');await click("読みを確かめる");
+await until("document.querySelector('.ai-draft .ai-reading')?.textContent==='Duet への依頼：08:54 までに確かめる。'",'直しの案');
+assert.equal(await text('.ai-draft pre.ai-copy'),'#1 req @Duet (ac.eye by:tm"08:54")');
+assert(await ev("!document.querySelector('.ai-write [aria-label=\"この読みで送る\"]')"),'直しの案はそのままでは送れない');
+await click("この直しを欄に入れる");
+assert.equal(await ev("document.querySelector('.ai-write textarea').value"),'#1 req @Duet (ac.eye by:tm"08:54")');
+assert.equal(await ev("document.querySelector('.ai-draft').childElementCount"),0,'直しを入れると結果は消える（確かめ直す）');
 fs.writeFileSync(checkFile,checked(draftReading));
 await type(draft);
 assert.equal(await ev("document.querySelector('.ai-draft').childElementCount"),0,'欄を直すと結果は消える');
@@ -98,7 +110,11 @@ await until("document.querySelector('.ai-draft .ai-reading')?.textContent==="+JS
 assert.equal(await text('.ai-draft pre.ai-copy'),'#1 '+draft);
 assert.equal(await text('.ai-draft .ai-error'),'注意：宛先を確かめる');
 assert((await text('.ai-draft .ai-effect')).startsWith('依頼です。送ると、進捗ダッシュボードの依頼の表に'));
-assert.deepEqual(sent().map(s=>s.path),['check','check']);
+// 勧めと手がかり（中身のない手がかりは出さない）
+assert.equal(await text('.ai-draft .ai-advice'),'勧め：#1：th"見積もり" の中に期限がある');
+assert.deepEqual(await texts('.ai-draft .ai-hint summary'),['手がかり：th"見積もり"']);
+assert.deepEqual(await texts('.ai-draft .ai-hint p'),['時　by:tm"08:54"','語　止める → ac.halt']);
+assert.deepEqual(sent().map(s=>s.path),['check','check','check']);
 // 確かめたあとで読みが変わっていたら送らない
 fs.writeFileSync(checkFile,checked('別の読み。'));
 await click("この読みで送る");

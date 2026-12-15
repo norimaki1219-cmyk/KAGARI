@@ -472,7 +472,9 @@ pub fn quoted(title: &str) -> String {
     if joined.is_empty() { "（題なし）".into() } else { joined }
 }
 /// 写しの最初の型：「〈宛先〉への依頼：〈タスクの題〉を終える」。宛先は AGENTS の名前だけ。
-/// 添える文（返信の欄の文）があれば「〜について」（on:）に入れる。1つなら on:th"…"、2〜6つなら on:(and(th"…"; th"…"))。
+/// 題は種類つきの値 th.take"…"（タスク）、添える文（返信の欄の文）は訳していない文 txt"…" で「〜について」（on:）に入れる
+/// （2026-12-14 の @ai の文法の改訂 G1・G9。th"…" は名前・番号・場所・コマンド用で、文を入れると @ai の検査が勧めを出す）。
+/// 1つなら on:txt"…"、2〜6つなら on:(and(txt"…"; txt"…"))。
 pub fn ask_template(to: &str, title: &str, note: &str) -> Result<String, String> {
     if !AGENTS.iter().any(|(_, name)| *name == to) {
         return Err("宛先を選んでください".into());
@@ -480,10 +482,10 @@ pub fn ask_template(to: &str, title: &str, note: &str) -> Result<String, String>
     let (parts, _) = note_parts(note);
     let on = match parts.len() {
         0 => String::new(),
-        1 => format!(" on:th\"{}\"", parts[0]),
-        _ => format!(" on:(and({}))", parts.iter().map(|p| format!("th\"{p}\"")).collect::<Vec<_>>().join("; ")),
+        1 => format!(" on:txt\"{}\"", parts[0]),
+        _ => format!(" on:(and({}))", parts.iter().map(|p| format!("txt\"{p}\"")).collect::<Vec<_>>().join("; ")),
     };
-    Ok(format!("req @{to} (ac.halt+fit th:th\"{}\"{on})", quoted(title)))
+    Ok(format!("req @{to} (ac.halt+fit th:th.take\"{}\"{on})", quoted(title)))
 }
 /// 添える文を th"…" に入れられる形に分ける：" は ”、改行・制御文字は空白、続く空白は1つ。1つ 160文字まで・6つまで（@ai の決まり）。
 /// 切れ目は、後ろ半分に「。！？」か空白があればその後ろ。返すのは（分けた文、入りきらなかった文字数）。
@@ -580,6 +582,42 @@ pub struct AiDraft {
     warn: Vec<String>,
     notes: Vec<String>,
     effect: String,
+    /// 書き方の勧め（th"…" に文が入っている・引用の中に時がある など。断られてはいない）
+    advice: Vec<String>,
+    /// 文の入った引用ごとの手がかり（時の値・辞書の語・形の目印）
+    hints: Vec<AiHint>,
+    /// 読めなかった写しを @ai が機械で直せたときの、直しの写しとその読み（自動では使わない。欄に入れて、もう一度確かめる）
+    suggest: Option<AiFix>,
+}
+#[derive(Serialize, Debug, PartialEq, Default)]
+pub struct AiHint {
+    quote: String,
+    time: Vec<String>,
+    words: Vec<String>,
+    forms: Vec<String>,
+}
+#[derive(Serialize, Debug, PartialEq, Default)]
+pub struct AiFix {
+    text: String,
+    reading: String,
+}
+/// 文字の並び（勧め・手がかり）：n 個まで・1つ max 文字まで。文字でないもの・空は捨てる。
+fn lines(v: &serde_json::Value, n: usize, max: usize) -> Vec<String> {
+    v.as_array().into_iter().flatten().map(|x| clip(x, max)).filter(|s| !s.is_empty()).take(n).collect()
+}
+fn hints_of(v: &serde_json::Value) -> Vec<AiHint> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .take(6)
+        .map(|h| AiHint { quote: clip(&h["quote"], 200), time: lines(&h["time"], 6, 120), words: lines(&h["words"], 12, 120), forms: lines(&h["forms"], 6, 200) })
+        .filter(|h| !h.quote.is_empty() && !(h.time.is_empty() && h.words.is_empty() && h.forms.is_empty()))
+        .collect()
+}
+/// 直しの写し：写しと読みの両方があるときだけ（読みのない直しは見せない）。
+fn fix_of(v: &serde_json::Value) -> Option<AiFix> {
+    let fix = AiFix { text: clip(&v["text"], 2100), reading: lines(&v["ja"], 4, 600).join(" ") };
+    (!fix.text.is_empty() && !fix.reading.is_empty()).then_some(fix)
 }
 /// 送ると起きること（発言のほかに、依頼の表・登録の提案が動く場合）。
 pub fn effect(act: &str, canon: &str) -> &'static str {
@@ -598,7 +636,7 @@ pub fn effect(act: &str, canon: &str) -> &'static str {
 pub fn digest_check(raw: &str) -> Result<AiDraft, String> {
     let v = parsed(raw)?;
     match v["ok"].as_bool() {
-        Some(false) => Ok(AiDraft { reason: clip(&v["reason"], 300), ..Default::default() }),
+        Some(false) => Ok(AiDraft { reason: clip(&v["reason"], 600), suggest: fix_of(&v["suggest"]), ..Default::default() }),
         Some(true) => {
             let list = v["utterances"].as_array().ok_or("@ai の応答を読み取れません")?;
             if list.len() != 1 {
@@ -609,7 +647,7 @@ pub fn digest_check(raw: &str) -> Result<AiDraft, String> {
             if reading.is_empty() || text.is_empty() {
                 return Err("@ai の応答を読み取れません".into());
             }
-            Ok(AiDraft { ok: true, reason: String::new(), effect: effect(u["act"].as_str().unwrap_or(""), &text).into(), text, reading, warn: labels(&u["warn"]), notes: labels(&v["notes"]) })
+            Ok(AiDraft { ok: true, reason: String::new(), effect: effect(u["act"].as_str().unwrap_or(""), &text).into(), text, reading, warn: labels(&u["warn"]), notes: labels(&v["notes"]), advice: lines(&v["advice"], 8, 400), hints: hints_of(&v["hints"]), suggest: None })
         }
         None => Err("@ai の応答を読み取れません".into()),
     }
@@ -806,6 +844,26 @@ pub fn ai_unlink(window: tauri::WebviewWindow, task: String, thread: String) -> 
 mod tests {
     use super::{picture_type, pictures_of, uploaded_id, AskPicture, MAX_PICTURE_BYTES, address, ask_template, note_parts, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, forget, linked, new_thread_body, path_of, points_back, posted_thread, quoted, refusal, thread_title, unlinked, AiLink, AiLinks, AiNote, AiTask};
     #[test]
+    fn check_passes_advice_hints_and_a_suggested_fix() {
+        // 読めた写し：勧めと、引用ごとの手がかり（中身のない手がかり・文字でない値は捨てる）
+        let d = digest_check(r##"{"ok":true,"text":"#1 req @Dots (ac.eye th:th\"8時54分までに止める\")","utterances":[{"act":"req","ja":"Dots への依頼：8時54分までに止めるを確かめる。","warn":[]}],"notes":[],
+          "advice":["#1：th\"…\" は文に見える",7,""],
+          "hints":[{"n":1,"quote":"th\"8時54分までに止める\"","time":["by:tm\"08:54\""],"words":["止める → ac.halt"],"forms":[]},{"n":1,"quote":"th\"x\"","time":[],"words":[],"forms":[]},{"n":1,"time":["by:tm\"08:54\""]}]}"##).unwrap();
+        assert!(d.ok && d.suggest.is_none());
+        assert_eq!(d.advice, vec!["#1：th\"…\" は文に見える".to_string()]);
+        assert_eq!(serde_json::to_value(&d.hints).unwrap(), serde_json::json!([{"quote":"th\"8時54分までに止める\"","time":["by:tm\"08:54\""],"words":["止める → ac.halt"],"forms":[]}]));
+        // 勧め・手がかりのない応答（前の版の @ai）も読める
+        let old = digest_check(r##"{"ok":true,"text":"#1 say (ac.eye)","utterances":[{"act":"say","ja":"確かめる。"}]}"##).unwrap();
+        assert!(old.ok && old.advice.is_empty() && old.hints.is_empty());
+        // 読めなかった写し：直しの写しは、読みが付いているときだけ出す
+        let no = digest_check(r##"{"ok":false,"reason":"#1：時の値は決まった形で書く","suggest":{"text":"#1 req @Dots (ac.eye by:tm\"08:54\")","ja":["Dots への依頼：08:54 までに確かめる。"],"en":["x"]}}"##).unwrap();
+        assert!(!no.ok && no.advice.is_empty());
+        assert_eq!(serde_json::to_value(&no.suggest).unwrap(), serde_json::json!({"text":"#1 req @Dots (ac.eye by:tm\"08:54\")","reading":"Dots への依頼：08:54 までに確かめる。"}));
+        for raw in [r##"{"ok":false,"reason":"x"}"##, r##"{"ok":false,"reason":"x","suggest":{"text":"#1 say (ac.eye)","ja":[]}}"##, r##"{"ok":false,"reason":"x","suggest":{"ja":["読み"]}}"##] {
+            assert!(digest_check(raw).unwrap().suggest.is_none(), "{raw}");
+        }
+    }
+    #[test]
     fn asks_in_a_new_thread_with_place_title_and_copy_only() {
         let body: serde_json::Value = serde_json::from_str(&new_thread_body("os", "  KAGARI の見積もり  ", "req @Claude (ac.eye)", &[]).unwrap()).unwrap();
         assert_eq!(body, serde_json::json!({"place":"os","title":"KAGARI の見積もり","text":"#1 req @Claude (ac.eye)"}));
@@ -852,13 +910,13 @@ mod tests {
     }
     #[test]
     fn template_carries_the_note_in_parts() {
-        assert_eq!(ask_template("Dots", "題", "一行目\n二行目の \"文\"").unwrap(), r#"req @Dots (ac.halt+fit th:th"題" on:th"一行目 二行目の ”文”")"#);
+        assert_eq!(ask_template("Dots", "題", "一行目\n二行目の \"文\"").unwrap(), r#"req @Dots (ac.halt+fit th:th.take"題" on:txt"一行目 二行目の ”文”")"#);
         // 160文字を超えたら分ける。後ろ半分に「。」があればその後ろで切る
         let long = format!("{}。{}", "あ".repeat(99), "い".repeat(100));
         let (parts, rest) = note_parts(&long);
         assert_eq!((parts.len(), rest), (2, 0));
         assert_eq!(parts[0].chars().count(), 100);
-        assert_eq!(ask_template("Muse", "題", &long).unwrap(), format!(r#"req @Muse (ac.halt+fit th:th"題" on:(and(th"{}"; th"{}")))"#, parts[0], parts[1]));
+        assert_eq!(ask_template("Muse", "題", &long).unwrap(), format!(r#"req @Muse (ac.halt+fit th:th.take"題" on:(and(txt"{}"; txt"{}")))"#, parts[0], parts[1]));
         // 切れ目がなければ 160文字ちょうどで切る。6つまで。入りきらない分は文字数で返す
         let (parts, rest) = note_parts(&"う".repeat(1000));
         assert_eq!((parts.len(), rest), (6, 40));
@@ -868,8 +926,8 @@ mod tests {
     }
     #[test]
     fn template_quotes_the_task_title_safely() {
-        assert_eq!(ask_template("Claude", "見積もりを出す", "").unwrap(), r#"req @Claude (ac.halt+fit th:th"見積もりを出す")"#);
-        assert_eq!(ask_template("Duet", "「A\"B」を\t直す\n 明日", " \n ").unwrap(), r#"req @Duet (ac.halt+fit th:th"「A”B」を 直す 明日")"#);
+        assert_eq!(ask_template("Claude", "見積もりを出す", "").unwrap(), r#"req @Claude (ac.halt+fit th:th.take"見積もりを出す")"#);
+        assert_eq!(ask_template("Duet", "「A\"B」を\t直す\n 明日", " \n ").unwrap(), r#"req @Duet (ac.halt+fit th:th.take"「A”B」を 直す 明日")"#);
         assert_eq!(quoted(&"あ".repeat(170)).chars().count(), 160);
         assert_eq!(quoted(" \n\" "), "”");
         assert_eq!(quoted("  \n "), "（題なし）");

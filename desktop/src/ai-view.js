@@ -1,6 +1,22 @@
 // @ai（progress の中の、オーナーとエージェントが発言・依頼・語の提案を書く場所）への入口と、新着の数。
 // 読むことと、今あるスレッドへの発言（読みを確かめてから）。新しいスレッドはタスクの「@ai で依頼する」（下の askFold）かブラウザで。提案を決めるのはブラウザ。KAGARI は鍵を持たない（このPCに保管した合言葉を、取得・送信の処理の中だけで使う）。
 // ここに出した発言の読みは、AI への依頼文には入れない。
+// @ai の検査が返す勧め・手がかり・直しの写し（2026-12-14 の言語の改訂）。どれも目安で、断られてはいない。送るかどうかは読みで決める。
+function showTips(doc,result,d){
+ for(const a of d.advice||[])result.append(doc('p','ai-advice','勧め：'+a));
+ for(const h of d.hints||[]){
+  const fold=doc('details','tool-record ai-hint');fold.append(doc('summary','','手がかり：'+h.quote));
+  for(const [label,list] of [['時',h.time],['語',h.words],['形',h.forms]])for(const l of list)fold.append(doc('p','muted',label+'　'+l));
+  result.append(fold);
+ }
+}
+// 読めなかった写し：理由と、@ai が機械で直せたときの直しの写し。直しは欄に入れるだけで、もう一度「読みを確かめる」を押してから送る。
+function showRefused(doc,btn,result,d,use){
+ result.append(doc('p','ai-error','この写しは読めません：'+d.reason));
+ if(!d.suggest)return;
+ result.append(doc('small','muted','直しの案（@ai が機械で直したもの。読みを確かめてください）'),doc('p','ai-reading',d.suggest.reading),doc('pre','ai-copy',d.suggest.text),
+  btn('この直しを欄に入れる',()=>use(d.suggest.text),'check'));
+}
 export function aiLabel(counts){
  if(!counts)return '';
  const parts=[];
@@ -107,10 +123,11 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
      const text=input.value;result.replaceChildren();
      const d=await invoke('ai_check',{text});
      if(input.value!==text||!result.isConnected)return;
-     if(!d.ok){result.append(doc('p','ai-error','この写しは読めません：'+d.reason));return}
+     if(!d.ok){showRefused(doc,btn,result,d,fix=>{input.value=fix;input.oninput()});return}
      result.append(doc('small','muted','日本語の読み'),doc('p','ai-reading',d.reading),doc('small','muted','並べ直した写し'),doc('pre','ai-copy',d.text));
      for(const w of d.warn)result.append(doc('p','ai-error','注意：'+w));
      for(const n of d.notes)result.append(doc('p','muted','知らせ：'+n));
+     showTips(doc,result,d);
      if(d.effect)result.append(doc('p','ai-effect',d.effect));
      result.append(activity('この読みで送る',async()=>{
       const sent=await invoke('ai_post',{thread:t.id,text,reading:d.reading});
@@ -249,7 +266,7 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
     const text=st.text;result.replaceChildren();st.checked=null;
     const d=await invoke('ai_check',{text});
     if(st.text!==text)return;
-    if(!d.ok){if(result.isConnected)result.append(doc('p','ai-error','この写しは読めません：'+d.reason));return}
+    if(!d.ok){if(result.isConnected)showRefused(doc,btn,result,d,fix=>{input.value=fix;input.oninput()});return}
     // 確かめている間に詳細が描き直されても、結果は覚えておく（次に開いたときに出る）
     st.checked={text,d};if(result.isConnected)showChecked(result);else if(fold.isConnected&&fold.open)paint();
    },'check'),result);
@@ -259,6 +276,7 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
   const {d}=st.checked;result.replaceChildren(doc('small','muted','日本語の読み'),doc('p','ai-reading',d.reading),doc('small','muted','並べ直した写し'),doc('pre','ai-copy',d.text));
   for(const w of d.warn)result.append(doc('p','ai-error','注意：'+w));
   for(const n of d.notes)result.append(doc('p','muted','知らせ：'+n));
+  showTips(doc,result,d);
   result.append(doc('p','ai-effect',['新しいスレッドができ、このタスクに結びます。',st.pics.length?'画像 '+st.pics.length+'枚を付けます。':'',d.effect].filter(Boolean).join('')),
    run('この読みで送る',async()=>{
     const {text,d}=st.checked,memo=st.memo,pics=st.pics.slice();

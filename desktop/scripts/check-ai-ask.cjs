@@ -7,7 +7,7 @@ const {launch,taskRow,writeSpace,assert,fs,path}=require('./harness.cjs');
 const rootDir=path.resolve(process.argv[2]),project=path.join(rootDir,'project'),store=path.join(rootDir,'local/RustAIWorkspace');
 const A='a'.repeat(32),B='b'.repeat(32),linksFile=path.join(store,'ai-links.json'),sentFile=path.join(store,'ai-sent.jsonl');
 const title='見積もりを"出す"',osLabel='os（KAGARI・SHIRANUI・Slack の Bot）';
-const copy='req @Claude (ac.halt+fit th:th"見積もりを”出す”")',reading='Claude への依頼：見積もりを”出す”を終える。';
+const copy='req @Claude (ac.halt+fit th:th.take"見積もりを”出す”")',reading='Claude への依頼：タスク 見積もりを”出す”を終える。';
 writeSpace(rootDir,project,[taskRow({project,title,state:1,id:A}),taskRow({project,title:'在庫を数える',state:0,id:B})]);
 fs.writeFileSync(path.join(store,'ai-summary.json'),JSON.stringify({toMe:0,openProposals:0,toMeLatest:[],taskLinks:[]}));
 fs.writeFileSync(path.join(store,'ai-threads.json'),JSON.stringify({places:[
@@ -113,7 +113,7 @@ const viaReply=async words=>{
  await reply(words);
  await ev("(()=>{const s=document.querySelectorAll('.composer select')[0];s.value='Muse';s.dispatchEvent(new Event('change'))})()");
  await ev("document.querySelector('.composer .bar button.primary').click()");
- const made='req @Muse (ac.halt+fit th:th"見積もりを”出す”" on:th"'+words+'")';
+ const made='req @Muse (ac.halt+fit th:th.take"見積もりを”出す”" on:txt"'+words+'")';
  await until(opened("document.querySelector('"+box+" textarea')?.value==="+JSON.stringify(made)),'添えた写し');
  checked('#1 '+made);await checkCopy();return made;
 };
