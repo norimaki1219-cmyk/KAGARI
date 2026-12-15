@@ -119,11 +119,11 @@ await waitFor("document.querySelectorAll('.run-counts button').length===1",'見�
 assert.deepEqual(await counts(),[['止まった 1件','false']]);
 await waitFor("document.querySelector('.execution-brief h3')?.textContent==='AIが報告した結果'",'途中経過が結果に替わる');
 assert.equal(await text('.brief-conclusion'),'架空の作業を終えました。');
-assert.equal(await ev("document.querySelectorAll('.run-latest').length"),0); // 終わったら1行は消え、「作業」の行に戻る
-assert.equal(await ev("document.querySelectorAll('.run-facts').length"),1);
 assert.equal(await text('.next-lead'),'AI が返事を待っています。下の問い・お願いに、返信で答えます。');
 assert.deepEqual(await texts('.next-lines li'),['このまま進めてよいですか？']);
 assert.deepEqual(await typing(),['かきかけの返信',3,true,true]);
+assert.equal(await ev("document.querySelectorAll('.run-latest').length"),0); // 終わったら1行は消え、「作業」の行に戻る
+assert.equal(await ev("document.querySelectorAll('.run-facts').length"),1);
 
 // 7. 台帳がほかの所で変わる（確認待ちになる）→ 入力の途中は描き直さない。入力から離れて窓を前に出すと、すぐ読み直す。
 //    選んでいるタスクと会話・開いた折りたたみ・返信の欄の文は残る
