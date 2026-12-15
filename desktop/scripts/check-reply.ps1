@@ -32,7 +32,7 @@ foreach($dir in $run,$check){[IO.File]::WriteAllText("$dir/meta.txt",'Codex')}
 [IO.File]::WriteAllText("$run/execution-plan.md",'寸法を照合')
 [IO.File]::WriteAllText("$run/session-id.txt","session-fixture")
 [IO.File]::WriteAllText("$run/partial.txt","AI　画像を出力しました`nコマンド終了（終了コード 0）　確認済み")
-[IO.File]::WriteAllText("$run/reply.md",'出力結果')
+[IO.File]::WriteAllText("$run/reply.md","出力結果`n`n印刷用の余白は確かめていません。`n`nこのまま書き出してよいですか？")
 [IO.File]::WriteAllText("$check/source-run.txt",'341/001')
 [IO.File]::WriteAllText("$check/reply.md",'余白に差があります')
 $older=New-Item -ItemType Directory "$store/history/341/000" -Force

@@ -8,7 +8,8 @@ const {pathToFileURL}=require('node:url');
 const {projectForest}=await import(pathToFileURL(path.join(__dirname,'../src/project-tree.js')).href);
 const shape=nodes=>nodes.map(n=>(n.path?'':'('+n.name+')')+(n.path?n.name:'')+(n.children.length?'['+shape(n.children)+']':'')).join(',');
 assert.equal(shape(projectForest(['\\\\?\\D:\\.company','\\\\?\\D:\\.company\\os\\kagari','\\\\?\\d:\\.company\\OS\\shiranui','\\\\?\\D:\\.company\\eda','\\\\?\\D:\\.company\\dots\\game_creator','\\\\?\\D:\\.company\\dots','\\\\?\\D:\\.company\\dots\\game_creator\\TurfWars','C:\\work\\solo'])),
- 'solo,.company[dots[game_creator[TurfWars]],eda,(os)[kagari,shiranui]]');
+ 'solo,.company[dots[game_creator[chromarch]],eda,(os)[kagari,shiranui]]'); // TurfWars は別名「chromarch」で出す
+assert.equal(shape(projectForest(['D:\\work\\TurfWars'])),'TurfWars'); // .company の外の同じ名前は別名にしない
 assert.equal(shape(projectForest(['D:\\a\\x','D:\\b\\y'])),'x,y'); // 共通の親が登録されていなければ、別々の根
 assert.equal(shape(projectForest([])),'');
 

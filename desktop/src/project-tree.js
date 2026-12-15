@@ -3,6 +3,14 @@
 // 登録のない途中のフォルダー（os など）は、開く・閉じるだけの見出しになる。開閉・選択・表示の設定は次の起動にも残す。
 const plain=p=>p.replace(/^\\\\\?\\UNC\\/i,'\\\\').replace(/^\\\\\?\\/,'').replace(/[\\/]+$/,'');
 const parts=p=>plain(p).split(/[\\/]/).filter(Boolean);
+// 画面に出す名前。ふつうはフォルダーの名前。別名のあるプロジェクトは別名で出す（旧版の MIGRATED_PROJECTS の別名と同じ：
+// .company\dots\game_creator\TurfWars は「chromarch」）。フォルダー・登録の行は変えない。
+const ALIASES=[['.company\\dots\\game_creator\\turfwars','chromarch']];
+export function projectLabel(p){
+ const names=parts(p),tail=names.join('\\').toLowerCase();
+ for(const [end,alias] of ALIASES)if(tail===end||tail.endsWith('\\'+end))return alias;
+ return names.pop()||p;
+}
 // 木を作る。根は「登録のある先祖を持たないプロジェクト」。返すのは [{key,name,path,depth,children}]（path は登録のあるものだけ）
 export function projectForest(projects){
  const trie={children:new Map()};
@@ -13,7 +21,7 @@ export function projectForest(projects){
    if(!node.children.has(s.toLowerCase()))node.children.set(s.toLowerCase(),{key,name:s,path:'',children:new Map()});
    node=node.children.get(s.toLowerCase());
   }
-  if(node!==trie&&!node.path)node.path=p;
+  if(node!==trie&&!node.path){node.path=p;node.name=projectLabel(p)}
  }
  const roots=[];
  function visit(node,parent,depth){

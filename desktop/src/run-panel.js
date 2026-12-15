@@ -1,6 +1,9 @@
 import {markdown} from './markdown.js';
+import {nextStep,sentences} from './next-step.js';
+import {KINDS,DETAIL,elapsed,clock} from './run-glance.js';
 
-export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply}){
+// latest：見ている会話がいちばん新しいか。onLatest・onWrite・onDone は「次にすること」のボタン（無ければ出さない）
+export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply,latest=true,done=false,onLatest,onWrite,onDone,glance}){
  const panel=doc('section','run-panel');
  panel.dataset.view=tab;
  const bar=doc('div','bar'),content=doc('div','run-content');
@@ -15,10 +18,16 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
  }
  if(!turn){if(tab!=='request')content.append(doc('p','muted','このタスクには依頼履歴がありません。'));return panel}
  const run=turn.key;
- let generation=0;
+ let generation=0,shown=null; // shown：途中経過に出している様子（自動の読み直しが、変わったかを見る）
+ const limitText=/^(?:you.ve hit your .*limit|usage limit reached|rate limit exceeded)/i;
+ // いちばん新しい依頼の様子のうち、この会話の回のもの
+ const mine=()=>{const g=glance?.();return g&&g.run===run?g:null};
+ const liveLine=g=>'開始 '+clock(g.started)+'（'+elapsed(g.started,Date.now())+'）　最後の記録 '+clock(g.last);
  const text=(label,value)=>content.append(doc('h3','',label),doc('p','prose',value));
- async function load(){
-  const id=++generation;content.textContent='読み込み中…';
+ // quiet：自動の読み直しから。「読み込み中…」を挟まず、開いていた折りたたみを開いたままにする
+ async function load(quiet=false){
+  const id=++generation;if(quiet!==true)content.textContent='読み込み中…';
+  const opened=quiet===true?new Set([...content.querySelectorAll('details[open]>summary')].map(s=>s.textContent.replace(/\d+/g,''))):null;
   let data;try{data=await invoke('inspect_run',{key:task.key,run})}catch(e){if(id===generation)content.textContent=String(e);return}
   if(id!==generation||!panel.isConnected)return;
   content.replaceChildren();
@@ -28,16 +37,46 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    text('受入条件',task.condition||'未設定');return;
   }
   if(tab==='progress'){
-   const limited=/^(?:you.ve hit your .*limit|usage limit reached|rate limit exceeded)/i.test(data.output.trim());
-   const interrupted=turn.failed||limited,received=!!data.revision&&!interrupted;
+   // 自動の読み直しでは turn（一覧を読んだときの写し）が古いことがあるので、今読んだ回答と様子でも見分ける
+   const g=mine(),reply=turn.reply||data.output||'',stale=!turn.reply&&!!data.output;
+   const limited=limitText.test(data.output.trim())||g?.kind==='limit';
+   const interrupted=turn.failed||limited||g?.kind==='error',received=!!data.revision&&!interrupted;
+   const live=!received&&!interrupted&&g?.kind==='running',stopped=!received&&!interrupted&&g?.kind==='stopped';
+   shown=received||interrupted?null:{kind:g?.kind||''};
    const report=doc('section','execution-brief');
-   report.append(doc('small','muted',when+' · '+task.agent));
-   const heading=interrupted?'中断の理由':received?'AIが報告した結果':'回答待ち';
+   // この回を実行した AI（回の記録から）。タスクの今の担当は、あとから替えられるので使わない
+   report.append(doc('small','muted',when+' · '+(turn.agent||task.agent)));
+   const heading=interrupted?'中断の理由':received?'AIが報告した結果':live?KINDS.running.join(' '):stopped?KINDS.stopped.join(' '):'回答待ち';
    report.append(doc('h3','',heading));
-   const conclusion=received||interrupted?summary[1]:'この実行の回答はまだ届いていません。';
-   report.append(doc('p','brief-conclusion',conclusion));
-   if(received)report.append(btn('成果をチェックする',()=>onTab('quality'),'check','primary'));
+   const arrived=stale?sentences(data.output)[0]||'回答が届きました。':turn.reply||turn.failed?summary[1]:g?DETAIL[g.kind]+'。':summary[1];
+   const conclusion=received||interrupted?arrived:live?liveLine(g):stopped?DETAIL.stopped+'。最後の記録 '+clock(g.last):'この実行の回答はまだ届いていません。';
+   const line=doc('p','brief-conclusion',conclusion);report.append(line);
+   if(shown)shown.line=line;
+   // モデルが使えないと断られたとき：次にできることを添える（CLI が古いと、新しいモデルが使えないことがある）
+   if(interrupted&&/model\b.{0,120}(is not supported|does not exist|not found|not available)/i.test(reply))
+    report.append(doc('p','brief-hint','このモデルは、依頼を出した CLI では使えませんでした。返信の欄で別のモデルを選んで送り直せます。既定のモデルで出たときは、KAGARI 用の CLI が古いことがあります（更新すると直ります）。'));
    content.append(report);
+   // 次にすること：案内の1行・回答から抜き出した問いと済んでいないこと・押すボタン（いちばんに押す物を強調）
+   const step=nextStep({reply,waiting:!received&&!interrupted,running:live,stopped,interrupted,verdict:data.review?.verdict||'',done,latest});
+   const next=doc('section','next-step');
+   next.append(doc('h3','','次にすること'),doc('p','next-lead',step.lead));
+   for(const [title,lines] of [['AI からの問い・お願い',step.asks],['まだ済んでいないこと',step.pending]]){
+    if(!lines.length)continue;
+    const list=doc('ul','next-lines');for(const line of lines)list.append(doc('li','',line));
+    next.append(doc('h4','',title),list);
+   }
+   if(step.asks.length||step.pending.length)next.append(doc('small','muted','AI の回答から機械的に抜き出した文です'+(step.more?'（ほか '+step.more+'件）':'')+'。全文は下の「回答全文」で読めます。'));
+   const steps=doc('div','actions');
+   const add=(id,label,action,glyph)=>{if(action)steps.append(btn(label,action,glyph,step.primary===id?'primary':''))};
+   if(!latest)add('latest','最新の会話を開く',onLatest,'next');
+   else if(received){add('reply','返信を書く',onWrite,'reply');add('check','成果をチェックする',()=>onTab('quality'),'check');if(!done)add('done','完了にする',onDone,'done')}
+   else if(interrupted)add('reply','返信を書く',onWrite,'reply');
+   else{if(stopped)add('reply','返信を書く',onWrite,'reply');add('refresh','経過を読み直す',load,'retry')}
+   if(steps.childElementCount)next.append(steps);
+   content.append(next);
+   if(reply.trim()&&!interrupted){
+    const full=doc('details','full-reply');full.append(doc('summary','','回答全文'),markdown(reply,task.key,run,invoke));content.append(full);
+   }
    const lastReport=data.operations.filter(([label,body])=>label==='AIの報告'&&body.trim()).at(-1)?.[1];
    const work=turn.work_note.trim()||(summary[0]==='具体的な作業の記録なし'?lastReport:null)||summary[0];
    const facts=doc('dl','run-facts');
@@ -57,8 +96,11 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
     content.append(details);
    }
    if(data.log.trim()||data.stage.trim()){
-    const details=doc('details','technical-log');details.append(doc('summary','','技術ログ'),doc('pre','live-log',data.log.trim()||data.stage.trim()));content.append(details);
+    const details=doc('details','technical-log'),pre=doc('pre','live-log',data.log.trim()||data.stage.trim());details.append(doc('summary','','技術ログ'),pre);content.append(details);
+    // 実行中は、ログの末尾を開いて見せる（自動で進む）
+    if(live){details.open=true;details.classList.add('live');pre.scrollTop=pre.scrollHeight;shown.pre=pre}
    }
+   if(opened)for(const d of content.querySelectorAll('details'))if(opened.has((d.querySelector(':scope>summary')?.textContent||'').replace(/\d+/g,'')))d.open=true;
    return;
   }
   const review=data.review;
@@ -89,5 +131,19 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
   content.append(doc('h3','','利用者の品質判定'),status,field,actions,draft);
  }
  if(tab==='progress')bar.append(btn('経過を更新',load,'retry'));
+ // 自動の読み直し（main.js の tick）から呼ぶ。回答待ちの途中経過だけを進める：
+ // 様子が変わった・回答が届いた → 途中経過の所だけを読み直す。実行中のまま → 時間・最後の記録・ログの末尾だけを差し替える
+ panel.tick=async()=>{
+  if(tab!=='progress'||!shown||!panel.isConnected)return;
+  const g=mine();
+  if((g?.kind||'')!==shown.kind){await load(true);return}
+  if(shown.kind!=='running')return;
+  let data;try{data=await invoke('inspect_run',{key:task.key,run})}catch{return}
+  if(!panel.isConnected||!shown)return;
+  if(data.revision){await load(true);return}
+  if(shown.line){const text=liveLine(g);if(shown.line.textContent!==text)shown.line.textContent=text}
+  const log=data.log.trim()||data.stage.trim();
+  if(shown.pre&&log&&shown.pre.textContent!==log){const pre=shown.pre,stick=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-4;pre.textContent=log;if(stick)pre.scrollTop=pre.scrollHeight}
+ };
  if(tab!=='request')load();return panel;
 }
