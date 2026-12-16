@@ -2,8 +2,12 @@ import {markdown} from './markdown.js';
 import {nextStep,sentences} from './next-step.js';
 import {KINDS,DETAIL,elapsed,clock,latestLine} from './run-glance.js';
 
-// latest：見ている会話がいちばん新しいか。onLatest・onWrite・onDone は「次にすること」のボタン（無ければ出さない）
-export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply,latest=true,done=false,onLatest,onWrite,onDone,glance}){
+// 「次にすること」の候補に添える、だれがするか
+const CHOICE={ai:'AI に頼む',you:'あなたがする（済んだら選ぶ）',answer:'AI に答える',app:'KAGARI の操作'};
+
+// latest：見ている会話がいちばん新しいか。onLatest・onWrite・onDone は「次にすること」のボタン（無ければ出さない）。
+// onChoose：選んだ候補の文を返信の欄に入れる（入れられたら true。無ければ返信の候補は出さない）
+export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply,latest=true,done=false,onLatest,onWrite,onChoose,onDone,glance}){
  const panel=doc('section','run-panel');
  panel.dataset.view=tab;
  const bar=doc('div','bar'),content=doc('div','run-content');
@@ -60,25 +64,40 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    const line=doc('p','brief-conclusion',conclusion);report.append(line);if(live){shown.now=doc('p','run-latest');paintLatest(shown.now,data);report.append(shown.now)}
    if(shown)shown.line=line;
    // モデルが使えないと断られたとき：次にできることを添える（CLI が古いと、新しいモデルが使えないことがある）
-   if(interrupted&&/model\b.{0,120}(is not supported|does not exist|not found|not available)/i.test(reply))
+   const badModel=interrupted&&/model\b.{0,120}(is not supported|does not exist|not found|not available)/i.test(reply);
+   if(badModel)
     report.append(doc('p','brief-hint','このモデルは、依頼を出した CLI では使えませんでした。返信の欄で別のモデルを選んで送り直せます。既定のモデルで出たときは、KAGARI 用の CLI が古いことがあります（更新すると直ります）。'));
    content.append(report);
-   // 次にすること：案内の1行・回答から抜き出した問いと済んでいないこと・押すボタン（いちばんに押す物を強調）
-   const step=nextStep({reply,waiting:!received&&!interrupted,running:live,stopped,interrupted,verdict:data.review?.verdict||'',done,latest});
+   // 次にすること：案内の1行・優先度の高い順の候補（5つまで）・候補にない操作のボタン
+   const step=nextStep({reply,request:turn.request||'',waiting:!received&&!interrupted,running:live,stopped,interrupted,limited,badModel,verdict:data.review?.verdict||'',note:data.review?.note||'',done,latest});
    const next=doc('section','next-step');
    next.append(doc('h3','','次にすること'),doc('p','next-lead',step.lead));
-   for(const [title,lines] of [['AI からの問い・お願い',step.asks],['まだ済んでいないこと',step.pending]]){
-    if(!lines.length)continue;
-    const list=doc('ul','next-lines');for(const line of lines)list.append(doc('li','',line));
-    next.append(doc('h4','',title),list);
+   const screen={check:()=>onTab('quality'),done:onDone,refresh:load};
+   const choices=step.choices.filter(c=>c.kind==='reply'?onChoose:screen[c.kind]);
+   if(choices.length){
+    const list=doc('ol','next-choices');
+    for(const c of choices){
+     const pick=btn(c.title,c.kind!=='reply'?screen[c.kind]:async()=>{
+      if(!await onChoose(c.text))return;
+      for(const b of list.querySelectorAll('button'))b.removeAttribute('aria-current');
+      pick.setAttribute('aria-current','true');
+     },null,'next-choice',true);
+     const who=CHOICE[c.who];
+     pick.title=c.detail||c.title;pick.setAttribute('aria-description','優先度 '+c.rank+'。'+who+'。'+(c.detail||''));
+     const body=doc('span','choice-body');body.append(doc('strong','',c.title),doc('small','',who));
+     if(c.detail)body.append(doc('span','choice-detail',c.detail));
+     const rank=doc('span','choice-rank',c.rank);rank.dataset.rank=c.rank;
+     pick.append(rank,body);
+     const row=doc('li');row.append(pick);list.append(row);
+    }
+    next.append(list);
+    if(choices.some(c=>c.kind==='reply'))next.append(doc('small','muted','選ぶと、下の返信の欄に文が入ります。直してから送れます（「送信」を押すまで AI には届きません）。'+(step.more?'ここに出ていない「次にすること」がほか '+step.more+'件あります（下の「回答全文」）。':'')));
    }
-   if(step.asks.length||step.pending.length)next.append(doc('small','muted','AI の回答から機械的に抜き出した文です'+(step.more?'（ほか '+step.more+'件）':'')+'。全文は下の「回答全文」で読めます。'));
-   const steps=doc('div','actions');
-   const add=(id,label,action,glyph)=>{if(action)steps.append(btn(label,action,glyph,step.primary===id?'primary':''))};
+   const steps=doc('div','actions'),listed=new Set(choices.map(c=>c.kind));
+   const add=(id,label,action,glyph)=>{if(action&&!listed.has(id))steps.append(btn(label,action,glyph,step.go===id?'primary':''))};
    if(!latest)add('latest','最新の会話を開く',onLatest,'next');
-   else if(received){add('reply','返信を書く',onWrite,'reply');add('check','成果をチェックする',()=>onTab('quality'),'check');if(!done)add('done','完了にする',onDone,'done')}
-   else if(interrupted)add('reply','返信を書く',onWrite,'reply');
-   else{if(stopped)add('reply','返信を書く',onWrite,'reply');add('refresh','経過を読み直す',load,'retry')}
+   else if(received){add('write','自分で返信を書く',onWrite,'reply');add('check','成果をチェックする',()=>onTab('quality'),'check');if(!done)add('done','完了にする',onDone,'done')}
+   else{if(interrupted||stopped)add('write','自分で返信を書く',onWrite,'reply');if(!interrupted)add('refresh','経過を読み直す',load,'retry')}
    if(steps.childElementCount)next.append(steps);
    content.append(next);
    if(reply.trim()&&!interrupted){
