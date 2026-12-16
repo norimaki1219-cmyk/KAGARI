@@ -7,7 +7,7 @@ import {paneSizer,savedWidth} from './pane-size.js';
 import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
-import {KINDS,COUNTED,FAST,SLOW,badgeText,badgeTitle,signature} from './run-glance.js';
+import {KINDS,COUNTED,FAST,SLOW,LIVE,badgeText,badgeTitle,signature} from './run-glance.js';
 import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
 import {quick,openQuick,quickBox} from './quick-add.js';
@@ -525,7 +525,7 @@ function drawDetail(){
   const last=()=>{
    if(!newest)return {reason:loading?'履歴を読み込んでいます':historyError?'履歴を確認できません':'送った依頼がありません'};
    const g=glances.get(t.key),kind=g?.run===newest.key?g.kind:newest.failed?'error':newest.reply?'answered':'';
-   const reason=['error','limit','stopped'].includes(kind)?'':kind==='answered'?'直前の依頼には回答が届いています':kind==='running'?'AI が依頼を実行中です':'直前の依頼の様子を確かめています';
+   const reason=['error','limit','stopped'].includes(kind)?'':kind==='answered'?'直前の依頼には回答が届いています':kind==='running'?'AI が依頼を実行中です':kind==='approval'?'AI がコマンドの承認を待っています':'直前の依頼の様子を確かめています';
    return {run:newest.key,request:newest.request,reason};
   };
   const box=composer(t,invoke,async()=>{await refresh();msg('返信を受け付けました')},/^[0-9a-f]{32}$/.test(t.key)?(name,text,images)=>{askFor(t.key,taskName(t),name,text,images);drawDetail();document.querySelector('#detail .ai-ask')?.scrollIntoView({block:'center'})}:null,last);
@@ -608,6 +608,9 @@ function nextWork(tasks){
   box.append(btn(label,action,'next','primary'));
  }
  const rank=(a,b)=>Number(b.pinned)-Number(a.pinned)||(a.due||'9999').localeCompare(b.due||'9999');
+ // コマンドの承認待ちは、答えるまで AI の作業が進まないので、確認待ちより先に出す（Issue #29）
+ const asking=tasks.filter(t=>glances.get(t.key)?.kind==='approval').sort(rank);
+ if(asking.length){show(asking[0],'コマンドの承認待ち','承認の内容を確認',()=>homeTask(asking[0],'progress'));return box}
  const pending=tasks.filter(t=>t.state===2).sort(rank);
  const review=pending.find(t=>reasons.get(t.key)==='回答を確認')||pending[0];
  if(review){
@@ -641,16 +644,24 @@ function overview(){
  const tasks=space.tasks.filter(t=>!project||t.project===project);
  const dashboard=doc('div','cycle-dashboard');view.append(dashboard);
  const cycle=doc('section','home-cycle');const cycleHead=doc('div','bar');cycleHead.append(doc('h3','','PDCAサイクル'),toolButton('週の計画','plan','plan'));cycle.append(cycleHead,phaseBar(tasks));dashboard.append(cycle,nextWork(tasks));view.append(usageCard({doc,btn,invoke}),toolsWidget());
- const pending=tasks.filter(t=>t.state===2);
+ // 確認待ちには、コマンドの承認待ち（状態は作業中のことが多い）も含めて先に出す。押すと、そのタスクの途中経過（承認に答える所）が開く
+ const asking=tasks.filter(t=>glances.get(t.key)?.kind==='approval'),pending=tasks.filter(t=>t.state===2&&!asking.includes(t));
  const queue=doc('section','card home-queue'),queueHead=doc('div','bar');
  const review=btn('確認待ち '+pending.length+'件を開く',()=>{remember();mode='work';stateFilter=2;runFilter='';phase=-1;query='';reconcile()},'review');
- queueHead.append(doc('h3','','確認待ち'));if(pending.length)queueHead.append(review);queue.append(queueHead);
+ const approve=btn('承認待ち '+asking.length+'件を開く',()=>{remember();mode='work';stateFilter=-1;runFilter='approval';phase=-1;query='';reconcile()},'review');
+ const waiting=asking.length+pending.length;
+ queueHead.append(doc('h3','','確認待ち'+(waiting?' '+waiting+'件':'')));if(asking.length)queueHead.append(approve);if(pending.length)queueHead.append(review);queue.append(queueHead);
+ for(const task of asking){
+  const row=btn(taskName(task),()=>homeTask(task,'progress'),null,'queue-task queue-approval');
+  row.replaceChildren(doc('small','muted',projName(task.project)),doc('strong','',taskName(task)),doc('span','reason','コマンドの承認待ち'),doc('span','go','→'));row.dataset.key=task.key;
+  queue.append(row);
+ }
  for(const task of pending){
   const row=btn(taskName(task),()=>homeTask(task,reasons.get(task.key)==='回答を確認'?'quality':'request'),null,'queue-task');
   row.replaceChildren(doc('small','muted',projName(task.project)),doc('strong','',taskName(task)),doc('span','reason',reasons.get(task.key)||'内容を確認'),doc('span','go','→'));row.dataset.key=task.key;
   queue.append(row);
  }
- if(!pending.length)queue.append(doc('p','muted','確認が必要なタスクはありません'));
+ if(!waiting)queue.append(doc('p','muted','確認が必要なタスクはありません'));
  const local=statusChart(tasks);
  const board=doc('div','home-board'),numbers=doc('div','home-numbers');board.append(queue,numbers);numbers.append(local);view.append(board);
  const panel=doc('section','card shared-kpi');panel.tabIndex=-1;const head=doc('div','bar');head.append(doc('h3','','共有進捗のKPI'),doc('span','muted',''));panel.append(head);
@@ -1083,7 +1094,7 @@ async function tick(){
    if(glanceDue&&!busy()){glanceDue=false;await softRefresh()}
    else{paintGlance();document.querySelector('#detail .run-panel')?.tick?.()}
   }
- }catch{}finally{ticking=false;glanceTimer=setTimeout(tick,[...glances.values()].some(g=>g.kind==='running')?FAST:SLOW)}
+ }catch{}finally{ticking=false;glanceTimer=setTimeout(tick,[...glances.values()].some(g=>LIVE.includes(g.kind))?FAST:SLOW)}
 }
 // 窓を前に出したとき（ほかのアプリから戻ったとき）は、すぐ1回読み直す
 function wake(){if(Date.now()-lastTick>1000)tick()}
@@ -1105,7 +1116,9 @@ async function start(){const result=await fetch(wasmUrl);if(!result.ok)throw Err
  await refresh();
  async function activate(){const key=await invoke('take_activation');if(!key)return;
   if(key==='guard'){openTool('guard');return}
-  const task=space.tasks.find(t=>t.key===key||t.folders?.includes(key));if(task)openRecord(task,'','request');
+  // 承認待ちの通知は「履歴のフォルダー~承認の番号」で来る。そのタスクの途中経過（承認に答える所）を開く
+  const [folder,approval]=key.split('~');
+  const task=space.tasks.find(t=>t.key===folder||t.folders?.includes(folder));if(task)openRecord(task,'',approval?'progress':'request');
  }
  await window.__TAURI__.event.listen('activate-task',activate);await activate();
  setInterval(()=>loadAi(),5*60*1000);
