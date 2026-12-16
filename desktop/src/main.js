@@ -229,8 +229,8 @@ function requestMap(task,turn,phaseIndex,groups){
   expandedTurns?.add(v.key);
   pickedTurn=v.key;pickedGroup=v.group;runTab=tab;conversation=true;drawDetail();
   const lane=document.querySelector('.request-map .self');if(lane){
+   // 新しい会話を上に並べるので、開いたときは先頭（最新）を見せる。
    lane.scrollTop=offset;
-   if(!inspect)lane.scrollTop=lane.scrollHeight;
   }
  }
  for(const [direction,i] of [['prev',(phaseIndex+3)%4],['self',phaseIndex],['next',(phaseIndex+1)%4]]){
@@ -259,7 +259,8 @@ function requestMap(task,turn,phaseIndex,groups){
     const legend=doc('div','flow-legend');for(const label of ['依頼','AIの処理','成果'])legend.append(doc('span','',label));list.append(legend);
     const sessions=[...new Set(active.map(v=>v.session).filter(Boolean))];
     expandedTurns??=new Set([turn.key]);
-    active.forEach((v,index)=>{
+    // 新しい会話から並べる（古い順だと最新を見るたびに下まで送る必要があった。2026-12-16 利用者の依頼）。番号は時系列のまま。
+    active.map((v,index)=>[v,index]).reverse().forEach(([v,index])=>{
      const record=doc('div','conversation-record'+(v.key===turn.key?' selected':''));
      record.dataset.run=v.key;
      const meta=doc('small','',startTime(v.stamp)+(v.session?'　S'+(1+sessions.indexOf(v.session)):''));
