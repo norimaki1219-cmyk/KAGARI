@@ -244,6 +244,12 @@ pub fn propose(source:&str,title:&str,body:&str)->Result<(String,bool)>{
 
 pub fn migrate_task_ids()->Result<()>{change(|_|Ok(()))}
 
+pub fn awaiting_followup(status: usize, folders: &[String]) -> bool {
+    if status != 0 || folders.iter().all(String::is_empty) { return false; }
+    let keys = folders.iter().filter(|k| k.len() <= 64 && k.bytes().all(|c| c.is_ascii_digit() || c == b'-'));
+    state_path().is_ok_and(|p| ask::followup_for_keys(status, &p.with_file_name("history"), keys).is_some())
+}
+
 // ── いちばん新しい依頼の様子（新版の一覧の札・詳細の途中経過。読むだけで、台帳も履歴も書き換えない） ──
 pub struct RunGlance{
     pub run:String,          // 回（「履歴のフォルダー/回」。新版の画面の会話の key と同じ形）
