@@ -24,6 +24,16 @@ export function aiLabel(counts){
  if(counts.proposals)parts.push('決めていない提案 '+counts.proposals+'件');
  return parts.join('・');
 }
+// 左のメニュー・上の並びの赤い数（自分宛て＋決めていない提案）が何の数かの説明。0 なら何も出さない。
+// 自分宛ての発言は「直近7日に届いた数」で、読んでも7日のあいだは減らない。提案は決める（許す・断る）と減る。
+export function aiBadgeHelp(counts){
+ const total=counts?counts.toMe+counts.proposals:0;
+ if(!total)return [];
+ const lines=['左のメニューの赤い数（'+total+'）は、'+[counts.toMe?'自分宛ての発言 '+counts.toMe+'件':'',counts.proposals?'決めていない提案 '+counts.proposals+'件':''].filter(Boolean).join(' と ')+(counts.toMe&&counts.proposals?' の合計です。':' です。')];
+ if(counts.toMe)lines.push('自分宛ての発言：直近7日に自分宛てに届いた発言の数です。読んでも、届いてから7日たつまでは数に残ります。');
+ if(counts.proposals)lines.push('決めていない提案：エージェントが出した「語の登録の提案」で、オーナーの判断待ちの数です。中身は「判断待ちの提案を開く」（ブラウザ）で見て、許すか断ると減ります。');
+ return lines;
+}
 export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,space,projName,taskName,refresh,openTask}){
  const open=(args,done)=>async()=>{await invoke('open_ai',args);status.textContent=done};
  const tag=s=>!s||s.startsWith('#')?s:'# '+s;
@@ -45,6 +55,8 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
   if(!counts){if(!error)news.append(doc('p','muted','取得中…'));return}
   const stamp=time?new Date(time).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'}):'';
   news.append(doc('p','ai-counts','自分宛ての発言（直近7日） '+counts.toMe+'件　／　決めていない提案 '+counts.proposals+'件'+(stamp?'　（取得 '+stamp+'）':'')));
+  const help=aiBadgeHelp(counts);
+  if(help.length){const box=doc('div','ai-badge-help');box.append(doc('p','',help[0]),...help.slice(1).map(l=>doc('p','muted',l)));news.append(box)}
   if(counts.toMe&&!counts.latest.length)news.append(doc('p','muted','発言はブラウザで確かめてください。'));
   for(const note of counts.latest){
    const item=doc('div','ai-note'),when=new Date(note.at);

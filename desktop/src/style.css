@@ -142,6 +142,7 @@ button[data-ai]{position:relative}
 header>button .ai-badge{position:absolute;top:4px;right:10px}
 .ai-notice{margin:0 0 10px;border-color:#b3261e;font-weight:700}
 .ai-news{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+.ai-badge-help{margin:4px 0 8px;padding:6px 10px;border-left:3px solid #b3261e;background:#fdf3f2}.ai-badge-help p{margin:2px 0}
 .ai-note{border:1px solid var(--line);border-radius:5px;padding:8px 10px;margin:8px 0}.ai-note p{margin:2px 0 6px}
 .ai-error{color:#8c1d18;font-weight:700}
 /* 引継ぎのメモ：@ai の写しと読みの対 */

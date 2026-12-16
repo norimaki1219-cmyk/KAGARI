@@ -50,6 +50,11 @@ assert.equal(await ev("document.querySelector('header button[data-ai]').getAttri
 assert.equal(await text('.crumbs [aria-current=page]'),'@ai');
 await until("!!document.querySelector('.ai-news .ai-note')",'最新の発言');
 assert((await text('.ai-counts')).startsWith('自分宛ての発言（直近7日） 2件　／　決めていない提案 1件'));
+// 赤い数が何の数かの説明（合計・内訳・減り方）
+const help=await texts('.ai-badge-help p');
+assert.equal(help[0],'左のメニューの赤い数（3）は、自分宛ての発言 2件 と 決めていない提案 1件 の合計です。');
+assert(help[1].includes('読んでも、届いてから7日たつまでは数に残ります'),help[1]);
+assert(help[2].includes('「判断待ちの提案を開く」'),help[2]);
 assert.equal(await text('.ai-news .ai-note p'),reading);
 assert((await text('.ai-news .ai-note small')).startsWith('Duet　# duet'));
 await click("スレッドを開く");
@@ -172,6 +177,7 @@ await until("document.querySelector('header button[data-ai]').getAttribute('aria
 assert(await ev("document.querySelector('header button[data-ai] .ai-badge').hidden"));
 assert(await ev("!document.querySelector('.ai-news .ai-note')"));
 assert((await text('.ai-counts')).startsWith('自分宛ての発言（直近7日） 0件　／　決めていない提案 0件'));
+assert(await ev("!document.querySelector('.ai-badge-help')"),'0件なのに赤い数の説明が出ています');
 await click("ホーム");
 await until("!!document.querySelector('.ai-notice')",'ホーム');
 assert(await ev("document.querySelector('.ai-notice').hidden"));
