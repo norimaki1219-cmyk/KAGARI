@@ -1,6 +1,7 @@
 // AI 使用状況（ホーム）と、使用枠からの改善提案の検証（改善の依頼 L02。旧版 ui/Usage.cs・ui/ImprovementProposals.cs の移し替え）。
 // 記録なし（取得待ち）／実測 0%／期限切れ／94%（提案なし）／95%・複数の枠（提案あり）／読めない記録の理由、
-// 取得元と記録の時刻、提案から下書きのタスク（送らない・作り直さない）。架空の記録だけを読む（外へは通信しない）。
+// 取得元と記録の時刻、提案から下書きのタスク（送らない・作り直さない）、古い Claude Code の控えの取り直し。
+// 架空の記録だけを読む（KAGARI_AI_FIXTURE で、本物の Claude Code の /usage は動かさない）。
 const {launch,taskRow,assert,fs,path}=require('./harness.cjs');
 (async()=>{
 const rootDir=path.resolve(process.argv[2]),project=path.join(rootDir,'project'),store=path.join(rootDir,'local/RustAIWorkspace');
@@ -118,6 +119,29 @@ await proposals();
 assert((await text(group(3)+' .proposal-scope')).endsWith('確認　Codex　有効な使用枠 3件　Claude Code　読み取り失敗'));
 assert.deepEqual(await texts(group(3)+' .proposal h4'),[title]);
 assert((await text(group(3))).includes('Claude Code：Claude Code の控え（.claude.json）を読み取れません'));
-console.log('PASS usage: waiting, measured 0%, expired, 94% no proposal, 95% and several windows, source and sample time, draft task without sending, unreadable record reason');
+
+// 6. Claude Code の控えが古い：読み直すと /usage で控えを新しくしてから読む（検証では CLI の代わりに usage-refresh-claude.json を写す）。
+//    取り直しに失敗したら理由を添える。開いた直後の自動の読み直しも、控えがなければ取り直しを試す（usage-refresh.log）
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const refreshed=Date.now(),reset5=refreshed+4*H;
+fs.writeFileSync(claudeFile,JSON.stringify({cachedUsageUtilization:{fetchedAtMs:refreshed-2*H,utilization:{five_hour:{utilization:0,resets_at:null}}}}));
+fs.writeFileSync(path.join(store,'usage-refresh-claude.json'),JSON.stringify({cachedUsageUtilization:{fetchedAtMs:refreshed,utilization:{
+ five_hour:{utilization:56,resets_at:new Date(reset5).toISOString()},seven_day:{utilization:36,resets_at:new Date(refreshed+100*H).toISOString()}}}}));
+await home();
+await wait(15500); // 読み直しの連打よけ（15 秒）を越える
+await reread("document.querySelector("+JSON.stringify(agent(2)+' .usage-value')+")?.textContent==='56%'",'新しくした控えの 5時間枠');
+assert.deepEqual(await texts(agent(2)+' .usage-name'),['5h','7d']);
+assert.deepEqual(await texts(agent(2)+' .usage-value'),['56%','36%']);
+assert.equal((await texts(agent(2)+' .usage-reset'))[0],'リセット '+short(reset5));
+assert.equal(await text(agent(2)+' .usage-source'),'取得元 Claude Code の控え（.claude.json）');
+assert.equal(await count(agent(2)+' .usage-issue'),0);
+fs.writeFileSync(path.join(store,'usage-refresh-code.txt'),'1');
+await wait(15500);
+await reread("!!document.querySelector("+JSON.stringify(agent(2)+' .usage-issue')+")?.textContent.includes('CLI が見つかりません')",'取り直せなかった理由');
+assert.equal(await text(agent(2)+' .usage-issue'),'Claude Code の控えを新しくできません（Claude Code の CLI が見つかりません）');
+assert.deepEqual(await texts(agent(2)+' .usage-value'),['56%','36%']);
+const log=fs.readFileSync(path.join(store,'usage-refresh.log'),'utf8').trim().split(/\r?\n/);
+assert.equal(log[0],'auto',log.join(','));assert(log.includes('manual'),log.join(','));
+console.log('PASS usage: waiting, measured 0%, expired, 94% no proposal, 95% and several windows, source and sample time, draft task without sending, unreadable record reason, stale Claude cache refreshed via /usage, refresh failure reason');
 }finally{k.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
