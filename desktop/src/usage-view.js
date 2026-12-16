@@ -1,5 +1,6 @@
 // AI 使用状況（ホーム）と、使用枠からの改善提案。旧版（ui/Usage.cs・ui/ImprovementProposals.cs）の移し替え。
-// この PC にある記録を読むだけで、外へは取りに行かない（読むのは usage_limits。判定＝期限切れ・有効・95% 以上 もそちら）。
+// この PC にある記録を読む（読むのは usage_limits。判定＝期限切れ・有効・95% 以上 もそちら）。
+// Claude Code の控えが古いときは、usage_limits が Claude Code の /usage（AI の応答なし）で新しくしてから読む（ホームだけ。改善提案は読むだけ）。
 const two=n=>String(n).padStart(2,'0');
 // 画面の行は短く：月日と時刻だけ。年つきの全文は、重ねると出る説明に入れる
 export function stampFull(ms){if(!ms)return '未設定';const d=new Date(ms);return d.getFullYear()+'/'+two(d.getMonth()+1)+'/'+two(d.getDate())+' '+two(d.getHours())+':'+two(d.getMinutes())}
@@ -48,7 +49,7 @@ export function usageCard({doc,btn,invoke}){
   return e;
  }
  function show(usage){
-  when.textContent=stampShort(usage.read)+' 確認';when.title='この PC の記録を読んだ時刻（外へは取りに行きません）';
+  when.textContent=stampShort(usage.read)+' 確認';when.title='この PC の記録を読んだ時刻（Claude Code の控えが 5 分より古いときは、Claude Code の /usage で新しくしてから読みます。AI の応答はありません）';
   list.replaceChildren(...usage.agents.map(a=>{
    const group=doc('div','usage-agent'),rows=doc('div','usage-rows');
    group.append(doc('strong','usage-agent-name',a.agent),rows);
@@ -64,13 +65,15 @@ export function usageCard({doc,btn,invoke}){
   }));
  }
  let busy=false;
+ // manual：true＝ボタン（取り直す）／false＝自動（控えが古いときだけ取り直す）／null＝読むだけ（開いた直後にすぐ出す）
  async function load(manual){
   if(busy)return;busy=true;again.disabled=true;
-  try{show(await invoke('usage_limits'))}
+  if(manual)when.textContent='Claude Code の使用枠を照会中…';
+  try{show(await invoke('usage_limits',{refresh:manual}))}
   catch(e){if(manual||!list.childElementCount){when.textContent='';list.replaceChildren(doc('p','ai-error usage-issue','使用状況を読み取れませんでした：'+String(e)))}}
   finally{busy=false;again.disabled=false}
  }
  const timer=setInterval(()=>{if(!box.isConnected){clearInterval(timer);return}if(!document.hidden)load(false)},60000);
- load(false);
+ load(null).then(()=>load(false));
  return box;
 }

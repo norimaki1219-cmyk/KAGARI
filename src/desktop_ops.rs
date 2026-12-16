@@ -6,6 +6,25 @@ fn change<T>(f:impl FnOnce(&mut App)->Result<T>)->Result<T>{
     let mut app=App::load()?;
     f(&mut app)
 }
+// Claude Code の `/usage` を AI の応答なし（0 ターン）で動かし、CLI 自身の控え（.claude.json の cachedUsageUtilization）を新しくする。
+// 控えは通常の実行では新しくならない（2026-12-16 に確かめた：実行が続いても前日の値のまま）。
+// 返す値：0＝成功／1＝CLI が見つからない／2＝起動できない・失敗で終わった／3＝25秒で終わらず止めた（旧版 ui/Usage.cs と同じ）
+pub fn refresh_claude_usage()->i32{
+    use std::{process::Stdio,time::{Duration,Instant}};
+    let Ok(cli)=client::find(1) else{return 1};
+    let Ok(mut child)=Command::new(cli)
+        .args(["-p","/usage","--output-format","json","--no-session-persistence","--tools","","--max-turns","0"])
+        .current_dir(std::env::temp_dir()).creation_flags(0x08000000)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else{return 2};
+    let start=Instant::now();
+    loop {
+        match child.try_wait(){
+            Ok(Some(status))=>return if status.success(){0}else{2},
+            Ok(None) if start.elapsed()<Duration::from_secs(25)=>std::thread::sleep(Duration::from_millis(100)),
+            _=>{let _=child.kill();let _=child.wait();return 3;}
+        }
+    }
+}
 // parent は親にするタスク（なければ最上位）。登録と親の設定は1回の保存で行う（登録だけ成功して親が付かない、を作らない）。
 // 親は「親タスクを変更」と同じ決まり（同じプロジェクトのタスク）。合わなければ何も足さない。
 // more は登録のときに入れる（期限・完了条件・ピン）。形の決まりは編集（edit_task・set_pin）と同じで、合わなければ何も足さない。

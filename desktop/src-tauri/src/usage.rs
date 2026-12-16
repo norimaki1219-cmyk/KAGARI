@@ -1,8 +1,9 @@
-// AI 使用枠（Codex・Claude Code）：この PC にある記録を読むだけ。外へは通信しない。
-// 読む場所と読み方は旧版（ui/Usage.cs）と同じ。時刻はすべて 1970 年からのミリ秒（UTC）。
+// AI 使用枠（Codex・Claude Code）：この PC にある記録を読む。読む場所と読み方は旧版（ui/Usage.cs）と同じ。時刻はすべて 1970 年からのミリ秒（UTC）。
 //   Codex       ：CODEX_HOME（なければ ~/.codex）の sessions/**/rollout-*.jsonl（新しい 24 個・末尾 1MB）の rate_limits
 //   Claude Code ：CLAUDE_CONFIG_DIR（なければ ~）の .claude.json の cachedUsageUtilization と、
 //                 KAGARI の実行の記録（history/<タスク>/<実行>/usage-five_hour.json・usage-seven_day.json・error.txt）
+// Claude Code の控えは、ふつうの実行では新しくならない（実行の記録も 上限に近いときしか使用率が載らない）。
+// そこで控えが REFRESH_AFTER より古いときだけ、Claude Code の /usage（AI の応答なし・0 ターン）で控えを新しくしてから読む（旧版の手動照会と同じ呼び方）。
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -380,6 +381,62 @@ pub fn claude_limits(config: &Path, history: &Path, now: i64) -> Result<(Vec<Win
     Ok((rows, issue))
 }
 
+// ── Claude Code の控えを新しくする ─────────────────────
+// 控えがこれより古ければ取り直す。取り直しを試すのも、この間隔に1回まで（失敗しても続けて試さない）。
+pub const REFRESH_AFTER: i64 = 5 * 60_000;
+// 「読み直す」ボタンの連打よけ
+const MANUAL_GAP: i64 = 15_000;
+static LAST_TRY: Mutex<i64> = Mutex::new(0);
+// 控えの取得時刻（fetchedAtMs）。読めなければ None。
+pub fn fetched_at(config: &Path) -> Option<i64> {
+    let text = fs::read_to_string(config).ok()?;
+    let value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let at = num(&value["cachedUsageUtilization"]["fetchedAtMs"]);
+    (at > 0.0 && at < LAST_SECOND * 1000.0).then_some(at as i64)
+}
+// 取り直すか：手動は連打よけの間隔だけ見る。自動は控えが古く、前に試してから REFRESH_AFTER たったときだけ。
+pub fn should_refresh(manual: bool, fetched: Option<i64>, last_try: i64, now: i64) -> bool {
+    if manual {
+        return now - last_try >= MANUAL_GAP;
+    }
+    fetched.is_none_or(|at| now - at >= REFRESH_AFTER) && now - last_try >= REFRESH_AFTER
+}
+// 取り直せなかった理由（成功・試さなかったときは空）
+pub fn refresh_issue(code: i32) -> &'static str {
+    match code {
+        0 => "",
+        1 => "Claude Code の控えを新しくできません（Claude Code の CLI が見つかりません）",
+        3 => "Claude Code の控えを新しくできません（/usage が 25 秒で終わりませんでした）",
+        _ => "Claude Code の控えを新しくできません（/usage が失敗しました。サインインを確かめてください）",
+    }
+}
+// 必要なら /usage を動かす。ほかの読み直しが取り直し中なら待たずに今の控えを読む。返すのは理由（なければ空）。
+fn refresh_if_stale(config: &Path, manual: bool, now: i64) -> &'static str {
+    let Ok(mut last) = LAST_TRY.try_lock() else { return "" };
+    if !should_refresh(manual, fetched_at(config), *last, now) {
+        return "";
+    }
+    *last = now;
+    let code = if std::env::var_os("KAGARI_AI_FIXTURE").is_some() { fixture_refresh(config, manual) } else { kagari_core::desktop_ops::refresh_claude_usage() };
+    refresh_issue(code)
+}
+// 検証のとき：本物の CLI は動かさない。保存フォルダーの usage-refresh.log に auto・manual を1行ずつ残し、
+// usage-refresh-code.txt の数（なければ 0）を返す。0 で usage-refresh-claude.json があれば、CLI が控えを新しくした代わりに写す。
+fn fixture_refresh(config: &Path, manual: bool) -> i32 {
+    use std::io::Write;
+    let Ok(store) = super::home() else { return 2 };
+    if let Ok(mut log) = fs::OpenOptions::new().create(true).append(true).open(store.join("usage-refresh.log")) {
+        let _ = writeln!(log, "{}", if manual { "manual" } else { "auto" });
+    }
+    let code = fs::read_to_string(store.join("usage-refresh-code.txt")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+    if code == 0 {
+        if let Ok(next) = fs::read(store.join("usage-refresh-claude.json")) {
+            let _ = fs::write(config, next);
+        }
+    }
+    code
+}
+
 // ── 画面へ渡す形 ───────────────────────────────────────
 #[derive(Serialize, Debug)]
 pub struct Row {
@@ -430,18 +487,35 @@ fn codex_home() -> Option<PathBuf> {
 fn claude_home() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
 }
-fn read_all() -> Usage {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+// 取り直せなかった理由は、読めた枠があってもなくても添える
+fn with_issue(loaded: Result<(Vec<Window>, String), String>, extra: &str) -> Result<(Vec<Window>, String), String> {
+    if extra.is_empty() {
+        return loaded;
+    }
+    let join = |issue: String| if issue.is_empty() { extra.to_string() } else { format!("{issue}／{extra}") };
+    match loaded {
+        Ok((rows, issue)) => Ok((rows, join(issue))),
+        Err(issue) => Err(join(issue)),
+    }
+}
+// refresh：None＝読むだけ（改善提案）／Some(false)＝控えが古いときだけ取り直す（ホームの自動の読み直し）／Some(true)＝取り直す（ボタン）
+fn read_all(refresh: Option<bool>) -> Usage {
     let codex = codex_home().ok_or("Codex の記録の場所が分かりません".to_string()).and_then(|home| codex_limits(&home));
-    let claude = claude_home()
-        .ok_or("Claude Code の控えの場所が分かりません".to_string())
-        .and_then(|home| Ok((home, super::home()?.join("history"))))
-        .and_then(|(home, history)| claude_limits(&home.join(".claude.json"), &history, now));
+    let mut extra = "";
+    let claude = claude_home().ok_or("Claude Code の控えの場所が分かりません".to_string()).and_then(|home| Ok((home, super::home()?.join("history"))));
+    if let (Some(manual), Ok((home, _))) = (refresh, &claude) {
+        extra = refresh_if_stale(&home.join(".claude.json"), manual, now_ms());
+    }
+    let now = now_ms();
+    let claude = with_issue(claude.and_then(|(home, history)| claude_limits(&home.join(".claude.json"), &history, now)), extra);
     Usage { read: now, agents: vec![agent("Codex", codex, now), agent("Claude Code", claude, now)] }
 }
 #[tauri::command]
-pub async fn usage_limits() -> Result<Usage, String> {
-    tauri::async_runtime::spawn_blocking(read_all).await.map_err(|e| e.to_string())
+pub async fn usage_limits(refresh: Option<bool>) -> Result<Usage, String> {
+    tauri::async_runtime::spawn_blocking(move || read_all(refresh)).await.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -629,6 +703,41 @@ mod tests {
         for other in ["", "You've hit your weekly limit · resets 3:00pm (Etc/GMT)", "You've hit your 5-hour limit · resets 13:00pm (Etc/GMT)"] {
             assert!(notice(other, NOW).is_none(), "{other}");
         }
+    }
+    #[test]
+    fn stale_claude_cache_is_refreshed_at_most_every_five_minutes() {
+        let fresh = Some(NOW - REFRESH_AFTER + 1);
+        let stale = Some(NOW - REFRESH_AFTER);
+        // 自動：控えが古く、前に試してから 5 分たったときだけ
+        assert!(should_refresh(false, stale, 0, NOW));
+        assert!(should_refresh(false, None, 0, NOW));
+        assert!(!should_refresh(false, fresh, 0, NOW));
+        assert!(!should_refresh(false, stale, NOW - REFRESH_AFTER + 1, NOW));
+        assert!(should_refresh(false, stale, NOW - REFRESH_AFTER, NOW));
+        // 手動：控えが新しくても取り直す。連打（15 秒以内）は試さない
+        assert!(should_refresh(true, fresh, NOW - 15_000, NOW));
+        assert!(!should_refresh(true, stale, NOW - 14_999, NOW));
+    }
+    #[test]
+    fn fetched_time_comes_from_the_claude_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(fetched_at(&dir.path().join(".claude.json")), None);
+        assert_eq!(fetched_at(&config(dir.path(), "{\"cachedUsage")), None);
+        assert_eq!(fetched_at(&config(dir.path(), "{}")), None);
+        // 同じ名前の大文字小文字ちがいの鍵（D:/x と d:/x）があっても読める
+        let body = format!("\u{feff}{{\"projects\":{{\"D:/x\":{{}},\"d:/x\":{{}}}},\"cachedUsageUtilization\":{{\"fetchedAtMs\":{NOW}}}}}");
+        assert_eq!(fetched_at(&config(dir.path(), &body)), Some(NOW));
+    }
+    #[test]
+    fn refresh_failures_are_added_to_the_claude_issue() {
+        assert_eq!(refresh_issue(0), "");
+        for code in [1, 2, 3] {
+            assert!(refresh_issue(code).starts_with("Claude Code の控えを新しくできません"), "{code}");
+        }
+        let row = window(10.0, NOW, NOW + H);
+        assert_eq!(with_issue(Ok((vec![row.clone()], String::new())), ""), Ok((vec![row.clone()], String::new())));
+        assert_eq!(with_issue(Ok((vec![row.clone()], String::new())), "取れない"), Ok((vec![row], "取れない".into())));
+        assert_eq!(with_issue(Err("読めない".into()), "取れない"), Err("読めない／取れない".into()));
     }
     fn window(pct: f64, sample: i64, reset: i64) -> Window {
         Window { name: period(300.0), percent: pct, minutes: 300.0, sample, reset, source: FROM_CODEX }

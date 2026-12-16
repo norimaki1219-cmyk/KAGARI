@@ -31,20 +31,7 @@ pub extern "system" fn kagari_proposal_cli(agent: usize) -> Ptr {
 // /usage refreshes the signed-in CLI's local utilization cache without an AI turn.
 #[no_mangle]
 pub extern "system" fn kagari_refresh_claude_usage()->i32 {
-    use std::{process::Stdio,time::{Duration,Instant}};
-    let Ok(cli)=client::find(1) else{return 1};
-    let Ok(mut child)=Command::new(cli)
-        .args(["-p","/usage","--output-format","json","--no-session-persistence","--tools","","--max-turns","0"])
-        .current_dir(std::env::temp_dir()).creation_flags(0x08000000)
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else{return 2};
-    let start=Instant::now();
-    loop {
-        match child.try_wait(){
-            Ok(Some(status))=>return if status.success(){0}else{2},
-            Ok(None) if start.elapsed()<Duration::from_secs(25)=>std::thread::sleep(Duration::from_millis(100)),
-            _=>{let _=child.kill();let _=child.wait();return 3;}
-        }
-    }
+    desktop_ops::refresh_claude_usage()
 }
 fn next_review(a:&App)->(usize,Option<usize>){
     first_in_review_order(a.scope(),|i|{
