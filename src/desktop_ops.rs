@@ -255,6 +255,34 @@ pub struct RunGlance{
 pub fn run_glance(keys:&[String])->Option<RunGlance>{
     ask::run_glance(keys).map(|(run,kind,started,last)|RunGlance{run,kind,started,last})
 }
+// ── コマンドの承認（新版の詳細の途中経過から。改善の依頼 L16・Issue #29） ──
+// 決まりは旧版と同じ：答えは「今回だけ許可」か「拒否」だけ。何を承認なしで通すかは変えない。
+// 答えは本体の Approval::respond が、依頼の実行プロセス（worker.id の番号）が開いた口にだけ送る。
+pub struct PendingApproval{
+    pub key:String,      // 「履歴のフォルダー~承認の番号」
+    pub summary:String,  // 実行先・ツール・コマンド（AI の側が書いた、見せる文のまま）
+}
+// keys はタスクに付いた履歴のフォルダー名。読むだけで、何も書かない。
+pub fn approvals(keys:&[String])->Vec<PendingApproval>{
+    ask::approvals_in(keys).into_iter().map(|(key,p)|PendingApproval{key,summary:p.summary}).collect()
+}
+// この画面で答えた承認（同じ承認に2回答えない。実行の側が印を消すまでのあいだに押し直されても送らない）
+static ANSWERED:Mutex<Vec<String>>=Mutex::new(Vec::new());
+fn claim(list:&mut Vec<String>,key:&str)->Result<()>{
+    if list.iter().any(|k|k==key){return Err("この承認にはもう答えました".into())}
+    if list.len()>=256{list.remove(0);}
+    list.push(key.into());Ok(())
+}
+// wanted は画面が見せていた承認（approvals の key）、shown はそのとき見せていた文。どちらかがちがえば送らない。
+pub fn answer_approval(keys:&[String],wanted:&str,shown:&str,allow:bool)->Result<()>{
+    let found=ask::approvals_in(keys).into_iter().find(|(key,_)|key==wanted);
+    let Some((_,prompt))=found else{return Err("この承認要求は変更または終了しました。画面を読み直してください".into())};
+    if prompt.summary!=shown{return Err("承認の内容が変わりました。画面を読み直してください".into())}
+    let mut list=ANSWERED.lock().map_err(|_|"承認に答えられません")?;
+    claim(&mut list,wanted)?;
+    if let Err(e)=prompt.respond(allow){list.retain(|k|k!=wanted);return Err(e)}
+    Ok(())
+}
 // ── タスクの状態の変更・削除（新版の一覧の行のメニューと、詳細の見出しから） ──
 // 旧版の形のタスク（番号のない行。画面の key が old- で始まる）は、どちらも断る（返信と同じ扱い）。
 fn own_task(key:&str)->Result<TaskId>{
@@ -306,6 +334,19 @@ pub fn move_task(child:&str,parent:Option<&str>,expected:&str)->Result<()>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_approval_is_answered_only_once() {
+        let mut list=Vec::new();
+        assert_eq!(claim(&mut list,"a~1"),Ok(()));
+        assert_eq!(claim(&mut list,"a~1").unwrap_err(),"この承認にはもう答えました");
+        assert_eq!(claim(&mut list,"a~2"),Ok(()));
+        // 覚えておく数には上限がある（古い物から忘れる）
+        for n in 0..300{let _=claim(&mut list,&format!("b~{n}"));}
+        assert_eq!(list.len(),256);
+        assert!(claim(&mut list,"b~299").is_err());
+        // 待っている承認がなければ、何も送らずに断る
+        assert!(answer_approval(&["no-such-history-folder".into()],"no-such-history-folder~0123456789abcdef0123456789abcdef","x",true).unwrap_err().contains("変更または終了"));
+    }
     #[test]
     fn delete_refuses_children_running_and_old_rows() {
         let parent=Task{project:"p".into(),title:"親".into(),..Default::default()};

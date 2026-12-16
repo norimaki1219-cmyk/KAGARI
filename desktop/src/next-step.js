@@ -130,7 +130,7 @@ const low=(list,rank='低')=>list.map(v=>({...v,rank}));
 
 // 状態と回答から、案内の1行（lead）と候補（choices）を返す。go：候補がないときに、いちばんに押すボタン（'latest'・'refresh'・''）
 // more：5つに入りきらなかった「次にすること」の数
-export function nextStep({reply='',request='',waiting=false,running=false,stopped=false,interrupted=false,limited=false,badModel=false,verdict='',note='',done=false,latest=true}={}){
+export function nextStep({reply='',request='',waiting=false,running=false,approval=false,stopped=false,interrupted=false,limited=false,badModel=false,verdict='',note='',done=false,latest=true}={}){
  const none={choices:[],more:0,go:''};
  if(!latest)return {...none,lead:'これは前の会話です。次にすることは、いちばん新しい会話で確かめます。',go:'latest'};
  if(interrupted||waiting&&stopped){
@@ -142,6 +142,7 @@ export function nextStep({reply='',request='',waiting=false,running=false,stoppe
   return {...none,lead:interrupted?'AI の作業が途中で止まりました。次にすることを選んでください（上ほど優先）。':'回答を受け取る前に、AI の実行が止まりました。次にすることを選んでください（上ほど優先）。',
    choices:ranked([...(badModel||limited?[other,again]:[again,other]),...low(rest.slice(0,1),'中'),...low(rest.slice(1))])};
  }
+ if(waiting&&approval)return {...none,lead:'AI がコマンドの承認を待っています。上の内容を確かめて、「今回だけ許可」か「拒否」を選びます。'};
  if(waiting&&running)return {...none,lead:'AI が作業中です。終わると、ここに結果と次にすることが出ます（自動で読み直します）。'};
  if(waiting)return {...none,lead:'AI の回答がまだ届いていません。作業が終わると、ここに結果と次にすることが出ます。',go:'refresh'};
 

@@ -4,6 +4,41 @@ import {KINDS,DETAIL,elapsed,clock,latestLine} from './run-glance.js';
 
 // 「次にすること」の候補に添える、だれがするか
 const CHOICE={ai:'AI に頼む',you:'あなたがする（済んだら選ぶ）',answer:'AI に答える',app:'KAGARI の操作'};
+// この画面で答えた承認（描き直しても、もう一度押せるようにしない。本体も同じ承認への2回目は断る）
+const answered=new Map();
+
+// コマンドの承認（Issue #29）：実行先・ツール・コマンドを見せ、「今回だけ許可」か「拒否」で答える。「常に許可」は出さない（旧版と同じ）。
+// 答えたら、実行の側が承認の印を消し、自動の読み直しで「実行中」などに戻る。
+function approvalBox({task,invoke,doc,btn}){
+ const box=doc('section','approval-request');box.setAttribute('aria-label','コマンドの承認');
+ box.append(doc('h4','','コマンドの承認'),doc('p','muted','AI が次のコマンドを実行してよいかを尋ねています。内容を確かめて答えてください（答えるまで作業は進みません）。'));
+ const list=doc('div','approval-list');list.textContent='読み込み中…';box.append(list);
+ invoke('approvals',{key:task.key}).then(items=>{
+  list.replaceChildren();
+  if(!items.length){list.append(doc('p','muted','待っている承認はもうありません。経過を読み直してください。'));return}
+  for(const p of items){
+   const row=doc('div','approval-item'),summary=doc('pre','approval-summary',p.summary),status=doc('p','approval-status');status.setAttribute('role','status');
+   const actions=doc('div','actions');
+   const answer=async allow=>{
+    for(const b of actions.querySelectorAll('button'))b.disabled=true;
+    status.textContent=allow?'許可を送っています…':'拒否を送っています…';
+    try{
+     await invoke('answer_approval',{key:task.key,approval:p.key,summary:p.summary,allow});
+     const done=allow?'許可しました。AI が続きを進めます。':'拒否しました。AI はこのコマンドを実行しません。';
+     answered.set(p.key,done);status.textContent=done;
+    }catch(e){
+     const text=String(e);status.textContent=text;
+     // もう答えた・承認が終わった・内容が変わったときは押し直せない。それ以外（つながらなかった等）は押し直せる
+     if(!/もう答え|終了|変わりました/.test(text))for(const b of actions.querySelectorAll('button'))b.disabled=false;
+    }
+   };
+   actions.append(btn('今回だけ許可',()=>answer(true),'done','primary'),btn('拒否',()=>answer(false),'close'));
+   if(answered.has(p.key)){for(const b of actions.querySelectorAll('button'))b.disabled=true;status.textContent=answered.get(p.key)}
+   row.append(summary,actions,status);list.append(row);
+  }
+ },e=>{list.textContent=String(e)});
+ return box;
+}
 
 // latest：見ている会話がいちばん新しいか。onLatest・onWrite・onDone は「次にすること」のボタン（無ければ出さない）。
 // onChoose：選んだ候補の文を返信の欄に入れる（入れられたら true。無ければ返信の候補は出さない）
@@ -53,14 +88,15 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    const limited=limitText.test(data.output.trim())||g?.kind==='limit';
    const interrupted=turn.failed||limited||g?.kind==='error',received=!!data.revision&&!interrupted;
    const live=!received&&!interrupted&&g?.kind==='running',stopped=!received&&!interrupted&&g?.kind==='stopped';
+   const asking=!received&&!interrupted&&g?.kind==='approval';
    shown=received||interrupted?null:{kind:g?.kind||''};
    const report=doc('section','execution-brief');
    // この回を実行した AI（回の記録から）。タスクの今の担当は、あとから替えられるので使わない
    report.append(doc('small','muted',when+' · '+(turn.agent||task.agent)));
-   const heading=interrupted?'中断の理由':received?'AIが報告した結果':live?KINDS.running.join(' '):stopped?KINDS.stopped.join(' '):'回答待ち';
+   const heading=interrupted?'中断の理由':received?'AIが報告した結果':live?KINDS.running.join(' '):asking?KINDS.approval.join(' '):stopped?KINDS.stopped.join(' '):'回答待ち';
    report.append(doc('h3','',heading));
    const arrived=stale?sentences(data.output)[0]||'回答が届きました。':turn.reply||turn.failed?summary[1]:g?DETAIL[g.kind]+'。':summary[1];
-   const conclusion=received||interrupted?arrived:live?liveLine(g):stopped?DETAIL.stopped+'。最後の記録 '+clock(g.last):'この実行の回答はまだ届いていません。';
+   const conclusion=received||interrupted?arrived:live?liveLine(g):asking?DETAIL.approval+'。開始 '+clock(g.started)+'（'+elapsed(g.started,Date.now())+'）':stopped?DETAIL.stopped+'。最後の記録 '+clock(g.last):'この実行の回答はまだ届いていません。';
    const line=doc('p','brief-conclusion',conclusion);report.append(line);if(live){shown.now=doc('p','run-latest');paintLatest(shown.now,data);report.append(shown.now)}
    if(shown)shown.line=line;
    // モデルが使えないと断られたとき：次にできることを添える（CLI が古いと、新しいモデルが使えないことがある）
@@ -68,8 +104,9 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    if(badModel)
     report.append(doc('p','brief-hint','このモデルは、依頼を出した CLI では使えませんでした。返信の欄で別のモデルを選んで送り直せます。既定のモデルで出たときは、KAGARI 用の CLI が古いことがあります（更新すると直ります）。'));
    content.append(report);
+   if(asking)content.append(approvalBox({task,invoke,doc,btn}));
    // 次にすること：案内の1行・優先度の高い順の候補（5つまで）・候補にない操作のボタン
-   const step=nextStep({reply,request:turn.request||'',waiting:!received&&!interrupted,running:live,stopped,interrupted,limited,badModel,verdict:data.review?.verdict||'',note:data.review?.note||'',done,latest});
+   const step=nextStep({reply,request:turn.request||'',waiting:!received&&!interrupted,running:live,approval:asking,stopped,interrupted,limited,badModel,verdict:data.review?.verdict||'',note:data.review?.note||'',done,latest});
    const next=doc('section','next-step');
    next.append(doc('h3','','次にすること'),doc('p','next-lead',step.lead));
    const screen={check:()=>onTab('quality'),done:onDone,refresh:load};

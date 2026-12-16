@@ -274,6 +274,36 @@ async fn run_glances() -> Result<Glances, String> {
         Ok(Glances { stamp, runs })
     }).await.map_err(|e| e.to_string())?
 }
+// コマンドの承認（Issue #29）。タスクに付いた履歴のフォルダーのうち、実行中の回が待っている承認を返す。読むだけ。
+#[derive(Serialize)]
+struct PendingApproval { key: String, summary: String }
+fn task_folders(key: &str) -> Result<Vec<String>, String> {
+    let text = match fs::read_to_string(home()?.join("workspace.tsv")) {
+        Ok(v) => v,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("タスクが見つかりません".into()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let task = parse(&text)?.tasks.into_iter().find(|t| t.key == key).ok_or("タスクが見つかりません。一覧を更新してください")?;
+    Ok(task.folders.into_iter().filter(|s| segment(s)).collect())
+}
+#[tauri::command]
+async fn approvals(key: String) -> Result<Vec<PendingApproval>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let keys = task_folders(&key)?;
+        Ok(kagari_core::desktop_ops::approvals(&keys).into_iter().map(|p| PendingApproval { key: p.key, summary: p.summary }).collect())
+    }).await.map_err(|e| e.to_string())?
+}
+// 答えは「今回だけ許可」（allow=true）か「拒否」だけ。approval・summary は画面が見せていた承認と文で、ちがえば送らない。
+#[tauri::command]
+async fn answer_approval(window: tauri::WebviewWindow, key: String, approval: String, summary: String, allow: bool) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let keys = task_folders(&key)?;
+        kagari_core::desktop_ops::answer_approval(&keys, &approval, &summary, allow)
+    }).await.map_err(|e| e.to_string())?
+}
 #[tauri::command]
 fn move_task(child:String,parent:Option<String>,expected:String)->Result<(),String>{
     kagari_core::desktop_ops::move_task(&child,parent.as_deref(),&expected)
@@ -702,7 +732,7 @@ fn main() {
         }))
         .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release()}})
         .invoke_handler(tauri::generate_handler![
-            workspace,run_glances,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
+            workspace,run_glances,approvals,answer_approval,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
             week_plan,
             kpi_records,
             submit_reply,

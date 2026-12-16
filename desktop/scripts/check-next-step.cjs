@@ -69,7 +69,9 @@ for(const [name,input,first] of [['報告だけ',{reply:'終わりました。'}
 }
 assert.equal(nextStep({waiting:true,stopped:true,request:'架空の依頼'}).choices[0].text,'架空の依頼');
 assert(nextStep({reply:'終わりました。',verdict:'要修正',note:'余白を直す'}).choices[0].text.includes('余白を直す'));
-for(const v of [nextStep({latest:false}),nextStep({waiting:true}),nextStep({waiting:true,running:true})])assert.equal(v.choices.length,0);
+for(const v of [nextStep({latest:false}),nextStep({waiting:true}),nextStep({waiting:true,running:true}),nextStep({waiting:true,approval:true})])assert.equal(v.choices.length,0);
+// コマンドの承認待ち（Issue #29）：候補は出さず、承認の欄で答えるように案内する
+assert.equal(nextStep({waiting:true,approval:true}).lead,'AI がコマンドの承認を待っています。上の内容を確かめて、「今回だけ許可」か「拒否」を選びます。');
 
 // 7. 6つ以上あれば5つに絞り、入らなかった数を返す
 s=nextStep({reply:'## 次にすること\n'+Array.from({length:7},(_,i)=>'- AI：作業'+(i+1)+'をする。').join('\n')});
