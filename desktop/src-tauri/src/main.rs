@@ -15,6 +15,7 @@ struct Task {
     title: String,
     parent: String,
     state: u32,
+    followup: bool,
     agent: String,
     model: String,
     effort: String,
@@ -101,6 +102,7 @@ fn parse(text: &str) -> Result<Space, String> {
                     title,
                     parent: val(21),
                     state: val(4).parse().map_err(|_| "作業状態が不明です")?,
+                    followup: false,
                     agent: if val(3) == "1" {
                         "Claude Code"
                     } else {
@@ -238,10 +240,13 @@ fn week_file(project:&str,monday:&str)->Result<PathBuf,String>{
 fn workspace() -> Result<Space, String> {
     match fs::read_to_string(home()?.join("workspace.tsv")) {
         Ok(v) => {
-            let space=parse(&v)?;
+            let mut space=parse(&v)?;
             if space.tasks.iter().any(|t|t.key.starts_with("old-")){
                 kagari_core::desktop_ops::migrate_task_ids()?;
-                return parse(&fs::read_to_string(home()?.join("workspace.tsv")).map_err(|e|e.to_string())?)
+                space=parse(&fs::read_to_string(home()?.join("workspace.tsv")).map_err(|e|e.to_string())?)?;
+            }
+            for task in &mut space.tasks {
+                task.followup = kagari_core::desktop_ops::awaiting_followup(task.state as usize, &task.folders);
             }
             Ok(space)
         },
@@ -764,3 +769,55 @@ mod materials;
 mod global_files;
 mod document_map;
 mod model_pane;
+
+#[test]
+#[ignore = "Run in an isolated LOCALAPPDATA with KAGARI_FOLLOWUP_TEST set to that directory"]
+fn followup_workspace_matches_counts() {
+    let root = home().unwrap();
+    assert_eq!(root.parent().unwrap(), Path::new(&std::env::var_os("KAGARI_FOLLOWUP_TEST").unwrap()));
+    fs::create_dir(&root).unwrap(); // never reuse an existing workspace
+    let mut data = String::from("P\tkagari\n");
+    for (i, (title, state)) in [
+        ("未着手", "0"), ("回答受領", "0"), ("別セッション", "0"),
+        ("最新がエラー", "0"), ("作業中", "1"), ("確認待ち", "2"), ("完了", "3"),
+    ].iter().enumerate() {
+        let key = format!("{:032x}", i+1);
+        let folder = (i+1).to_string();
+        let mut row = vec![""; 22];
+        row[..5].copy_from_slice(&["T","kagari",title,"0",state]);
+        row[12] = &folder;
+        row[20] = &key;
+        data.push_str(&format!("{}\n",row.join("\t")));
+        if i == 2 { data.push_str(&format!("S\t0\tother\tbranch\t\t88\t\t\t{key}\n")); }
+    }
+    let ledger = root.join("workspace.tsv");
+    fs::write(&ledger, &data).unwrap();
+    let run = |folder: &str, id: &str, error: bool| {
+        let dir = root.join("history").join(folder).join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("meta.txt"), "test").unwrap();
+        fs::write(dir.join("reply.md"), "ok").unwrap();
+        if error { fs::write(dir.join("error.txt"), "failed").unwrap(); }
+    };
+    for key in ["2","88","4","5","6","7"] { run(key,"10",false); }
+    run("4","20",true);
+    let check = |expected: [usize;5]| {
+        let before = fs::read(&ledger).unwrap();
+        let space = workspace().unwrap();
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+        let mut counts = [0usize;5];
+        for t in &space.tasks { counts[if t.followup {4} else {t.state as usize}] += 1; }
+        assert_eq!(counts, expected);
+        assert_eq!(counts, kagari_core::desktop_ops::proposal_facts("kagari").unwrap().counts);
+        // proposal_facts can append progress history. The stored states must stay unchanged.
+        assert_eq!(space.tasks.iter().map(|t| t.state).collect::<Vec<_>>(), [0,0,0,0,1,2,3]);
+        space
+    };
+    let space = check([2,1,1,1,2]);
+    assert_eq!(space.tasks.iter().map(|t|t.followup).collect::<Vec<_>>(),[false,true,true,false,false,false,false]);
+    fs::write(root.join("display.json"),serde_json::to_vec_pretty(&space).unwrap()).unwrap();
+    run("3","30",true);
+    check([3,1,1,1,1]);
+    run("3","40",false);
+    check([2,1,1,1,2]);
+}

@@ -18,6 +18,9 @@ const invoke = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
 const phases = ['計画', '実行', 'チェック', '改善'];
 const phaseId = ['Plan', 'Do', 'Check', 'Act'];
 const states = ['未着手', '作業中', '確認待ち', '完了'];
+// 依頼待ちは表示専用。編集・保存時には従来の4状態を使う。
+const progressStates = [...states, '次の作業依頼待ち'];
+const progressState = t => t.state === 0 && t.followup ? 4 : t.state;
 const tools = [
   ['home','home','ホーム','PDCA・使用状況'],['work','tasks','作業管理','タスクの登録'],
   ['plan','plan','期間計画','目標・工程・提案'],['check','check','チェック','評価・フェーズ間の関連'],
@@ -118,17 +121,17 @@ function taskRoute(t){const i=mode==='work'&&phase>=0&&matchesPhase(phase,t.name
 function projName(p){return projectLabel(p)}
 function taskName(t){return t.title.replace(/^(計画|実行|チェック|改善)\s*[｜|]\s*/,'')||t.title}
 function inView(t){
- return (stateFilter<0||t.state===stateFilter)&&(!runFilter||glances.get(t.key)?.kind===runFilter)&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement));
+ return (stateFilter<0||progressState(t)===stateFilter)&&(!runFilter||glances.get(t.key)?.kind===runFilter)&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement));
 }
 function emptyResults(host){
  const rows=space.tasks.filter(t=>!project||t.project===project);
  const count=rows.filter(inView).length;
  const scope=project?projName(project):'全プロジェクト';
- const category=[phases[phase],states[stateFilter],KINDS[runFilter]?.[1]].filter(Boolean).join('・')||'すべてのタスク';
+ const category=[phases[phase],progressStates[stateFilter],KINDS[runFilter]?.[1]].filter(Boolean).join('・')||'すべてのタスク';
  const title=!rows.length?scope+'の登録タスクは0件です':count?'「'+query+'」に一致するタスクはありません':scope+'の'+category+'は0件です';
  host.append(doc('h2','empty',title));
  if(rows.length){
-  const counts=states.map((label,i)=>[label,rows.filter(t=>t.state===i).length]).filter(([,n])=>n);
+  const counts=progressStates.map((label,i)=>[label,rows.filter(t=>progressState(t)===i).length]).filter(([,n])=>n);
   host.append(doc('p','muted',scope+'の登録タスク '+rows.length+'件（'+counts.map(([label,n])=>label+' '+n+'件').join('・')+'）'));
  }
  const actions=doc('div','empty-actions');
@@ -192,7 +195,7 @@ function followTask(target){
 function showPhase(reader,t){
  const intro=doc('section','phase-brief'),bar=doc('div','bar');
  const title=['計画の受入条件','実行状況','チェック結果','改善の根拠'][phase];
- bar.append(doc('h3','',title),doc('small','muted',states[t.state]||''));intro.append(bar);
+ bar.append(doc('h3','',title),doc('small','muted',progressStates[progressState(t)]||''));intro.append(bar);
  if(phase===0)intro.append(doc('p','prose',t.condition||'受入条件は未設定です。'));
  if(phase===1)intro.append(doc('p','',t.agent+'　·　'+(loading?'履歴を読み込み中':historyError?'履歴を確認できません':turns.length?outcome(turns.at(-1)):'依頼前')));
  if(phase>=2){
@@ -340,6 +343,8 @@ function rowSummary(turn){
  return [action||'具体的な作業の記録なし',result];
 }
 const paneRatios={stack:50,side:50};
+// 境界を人が動かした向き。動かしたあとは、次にすることの候補に合わせて自動で広げない（人の決めた高さを残す）
+const paneSized={stack:false,side:false};
 function paneDivider(body,reader,layout){
  const vertical=layout==='side',bar=doc('div','pane-divider');
  bar.tabIndex=0;bar.setAttribute('role','separator');
@@ -348,18 +353,20 @@ function paneDivider(body,reader,layout){
  bar.setAttribute('aria-controls','task-diagram task-inspector');
  bar.setAttribute('aria-valuemin','10');bar.setAttribute('aria-valuemax','90');
  bar.title='ドラッグで幅・高さを調整（ダブルクリックで等分）';
- function resize(value){
+ // auto：候補に合わせて広げたとき。覚えている割合（次のタスクの初めの高さ）は変えない
+ function resize(value,auto=false){
   const percent=Math.max(10,Math.min(90,value));
-  paneRatios[layout]=percent;
+  shown=percent;if(!auto)paneRatios[layout]=percent;
   body.style.setProperty('--diagram-size',percent+'fr');
   body.style.setProperty('--reader-size',(100-percent)+'fr');
   bar.setAttribute('aria-valuenow',String(Math.round(percent)));
  }
- resize(paneRatios[layout]);
+ let shown=paneRatios[layout]; // 今の割合（自動で合わせたときは覚えている割合と違う）
+ resize(shown);
  let pointer=null,offset=0;
  bar.addEventListener('pointerdown',e=>{
   if(e.button!==0||pointer!==null)return;
-  reader.open=true;inspectorOpen=true;
+  reader.open=true;inspectorOpen=true;paneSized[layout]=true;
   const rect=bar.getBoundingClientRect();
   offset=vertical?rect.width/2:rect.height/2;
   pointer=e.pointerId;
@@ -375,11 +382,26 @@ function paneDivider(body,reader,layout){
   bar.focus({preventScroll:true});e.preventDefault();
   if(bar.hasPointerCapture(e.pointerId)===false){try{bar.setPointerCapture(e.pointerId)}catch{}}
  });
- bar.ondblclick=()=>{reader.open=true;resize(50)};
+ bar.ondblclick=()=>{reader.open=true;paneSized[layout]=true;resize(50)};
  bar.onkeydown=e=>{
   const delta=e.key===(vertical?'ArrowLeft':'ArrowUp')?-5:e.key===(vertical?'ArrowRight':'ArrowDown')?5:0;
   if(!delta&&e.key!=='Home')return;
-  e.preventDefault();reader.open=true;resize(delta?paneRatios[layout]+delta:50);
+  e.preventDefault();reader.open=true;paneSized[layout]=true;resize(delta?shown+delta:50);
+ };
+ // 次にすることの候補が詳細の欄からはみ出すとき、候補を全部見せる（2026-12-16）。
+ // 1. 上下に分けた表示：詳細の側を広げる。関連図は 25% までしか縮めない。境界を人が動かしたあとは広げない
+ // 2. それでも下が切れるとき：詳細の欄を、候補の最後の行が見えるところまでスクロールする（候補の先頭は欄の上に残す）
+ bar.fit=list=>{
+  if(!list?.isConnected||!reader.open)return;
+  const top=()=>reader.getBoundingClientRect().top+reader.clientTop;
+  if(layout==='stack'&&!paneSized.stack){
+   const pad=parseFloat(getComputedStyle(reader).paddingBottom)||0;
+   const needed=list.getBoundingClientRect().bottom-top()+reader.scrollTop+pad+6;
+   const span=body.getBoundingClientRect().height-bar.getBoundingClientRect().height;
+   if(needed>reader.clientHeight+1&&span>0)resize(Math.max(25,Math.min(paneRatios.stack,(span-needed)*100/span)),true);
+  }
+  const r=list.getBoundingClientRect(),over=r.bottom+8-(top()+reader.clientHeight);
+  if(over>0)reader.scrollTop+=Math.max(0,Math.min(over,r.top-top()-8));
  };
  return bar;
 }
@@ -406,7 +428,8 @@ function drawDetail(){
  reader.open=inspectorOpen;reader.ontoggle=()=>{if(reader.isConnected)inspectorOpen=reader.open};
  const disclosure=doc('summary','inspector-title');disclosure.append(icon('document'),doc('strong','',({request:'依頼本文',progress:'作業の途中経過',quality:'成果の確認',answer:'この依頼の結果'})[runTab]));reader.append(disclosure);
  diagram.id='task-diagram';reader.id='task-inspector';
- body.append(diagram,paneDivider(body,reader,orientation),reader);host.append(body);
+ const divider=paneDivider(body,reader,orientation);
+ body.append(diagram,divider,reader);host.append(body);
  const groups=new Map();
  for(const v of turns){if(!groups.has(v.group))groups.set(v.group,[]);groups.get(v.group).push(v)}
  const selected=turns.find(v=>v.key===pickedTurn)||groups.get(pickedGroup)?.[0]||turns.at(-1);
@@ -479,7 +502,7 @@ function drawDetail(){
   onLatest:()=>{expandedTurns?.add(newest.key);pickedTurn=newest.key;pickedGroup=newest.group;conversation=true;inspectorOpen=true;runTab='progress';drawDetail()},
   onWrite:old?null:()=>{const box=host.querySelector('.composer textarea');if(box){box.scrollIntoView({block:'center'});box.focus({preventScroll:true})}},
   onChoose:old?null:async text=>await host.querySelector('.composer')?.useChoice(text)||(msg('返信を送っているところなので、候補を入れられません'),false),
-  onDone:old?null:()=>changeState(t,3),
+  onDone:old?null:()=>changeState(t,3),onShown:list=>requestAnimationFrame(()=>divider.fit(list)),
   onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
  }});
@@ -554,12 +577,12 @@ async function homeTask(task,tab){
  remember();mode='work';stateFilter=now.state===2?2:-1;runFilter='';phase=-1;query='';choose(now,{runTab:tab});
 }
 function statusChart(tasks){
- const chart=doc('section','card status-chart');const counts=states.map((_,i)=>tasks.filter(t=>t.state===i).length);
+ const chart=doc('section','card status-chart');const counts=progressStates.map((_,i)=>tasks.filter(t=>progressState(t)===i).length);
  const bar=doc('div','bar');bar.append(doc('h3','','タスクの進捗'),doc('small','muted',tasks.length+'件'));chart.append(bar);
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 100 8');svg.setAttribute('preserveAspectRatio','none');svg.setAttribute('aria-hidden','true');
  let x=0;
  counts.forEach((count,i)=>{if(!count)return;const width=100*count/tasks.length;const segment=document.createElementNS(svg.namespaceURI,'rect');segment.setAttribute('x',x);segment.setAttribute('y',0);segment.setAttribute('width',width);segment.setAttribute('height',8);segment.setAttribute('class','state-'+i);svg.append(segment);x+=width});
- chart.append(svg);const legend=doc('ul','state-key');states.forEach((name,i)=>{const item=doc('li');item.append(doc('i','state-'+i),doc('span','',name),doc('b','',String(counts[i])));legend.append(item)});chart.append(legend,doc('small','muted','完了率　'+rate(counts[3],tasks.length)));return chart;
+ chart.append(svg);const legend=doc('ul','state-key');progressStates.forEach((name,i)=>{const item=doc('li');item.append(doc('i','state-'+i),doc('span','',name),doc('b','',String(counts[i])));legend.append(item)});chart.append(legend,doc('small','muted','完了率　'+rate(counts[3],tasks.length)));return chart;
 }
 function sharedChart(row){
  const chart=doc('section','shared-chart'),bar=doc('div','bar');
@@ -701,8 +724,8 @@ function taskRows(rows){
   b.onkeydown=e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();taskMenu(t,b)}};
   b.setAttribute('aria-haspopup','menu');
   b.setAttribute('aria-pressed',current?.key===t.key);b.dataset.key=t.key;
-  const state=stateFilter===2?(reasons.get(t.key)||'内容を確認'):states[t.state]||'状態不明';
-  const statusIcon=icon(['pending','working','review','done'][t.state]||'tasks');const stateMark=doc('span','task-state-icon state-'+t.state);stateMark.title=state;stateMark.append(statusIcon);b.setAttribute('aria-label',taskName(t));b.replaceChildren(stateMark,doc('span','list-name',listCaption(taskName(t))));b.title=taskName(t)+' · '+state+'（右クリックで状態・親・削除）';
+  const state=stateFilter===2?(reasons.get(t.key)||'内容を確認'):progressStates[progressState(t)]||'状態不明';
+  const statusIcon=icon(['pending','working','review','done','reply'][progressState(t)]||'tasks');const stateMark=doc('span','task-state-icon state-'+progressState(t));stateMark.title=state;stateMark.append(statusIcon);b.setAttribute('aria-label',taskName(t));b.replaceChildren(stateMark,doc('span','list-name',listCaption(taskName(t))));b.title=taskName(t)+' · '+state+'（右クリックで状態・親・削除）';
   const marks=rowMarks(t,doc);if(marks)b.append(marks);
   if(all.length)b.append(doc('small','muted','子タスク完了 '+all.filter(child=>child.state===3).length+' / '+all.length));
   const item=doc('div','task-item');row.append(b);item.append(row);group.append(item);
@@ -727,7 +750,7 @@ const oldTaskNote='番号のない旧版の形のタスクは、ここでは変�
 const stateGlyphs=['pending','working','review','done'];
 // 一覧から外れる行の次に選ぶ行（同じ並びの次の行。最後の行なら1つ前）。
 function nextRow(order,key){const i=order.indexOf(key);const k=order[i+1]??order[i-1];return space.tasks.find(v=>v.key===k)}
-function shownCategory(){return [phases[phase],states[stateFilter],KINDS[runFilter]?.[1]].filter(Boolean).join('・')}
+function shownCategory(){return [phases[phase],progressStates[stateFilter],KINDS[runFilter]?.[1]].filter(Boolean).join('・')}
 async function changeState(t,next){
  if(t.key.startsWith('old-')){msg(oldTaskNote);return}
  const before=t.state;if(next===before)return;
@@ -945,7 +968,7 @@ function render(){
    const adder=btn('タスクを登録',()=>{if(quick.open)closeQuick();else startQuick()},'tasks','quick-open');adder.setAttribute('aria-expanded',String(quick.open));adder.title='タスクを登録（Ctrl+N）';
    bar.append(doc('h2','','タスク一覧'),doc('small','count',rows.length+'件'),adder);const runCounts=doc('div','run-counts');
    const adderBox=quick.open&&space.projects.length?quickBox({space,doc,btn,selector,projName,taskName,invoke,added:quickAdded,close:closeQuick}):'';
-   const filters=doc('details','task-filters');filters.open=!!query||stateFilter>=0;filters.append(doc('summary','','絞り込み'),btn('全タスク',()=>setPhase(-1),'tasks'),selector('状態',[['-1','すべての状態'],...states.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);runFilter='';reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,runCounts,adderBox,strip,filters,taskRows(rows));
+   const filters=doc('details','task-filters');filters.open=!!query||stateFilter>=0;filters.append(doc('summary','','絞り込み'),btn('全タスク',()=>setPhase(-1),'tasks'),selector('状態',[['-1','すべての状態'],...progressStates.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);runFilter='';reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,runCounts,adderBox,strip,filters,taskRows(rows));
    main.append(list,paneSizer({doc,pane:list,label:'タスク一覧の幅',min:180,width:listWidth,onChange:v=>{listWidth=v;keepLayout()}}))
   }
   const detail=doc('section','detail');detail.id='detail';main.append(detail);drawDetail();
@@ -1051,7 +1074,7 @@ const folds=()=>[...document.querySelectorAll('#detail details,.tasklist details
 // 画面に出ている中身の印（台帳のうち一覧と見出しに出る項目と、様子）。同じなら描き直さない
 let drawnSig='';
 function viewSig(){
- return JSON.stringify([space.projects,space.tasks.map(t=>[t.key,t.title,t.state,t.parent,t.pinned,t.due,t.project,t.condition,t.agent]),space.links.length,[...glances].map(([key,g])=>[key,g.run,g.kind])]);
+ return JSON.stringify([space.projects,space.tasks.map(t=>[t.key,t.title,progressState(t),t.parent,t.pinned,t.due,t.project,t.condition,t.agent]),space.links.length,[...glances].map(([key,g])=>[key,g.run,g.kind])]);
 }
 async function softRefresh(){
  await loadSpace();

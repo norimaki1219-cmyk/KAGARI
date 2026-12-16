@@ -325,9 +325,15 @@ pub(super) fn followup_reply(task: &Task) -> Option<PathBuf> {
 }
 
 fn followup_reply_in(task: &Task, root: &Path) -> Option<PathBuf> {
-    if task.status != 0 { return None; }
-    let runs: Vec<_> = std::iter::once(&task.history_key)
-        .chain(task.other_sessions.iter().map(|session| &session.history_key))
+    let keys = std::iter::once(&task.history_key)
+        .chain(task.other_sessions.iter().map(|session| &session.history_key));
+    followup_for_keys(task.status, root, keys)
+}
+
+// 集計とデスクトップ一覧で、全セッションの最新回答と実行中の依頼を同じ条件で判定する。
+pub(super) fn followup_for_keys<'a>(status: usize, root: &Path, keys: impl Iterator<Item = &'a String>) -> Option<PathBuf> {
+    if status != 0 { return None; }
+    let runs: Vec<_> = keys
         .filter(|key| !key.is_empty())
         .flat_map(|key| recent(&root.join(key)))
         .collect();
