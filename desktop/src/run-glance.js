@@ -1,7 +1,8 @@
 // いちばん新しい依頼の様子（一覧の札・見出しの数・詳細の途中経過）。
 // 色だけで区別しない：印と文字の両方を出す。札は短い語だけで、くわしい理由は重ねたときに出す。
-export const KINDS={running:['▶','実行中'],stopped:['■','止まった'],answered:['●','回答あり'],error:['！','エラー'],limit:['！','上限で中断']};
+export const KINDS={approval:['？','承認待ち'],running:['▶','実行中'],stopped:['■','止まった'],answered:['●','回答あり'],error:['！','エラー'],limit:['！','上限で中断']};
 export const DETAIL={
+ approval:'AI がコマンドを実行してよいか、あなたの承認を待っています（答えるまで作業は進みません）',
  running:'AI が依頼を実行中です',
  stopped:'回答もエラーもないまま、実行のプロセスが終わっています（または確かめられません）',
  answered:'回答が届いています',
@@ -9,9 +10,18 @@ export const DETAIL={
  limit:'AI の利用上限で中断しました',
 };
 // 見出しに数を出す様子（押すと、その様子のタスクだけの一覧になる）
-export const COUNTED=['running','stopped'];
-// 読み直しの間隔（ミリ秒）：実行中のタスクがあるとき・ないとき
+export const COUNTED=['approval','running','stopped'];
+// 読み直しの間隔（ミリ秒）：実行中・承認待ちのタスクがあるとき・ないとき
 export const FAST=5000,SLOW=20000;
+// AI のプロセスが動いている様子（読み直しを速くする）
+export const LIVE=['running','approval'];
+// 実行中でも、最後の記録からこれより長く新しい記録がなければ「動きがない」と添える。
+// プロセスは生きているので「止まった」にはしない（AI が長いコマンドや時刻待ちの中にいることがある。2026-12-16 に、
+// Codex が「00:00 まで待機」と報告したあと約10時間、記録が増えずに「実行中」とだけ出ていた）
+export const QUIET=30*60000;
+export function quietFor(g,now){
+ return g?.kind==='running'&&g.last&&now-g.last>=QUIET?elapsed(g.last,now):'';
+}
 
 export function elapsed(from,now){
  if(!from)return '';
@@ -30,7 +40,8 @@ export function badgeText(g,now){
 export function badgeTitle(g,now){
  const parts=[DETAIL[g.kind]||''];
  if(g.started)parts.push('開始 '+clock(g.started)+(g.kind==='running'?'（'+elapsed(g.started,now)+'）':''));
- if(g.last)parts.push('最後の記録 '+clock(g.last));
+ const quiet=quietFor(g,now);
+ if(g.last)parts.push('最後の記録 '+clock(g.last)+(quiet?'（'+quiet+'、新しい記録なし）':''));
  return parts.filter(Boolean).join('　·　');
 }
 // 実行中の「最新の状況」の1行：時刻・直近の動き・AI の最後の報告。

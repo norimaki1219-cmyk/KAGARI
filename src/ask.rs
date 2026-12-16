@@ -325,9 +325,15 @@ pub(super) fn followup_reply(task: &Task) -> Option<PathBuf> {
 }
 
 fn followup_reply_in(task: &Task, root: &Path) -> Option<PathBuf> {
-    if task.status != 0 { return None; }
-    let runs: Vec<_> = std::iter::once(&task.history_key)
-        .chain(task.other_sessions.iter().map(|session| &session.history_key))
+    let keys = std::iter::once(&task.history_key)
+        .chain(task.other_sessions.iter().map(|session| &session.history_key));
+    followup_for_keys(task.status, root, keys)
+}
+
+// 集計とデスクトップ一覧で、全セッションの最新回答と実行中の依頼を同じ条件で判定する。
+pub(super) fn followup_for_keys<'a>(status: usize, root: &Path, keys: impl Iterator<Item = &'a String>) -> Option<PathBuf> {
+    if status != 0 { return None; }
+    let runs: Vec<_> = keys
         .filter(|key| !key.is_empty())
         .flat_map(|key| recent(&root.join(key)))
         .collect();
@@ -590,7 +596,7 @@ pub(super) fn request_running(task: &Task) -> bool {
 // keys はタスクに付いた履歴のフォルダー名（選んでいるセッション＋ほかのセッション）。選び方は selected_run と同じ：
 // 実行中の回があればそれ、なければいちばん新しい回。
 // 戻り値は（回＝「フォルダー/回」, 様子, 始まった時刻, 最後の記録の時刻）。時刻は 1970 年からのミリ秒。
-// 様子：running（実行中）・stopped（回答もエラーもないのに実行のプロセスがいない）・answered（回答あり）・error・limit（利用上限）
+// 様子：running（実行中）・approval（実行中で、コマンドの承認を待っている）・stopped（回答もエラーもないのに実行のプロセスがいない）・answered（回答あり）・error・limit（利用上限）
 const GLANCE_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 pub(super) fn run_glance(keys: &[String]) -> Option<(String, &'static str, u64, u64)> {
     run_glance_at(&base().ok()?, keys, SystemTime::now())
@@ -634,7 +640,8 @@ fn run_glance_at(root: &Path, keys: &[String], now: SystemTime) -> Option<(Strin
     };
     let reply = message_path(&dir, "reply");
     let kind = if live {
-        "running"
+        // 実行中でも、コマンドの承認を待っているあいだは進まない（承認待ちとして分ける。答える口は desktop_ops::answer_approval）
+        if Approval::pending(&dir).is_some() { "approval" } else { "running" }
     } else if reply.is_file() {
         if limit_reply(&head(reply)) { "limit" } else { "answered" }
     } else if dir.join("error.txt").is_file() {
@@ -849,7 +856,7 @@ fn reported_outcomes(root:&Path,task:&Task)->String {
     blocks.join("\n\n")
 }
 fn prompt(t: &Task, request: &str, previous: &str) -> String {
-    format!("回答はMarkdown形式で記述してください。着手前に、依頼全体（検証を含む）で追加の許可が必要なコマンドを整理してください。利用者の判断が必要なものは、処理を開始する前に、各コマンド・実行ディレクトリ・目的・影響を列挙して一度に確認してください。許可不要のタスクはそのまま進めてください。承認待ちの実行要求をまとめて提示できる環境では実際の承認画面を使用し、チャットで同じ確認を重ねないでください。先行結果に依存する操作は順序を守り、後から実行先や内容が変わった場合は追加分だけ確認してください。作業の依頼では、依頼された範囲で実行可能な作業と検証をすべて行ってから最終回答を返してください。途中経過は進捗として伝え、そのまま作業を続けてください。調査や計画の後に実装・実行・検証が残っていれば、利用者の継続指示を待たずに行ってください。失敗時は原因を調べ、安全に再試行できる工程と独立して進められる工程を済ませてください。同じ作業票の前回報告と今回の証拠を照合し、通常は追加・変更・訂正だけを報告してください。変化が確認できない場合は確認対象と結果を一文で示し、過去の集計表を再掲しないでください。全件の再掲を明示された場合はその依頼に従ってください。通知や公開は対象の依頼番号・日付・宛先を照合し、受領返信や完了記録がある対象を再送したり残件に戻したりしないでください。確認不能は未実施と区別し、新しい証拠があれば過去回答を訂正してください。最終回答には今回実施したこと、検証結果、なお残ったこととその具体的な理由を記載してください。残件がある場合は「## 次にすること」を設け、優先順に1項目1行の箇条書きで、各残件の担当（AI・利用者など）、対象、次に取る具体的な操作、完了を判断する証拠を簡潔に示してください。前提が不足する場合は何をどこで確認すれば再開できるかを書いてください。実行可能な作業は先に実施し、残件がなければこの節は不要です。実行環境の障害は原因を報告し、通常の手順や再試行の判断を利用者に差し戻さないでください。依頼範囲を超える操作や権限の承認など、利用者の判断がなければ進めない場合に限り、ID・決めること・選択肢の列を持つMarkdown表に項目をまとめ、各候補を同じセル内で<br>で分けてください。判断表には「課題」列も加え、判断が必要な理由を一文で書いてください。選択肢は短い操作名にし、根拠のある推奨案だけ先頭に「おすすめ：」を付けてください。自由入力だけの項目は選択肢を空欄にしてください。\n\nタスク: {}\n固定ID: {}\n共通スキルの開発依頼で外部実行を検証した場合は、実行ファイルと入力・結果を保存し、プロジェクトの .kagari/skill-packages/{}.json に取り込み用定義を作成してください。skill は skill_id（32桁16進）, name, processor, processor_version（EXEのSHA-256小文字）, timeout_seconds, output, triggers, definitions（role,label,filename,optional,columns,options）の共通定義、runs は案件ごとの name, request, result の配列です。request と result はプロジェクト相対パスでschema_version 2の実行記録を指定し、request.json と同じ階層の input に元ファイルを保存します。回答には取り込み状況を記載してください。\n仕様書: {}\n作業ログ: {}\n結果: {}\n\nこれまでのやり取り（参考）:\n{}\n\n今回の依頼:\n{}",t.title,t.id,t.id,t.docs[0],t.docs[1],t.docs[2],previous,request)
+    format!("回答はMarkdown形式で記述してください。着手前に、依頼全体（検証を含む）で追加の許可が必要なコマンドを整理してください。利用者の判断が必要なものは、処理を開始する前に、各コマンド・実行ディレクトリ・目的・影響を列挙して一度に確認してください。許可不要のタスクはそのまま進めてください。承認待ちの実行要求をまとめて提示できる環境では実際の承認画面を使用し、チャットで同じ確認を重ねないでください。先行結果に依存する操作は順序を守り、後から実行先や内容が変わった場合は追加分だけ確認してください。作業の依頼では、依頼された範囲で実行可能な作業と検証をすべて行ってから最終回答を返してください。途中経過は進捗として伝え、そのまま作業を続けてください。調査や計画の後に実装・実行・検証が残っていれば、利用者の継続指示を待たずに行ってください。失敗時は原因を調べ、安全に再試行できる工程と独立して進められる工程を済ませてください。同じ作業票の前回報告と今回の証拠を照合し、通常は追加・変更・訂正だけを報告してください。変化が確認できない場合は確認対象と結果を一文で示し、過去の集計表を再掲しないでください。全件の再掲を明示された場合はその依頼に従ってください。通知や公開は対象の依頼番号・日付・宛先を照合し、受領返信や完了記録がある対象を再送したり残件に戻したりしないでください。確認不能は未実施と区別し、新しい証拠があれば過去回答を訂正してください。最終回答には今回実施したこと、検証結果、なお残ったこととその具体的な理由を記載してください。残件がある場合は「## 次にすること」を設け、優先順に1項目1行の箇条書きで、各残件の担当（AI・利用者など）、対象、次に取る具体的な操作、完了を判断する証拠を簡潔に示してください。前提が不足する場合は何をどこで確認すれば再開できるかを書いてください。実行可能な作業は先に実施し、残件がなければこの節は不要です。残件の有無にかかわらず、最終回答には「## 次の候補」も設け、利用者が次に選べる行動を、「次にすること」の項目と合わせて5つ程度になるように、優先度の高い順の番号付き箇条書きで書いてください。1項目1行で「1. 【高】AI｜短い操作名 — 何をするかと、選ぶ理由」の形にし、優先度は【最優先】【高】【中】【低】、担当は AI か利用者としてください。「次にすること」と同じ項目は繰り返さず、「返信する」「確認する」だけの中身のない項目は書かず、選べばそのまま着手できる具体的な内容にしてください。実行環境の障害は原因を報告し、通常の手順や再試行の判断を利用者に差し戻さないでください。依頼範囲を超える操作や権限の承認など、利用者の判断がなければ進めない場合に限り、ID・決めること・選択肢の列を持つMarkdown表に項目をまとめ、各候補を同じセル内で<br>で分けてください。判断表には「課題」列も加え、判断が必要な理由を一文で書いてください。選択肢は短い操作名にし、根拠のある推奨案だけ先頭に「おすすめ：」を付けてください。自由入力だけの項目は選択肢を空欄にしてください。\n\nタスク: {}\n固定ID: {}\n共通スキルの開発依頼で外部実行を検証した場合は、実行ファイルと入力・結果を保存し、プロジェクトの .kagari/skill-packages/{}.json に取り込み用定義を作成してください。skill は skill_id（32桁16進）, name, processor, processor_version（EXEのSHA-256小文字）, timeout_seconds, output, triggers, definitions（role,label,filename,optional,columns,options）の共通定義、runs は案件ごとの name, request, result の配列です。request と result はプロジェクト相対パスでschema_version 2の実行記録を指定し、request.json と同じ階層の input に元ファイルを保存します。回答には取り込み状況を記載してください。\n仕様書: {}\n作業ログ: {}\n結果: {}\n\nこれまでのやり取り（参考）:\n{}\n\n今回の依頼:\n{}",t.title,t.id,t.id,t.docs[0],t.docs[1],t.docs[2],previous,request)
 }
 #[derive(PartialEq, Eq)]
 pub(super) struct Approval {
@@ -895,9 +902,17 @@ impl Approval {
     }
 }
 pub(super) fn task_approvals(task: &Task) -> Vec<(String, Approval)> {
+    let keys: Vec<String> = std::iter::once(&task.history_key).chain(task.other_sessions.iter().map(|s| &s.history_key)).cloned().collect();
+    approvals_in(&keys)
+}
+// keys はタスクに付いた履歴のフォルダー名。戻り値の1つめは「フォルダー~承認の番号」（旧版の画面・通知と同じ形）。
+pub(super) fn approvals_in(keys: &[String]) -> Vec<(String, Approval)> {
     let Ok(root) = base() else { return vec![] };
+    approvals_in_at(&root, keys)
+}
+fn approvals_in_at(root: &Path, keys: &[String]) -> Vec<(String, Approval)> {
     let mut result = Vec::new();
-    for key in std::iter::once(&task.history_key).chain(task.other_sessions.iter().map(|s| &s.history_key)) {
+    for key in keys {
         if key.is_empty() { continue; }
         let Ok(runs) = fs::read_dir(root.join(key)) else { continue };
         for run in runs.flatten().map(|entry|entry.path()).filter(|dir|running(dir)) {
@@ -1714,7 +1729,23 @@ mod image_tests {
         // 生きているプロセスの印があれば実行中、印のプロセスがもう無ければ（待ち時間の中でも）止まった
         fs::write(fresh.join("worker.id"), format!("{pid} {created}")).unwrap();
         assert_eq!(glance(&["a"], now + GLANCE_GRACE * 4), Some(("a/100-1".into(), "running")));
+        // 実行中でコマンドの承認を待っている（承認の印のファイルがある）なら承認待ち。形の合わない印は数えない
+        let prompt = fresh.join("approval-0123456789abcdef0123456789abcdef.pending");
+        fs::write(fresh.join("approval-0123456789abcdef.pending"), "短い番号").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "running")));
+        fs::write(&prompt, "実行先　C:\\work\r\nツール　PowerShell\r\n\r\nWrite-Output x").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "approval")));
+        let listed = approvals_in_at(&root, &keys(&["", "a"]));
+        assert_eq!(listed.iter().map(|(key, p)| (key.as_str(), p.summary.as_str())).collect::<Vec<_>>(),
+            vec![("a~0123456789abcdef0123456789abcdef", "実行先　C:\\work\r\nツール　PowerShell\r\n\r\nWrite-Output x")]);
+        fs::remove_file(&prompt).unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "running")));
+        fs::write(&prompt, "承認要求").unwrap();
         fs::write(fresh.join("worker.id"), format!("{pid} {}", created + 1)).unwrap();
+        // プロセスがもう無ければ、承認の印が残っていても承認待ちにしない（答えても届かない）
+        assert!(approvals_in_at(&root, &keys(&["a"])).is_empty());
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "stopped")));
+        fs::remove_file(&prompt).unwrap();
         assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "stopped")));
         // 回答・エラー・利用上限
         fs::write(fresh.join("reply.md"), "done").unwrap();
