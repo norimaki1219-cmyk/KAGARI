@@ -175,6 +175,7 @@ async function choose(task,saved){
  // 開いたら、いちばん新しい会話の「作業の途中経過」（結果と次にすること）まで出す。依頼 → AIのアイコン と押さなくてよい
  if(!saved&&turns.length){const v=turns.at(-1);conversation=inspectorOpen=true;runTab='progress';pickedTurn=v.key;pickedGroup=v.group}
  drawDetail();
+ if(!saved&&conversation)revealInMap(document.querySelector('#detail .conversation-record.selected'));
 }
 function reconcile(){const rows=visibleTasks();return choose(rows.find(t=>t.key===current?.key)||rows[0])}
 function setPhase(i,save=true){if(save&&(mode!=='work'||phase!==i||stateFilter>=0||runFilter||query))remember();stateFilter=-1;runFilter='';phase=i;mode='work';query='';reconcile()}
@@ -222,6 +223,18 @@ function returnToRequests(){
  const parent=document.querySelector('#detail .request-group[aria-pressed="true"]');
  if(parent){parent.focus({preventScroll:true});parent.scrollIntoView({block:'nearest',inline:'nearest'})}
 }
+// 選んだ会話（または工程）を、送らなくても見える所へ出す。会話の並びの枠と詳細のカードの両方を、要る分だけ送る。
+// 背の高い記録でも上端（番号）は隠さない。窓が低いと、最新の番号がカードの下に隠れていた（2026-12-16）。
+function revealInMap(target){
+ for(let box=target?.parentElement;box;box=box.parentElement){
+  if(/auto|scroll/.test(getComputedStyle(box).overflowY)&&box.scrollHeight>box.clientHeight){
+   const bounds=box.getBoundingClientRect(),rect=target.getBoundingClientRect();
+   if(rect.bottom>bounds.bottom)box.scrollTop+=Math.min(rect.bottom-bounds.bottom+8,rect.top-bounds.top-8);
+   else if(rect.top<bounds.top)box.scrollTop+=rect.top-bounds.top-8;
+  }
+  if(box.classList.contains('diagram'))break;
+ }
+}
 function requestMap(task,turn,phaseIndex,groups){
  const map=doc('div','request-map');
  const active=groups.get(turn?.group)||[];
@@ -234,6 +247,7 @@ function requestMap(task,turn,phaseIndex,groups){
   const lane=document.querySelector('.request-map .self');if(lane){
    // 新しい会話を上に並べるので、開いたときは先頭（最新）を見せる。
    lane.scrollTop=offset;
+   if(!inspect)revealInMap(lane.querySelector('.conversation-record.selected'));
   }
  }
  for(const [direction,i] of [['prev',(phaseIndex+3)%4],['self',phaseIndex],['next',(phaseIndex+1)%4]]){
@@ -433,13 +447,7 @@ function drawDetail(){
    const target=members[Math.floor(destination/tabs.length)];
    const b=btn(label,()=>{
     expandedTurns?.add(target.key);pickedTurn=target.key;pickedGroup=target.group;runTab=tabs[tab];inspectorOpen=true;drawDetail();
-    const lane=host.querySelector('.request-map .self');
-    const node=lane?.querySelector('.phase-node[aria-pressed=true]');
-    if(node){
-     const bounds=lane.getBoundingClientRect(),rect=node.getBoundingClientRect();
-     if(rect.bottom>bounds.bottom)lane.scrollTop+=rect.bottom-bounds.bottom+8;
-     else if(rect.top<bounds.top)lane.scrollTop+=rect.top-bounds.top-8;
-    }
+    revealInMap(host.querySelector('.request-map .self .phase-node[aria-pressed=true]'));
     const controls=host.querySelector('.step-nav');
     (controls.querySelector('[aria-label="'+label+'"]:enabled')||controls.querySelector('button:enabled'))?.focus({preventScroll:true});
    },delta<0?'back':'next');
@@ -494,7 +502,11 @@ function drawDetail(){
   onLatest:()=>{expandedTurns?.add(newest.key);pickedTurn=newest.key;pickedGroup=newest.group;conversation=true;inspectorOpen=true;runTab='progress';drawDetail()},
   onWrite:old?null:()=>{const box=host.querySelector('.composer textarea');if(box){box.scrollIntoView({block:'center'});box.focus({preventScroll:true})}},
   onChoose:old?null:async text=>await host.querySelector('.composer')?.useChoice(text)||(msg('返信を送っているところなので、候補を入れられません'),false),
-  onDone:old?null:()=>changeState(t,3),onShown:list=>requestAnimationFrame(()=>divider.fit(list)),
+  onDone:old?null:()=>changeState(t,3),onShown:list=>requestAnimationFrame(()=>{
+   divider.fit(list);
+   // 候補に合わせて関連図の側を縮めたあとも、選んだ会話の番号を見える所に残す（見えていれば動かさない）
+   revealInMap(host.querySelector('.request-map .conversation-record.selected'));
+  }),
   onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
  }});
