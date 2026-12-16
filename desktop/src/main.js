@@ -1,6 +1,6 @@
 import {modulePage} from './modules.js';
 import {toolDialog} from './tool-dialog.js';
-import {aiLabel,askFold,askFor} from './ai-view.js';
+import {aiLabel,aiTotal,askFold,askFor} from './ai-view.js';
 import {materialsFold} from './materials-view.js';
 import {projectTree,projectLabel,savedLayout,saveLayout} from './project-tree.js';
 import {paneSizer,savedWidth} from './pane-size.js';
@@ -96,7 +96,7 @@ function loadAi(force){
  return aiBusy;
 }
 function paintAi(){
- const label=aiLabel(aiState.counts),total=aiState.counts?aiState.counts.toMe+aiState.counts.proposals:0;
+ const label=aiLabel(aiState.counts),total=aiTotal(aiState.counts);
  for(const b of document.querySelectorAll('button[data-ai]')){
   const name=label?'@ai　'+label:'@ai';b.title=label?name:(b.dataset.ai||name);b.setAttribute('aria-label',name);
   let badge=b.querySelector('.ai-badge');if(!badge){badge=doc('small','ai-badge');b.append(badge)}

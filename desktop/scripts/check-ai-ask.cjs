@@ -9,7 +9,7 @@ const A='a'.repeat(32),B='b'.repeat(32),linksFile=path.join(store,'ai-links.json
 const title='見積もりを"出す"',osLabel='os（KAGARI・SHIRANUI・Slack の Bot）';
 const copy='req @Claude (ac.halt+fit th:th.take"見積もりを”出す”")',reading='Claude への依頼：タスク 見積もりを”出す”を終える。';
 writeSpace(rootDir,project,[taskRow({project,title,state:1,id:A}),taskRow({project,title:'在庫を数える',state:0,id:B})]);
-fs.writeFileSync(path.join(store,'ai-summary.json'),JSON.stringify({toMe:0,openProposals:0,toMeLatest:[],taskLinks:[]}));
+fs.writeFileSync(path.join(store,'ai-summary.json'),JSON.stringify({toMe:0,unread:0,openProposals:0,toMeLatest:[],taskLinks:[]}));
 fs.writeFileSync(path.join(store,'ai-threads.json'),JSON.stringify({places:[
  {code:'all',label:'全体',threads:0,level:'r',readers:['owner','claude_code'],readerLabels:['オーナー','Claude']},
  {code:'os',label:osLabel,threads:0,level:'rw',readers:['owner','claude_code','muse'],readerLabels:['オーナー','Claude','Muse']},

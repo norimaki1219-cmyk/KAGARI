@@ -6,7 +6,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const rootDir=path.resolve(process.argv[2]),exe=path.join(rootDir,'bin','KAGARI.exe'),port=19082;
 const store=path.join(rootDir,'local/RustAIWorkspace'),summary=path.join(store,'ai-summary.json'),opened=path.join(store,'opened-url.txt');
 const reading='オーナーへの依頼：提案を許す。';
-fs.writeFileSync(summary,JSON.stringify({since:'2026-12-04T00:00:00Z',toMe:2,openProposals:1,taskLinks:[],
+fs.writeFileSync(summary,JSON.stringify({since:'2026-12-04T00:00:00Z',toMe:2,unread:4,openProposals:1,taskLinks:[],
  toMeLatest:[{id:9,thread:57,place:'duet',n:3,by:'duet',byLabel:'Duet',text:'req @Owner (ac.open th:ja"提案")',ja:reading,createdAt:'2026-12-11T12:00:00Z'}]}));
 const threads=path.join(store,'ai-threads.json'),copy='req @Owner (ac.open th:ja"提案")';
 const shelf=JSON.stringify({places:[
@@ -32,16 +32,16 @@ async function until(expression,what){for(let i=0;i<60;i++){if(await ev(expressi
 await until("!!document.querySelector('header')",'起動');
 const click=label=>ev('document.querySelector('+JSON.stringify('[aria-label="'+label+'"]')+').click()');
 async function openedUrl(){for(let i=0;i<50;i++){if(fs.existsSync(opened)){const v=fs.readFileSync(opened,'utf8');fs.rmSync(opened);return v}await wait(100)}assert.fail('開く先が書き出されません')}
-const label='自分宛て 2件・決めていない提案 1件';
+const label='未読 4件・決めていない提案 1件';
 
 // 1. 新着がある：上の並びに数、ホームに知らせ、ツールに @ai
 await until("document.querySelector('header button[data-ai]')?.getAttribute('aria-label')==="+JSON.stringify('@ai　'+label),'上の並びの数');
-assert.equal(await text('header button[data-ai] .ai-badge'),'3');
+assert.equal(await text('header button[data-ai] .ai-badge'),'5');
 await click("ホーム");
 await until("!!document.querySelector('.ai-notice')&&!document.querySelector('.ai-notice').hidden",'ホームの知らせ');
 assert.equal(await text('.ai-notice span'),'@ai：'+label);
 assert(await ev("!!document.querySelector('.legacy-group button[data-ai]')"),'ツールに @ai がありません');
-assert.equal(await text('.legacy-group button[data-ai] .ai-badge'),'3');
+assert.equal(await text('.legacy-group button[data-ai] .ai-badge'),'5');
 
 // 2. 知らせから @ai のページへ：数・最新の読み・スレッドを開く
 await ev("document.querySelector('.ai-notice').click()");
@@ -49,11 +49,11 @@ await until("document.querySelector('.feature-page h2')?.textContent==='@ai'",'@
 assert.equal(await ev("document.querySelector('header button[data-ai]').getAttribute('aria-current')"),'page');
 assert.equal(await text('.crumbs [aria-current=page]'),'@ai');
 await until("!!document.querySelector('.ai-news .ai-note')",'最新の発言');
-assert((await text('.ai-counts')).startsWith('自分宛ての発言（直近7日） 2件　／　決めていない提案 1件'));
+assert((await text('.ai-counts')).startsWith('自分宛ての未読 4件　／　決めていない提案 1件　／　直近7日の自分宛て 2件（下は新しい3つ）'));
 // 赤い数が何の数かの説明（合計・内訳・減り方）
 const help=await texts('.ai-badge-help p');
-assert.equal(help[0],'左のメニューの赤い数（3）は、自分宛ての発言 2件 と 決めていない提案 1件 の合計です。');
-assert(help[1].includes('読んでも、届いてから7日たつまでは数に残ります'),help[1]);
+assert.equal(help[0],'左のメニューの赤い数（5）は、自分宛ての未読 4件 と 決めていない提案 1件 の合計です。');
+assert(help[1].includes('「読んだ」を押すか、その発言に返事（re:^番号）を送ると減ります')&&help[1].includes('KAGARI で読んだだけでは減りません'),help[1]);
 assert(help[2].includes('「判断待ちの提案を開く」'),help[2]);
 assert.equal(await text('.ai-news .ai-note p'),reading);
 assert((await text('.ai-news .ai-note small')).startsWith('Duet　# duet'));
@@ -171,12 +171,20 @@ await choose('');
 await until("document.querySelectorAll('.ai-read .feed-list button[data-thread]').length===2",'すべての場所に戻す');
 
 // 3. 0件になったら、数も知らせも出さない
-fs.writeFileSync(summary,JSON.stringify({toMe:0,openProposals:0,toMeLatest:[],taskLinks:[]}));
+// 3a. 直近7日の自分宛てがあっても、読んだ印が付いて未読が 0 なら赤い数は出さない（2026-12-16 から未読で数える）
+fs.writeFileSync(summary,JSON.stringify({toMe:2,unread:0,openProposals:0,toMeLatest:[],taskLinks:[]}));
+await click("新着を更新");
+await until("document.querySelector('header button[data-ai]').getAttribute('aria-label')==='@ai'",'未読 0 で数が消える');
+await until("document.querySelector('.ai-counts')?.textContent.startsWith('自分宛ての未読 0件　／　決めていない提案 0件　／　直近7日の自分宛て 2件')",'未読 0・直近7日 2件の表示');
+assert(await ev("document.querySelector('header button[data-ai] .ai-badge').hidden"));
+assert(await ev("!document.querySelector('.ai-badge-help')"),'未読 0・提案 0 なのに赤い数の説明が出ています');
+// 3b. すべて 0
+fs.writeFileSync(summary,JSON.stringify({toMe:0,unread:0,openProposals:0,toMeLatest:[],taskLinks:[]}));
 await click("新着を更新");
 await until("document.querySelector('header button[data-ai]').getAttribute('aria-label')==='@ai'",'数が消える');
+await until("document.querySelector('.ai-counts')?.textContent.startsWith('自分宛ての未読 0件　／　決めていない提案 0件　／　直近7日の自分宛て 0件')",'すべて 0 の表示');
 assert(await ev("document.querySelector('header button[data-ai] .ai-badge').hidden"));
 assert(await ev("!document.querySelector('.ai-news .ai-note')"));
-assert((await text('.ai-counts')).startsWith('自分宛ての発言（直近7日） 0件　／　決めていない提案 0件'));
 assert(await ev("!document.querySelector('.ai-badge-help')"),'0件なのに赤い数の説明が出ています');
 await click("ホーム");
 await until("!!document.querySelector('.ai-notice')",'ホーム');
@@ -187,7 +195,7 @@ fs.rmSync(summary);
 await ev("document.querySelector('header button[data-ai]').click()");
 await until("!!document.querySelector('.ai-error')",'取得できない理由');
 assert.equal(await text('.ai-error'),'合言葉がこのPCに保管されていません。ブラウザで @ai を開いてください（下は前回の結果です）');
-assert((await text('.ai-counts')).startsWith('自分宛ての発言（直近7日） 0件'));
+assert((await text('.ai-counts')).startsWith('自分宛ての未読 0件'));
 fs.writeFileSync(summary,'<html>503</html>');
 await click("新着を更新");
 await until("document.querySelector('.ai-error')?.textContent.startsWith('@ai の応答を読み取れません')",'読めない応答');

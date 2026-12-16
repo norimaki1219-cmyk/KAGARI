@@ -12,7 +12,7 @@ fs.writeFileSync(path.join(codex,'models_cache.json'),JSON.stringify({models:[
 fs.writeFileSync(path.join(codex,'config.toml'),'model = "fx-large"\n[profiles.other]\nmodel = "fx-small"\n');
 // @ai の場所（通信の代わりの応答）：Muse が読める場所と Dots が読める場所。Duet が読める場所はない
 fs.mkdirSync(store,{recursive:true});
-fs.writeFileSync(path.join(store,'ai-summary.json'),JSON.stringify({toMe:0,openProposals:0,toMeLatest:[],taskLinks:[]}));
+fs.writeFileSync(path.join(store,'ai-summary.json'),JSON.stringify({toMe:0,unread:0,openProposals:0,toMeLatest:[],taskLinks:[]}));
 fs.writeFileSync(path.join(store,'ai-threads.json'),JSON.stringify({places:[
  {code:'os',label:'os',threads:0,level:'rw',readers:['owner','claude_code','muse'],readerLabels:['オーナー','Claude','Muse']},
  {code:'design',label:'デザイン',threads:0,level:'rw',readers:['owner','dots'],readerLabels:['オーナー','Dots']}],threads:[]}));

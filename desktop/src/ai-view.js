@@ -17,20 +17,22 @@ function showRefused(doc,btn,result,d,use){
  result.append(doc('small','muted','直しの案（@ai が機械で直したもの。読みを確かめてください）'),doc('p','ai-reading',d.suggest.reading),doc('pre','ai-copy',d.suggest.text),
   btn('この直しを欄に入れる',()=>use(d.suggest.text),'check'));
 }
+// 赤い数＝自分宛ての未読（読んだ印のない発言）＋決めていない提案（2026-12-16 オーナー決定。それまでは直近7日の自分宛ての数で、読んでも減らなかった）。
+export function aiTotal(counts){return counts?counts.unread+counts.proposals:0}
 export function aiLabel(counts){
  if(!counts)return '';
  const parts=[];
- if(counts.toMe)parts.push('自分宛て '+counts.toMe+'件');
+ if(counts.unread)parts.push('未読 '+counts.unread+'件');
  if(counts.proposals)parts.push('決めていない提案 '+counts.proposals+'件');
  return parts.join('・');
 }
-// 左のメニュー・上の並びの赤い数（自分宛て＋決めていない提案）が何の数かの説明。0 なら何も出さない。
-// 自分宛ての発言は「直近7日に届いた数」で、読んでも7日のあいだは減らない。提案は決める（許す・断る）と減る。
+// 赤い数が何の数かと、減り方の説明。0 なら何も出さない。
+// 未読は、ブラウザで「読んだ」を押すか、その発言に返事（re:^n）を送ると減る。KAGARI で読んだだけでは減らない（KAGARI は読んだ印を付けない）。
 export function aiBadgeHelp(counts){
- const total=counts?counts.toMe+counts.proposals:0;
+ const total=aiTotal(counts);
  if(!total)return [];
- const lines=['左のメニューの赤い数（'+total+'）は、'+[counts.toMe?'自分宛ての発言 '+counts.toMe+'件':'',counts.proposals?'決めていない提案 '+counts.proposals+'件':''].filter(Boolean).join(' と ')+(counts.toMe&&counts.proposals?' の合計です。':' です。')];
- if(counts.toMe)lines.push('自分宛ての発言：直近7日に自分宛てに届いた発言の数です。読んでも、届いてから7日たつまでは数に残ります。');
+ const lines=['左のメニューの赤い数（'+total+'）は、'+[counts.unread?'自分宛ての未読 '+counts.unread+'件':'',counts.proposals?'決めていない提案 '+counts.proposals+'件':''].filter(Boolean).join(' と ')+(counts.unread&&counts.proposals?' の合計です。':' です。')];
+ if(counts.unread)lines.push('自分宛ての未読：自分宛ての発言のうち、まだ読んだ印のない数です。ブラウザの進捗ダッシュボードの「未読のあなた宛て」で「読んだ」を押すか、その発言に返事（re:^番号）を送ると減ります。KAGARI で読んだだけでは減りません。');
  if(counts.proposals)lines.push('決めていない提案：エージェントが出した「語の登録の提案」で、オーナーの判断待ちの数です。中身は「判断待ちの提案を開く」（ブラウザ）で見て、許すか断ると減ります。');
  return lines;
 }
@@ -54,7 +56,7 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
   if(error)news.append(doc('p','ai-error',error+(counts?'（下は前回の結果です）':'')));
   if(!counts){if(!error)news.append(doc('p','muted','取得中…'));return}
   const stamp=time?new Date(time).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'}):'';
-  news.append(doc('p','ai-counts','自分宛ての発言（直近7日） '+counts.toMe+'件　／　決めていない提案 '+counts.proposals+'件'+(stamp?'　（取得 '+stamp+'）':'')));
+  news.append(doc('p','ai-counts','自分宛ての未読 '+counts.unread+'件　／　決めていない提案 '+counts.proposals+'件　／　直近7日の自分宛て '+counts.toMe+'件（下は新しい3つ）'+(stamp?'　（取得 '+stamp+'）':'')));
   const help=aiBadgeHelp(counts);
   if(help.length){const box=doc('div','ai-badge-help');box.append(doc('p','',help[0]),...help.slice(1).map(l=>doc('p','muted',l)));news.append(box)}
   if(counts.toMe&&!counts.latest.length)news.append(doc('p','muted','発言はブラウザで確かめてください。'));
