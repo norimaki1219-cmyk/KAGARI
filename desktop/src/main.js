@@ -7,7 +7,7 @@ import {paneSizer,savedWidth} from './pane-size.js';
 import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
-import {KINDS,COUNTED,FAST,SLOW,badgeText,badgeTitle,signature} from './run-glance.js';
+import {KINDS,COUNTED,FAST,SLOW,LIVE,badgeText,badgeTitle,signature} from './run-glance.js';
 import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
 import {quick,openQuick,quickBox} from './quick-add.js';
@@ -18,6 +18,9 @@ const invoke = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
 const phases = ['計画', '実行', 'チェック', '改善'];
 const phaseId = ['Plan', 'Do', 'Check', 'Act'];
 const states = ['未着手', '作業中', '確認待ち', '完了'];
+// 依頼待ちは表示専用。編集・保存時には従来の4状態を使う。
+const progressStates = [...states, '次の作業依頼待ち'];
+const progressState = t => t.state === 0 && t.followup ? 4 : t.state;
 const tools = [
   ['home','home','ホーム','PDCA・使用状況'],['work','tasks','作業管理','タスクの登録'],
   ['plan','plan','期間計画','目標・工程・提案'],['check','check','チェック','評価・フェーズ間の関連'],
@@ -118,17 +121,17 @@ function taskRoute(t){const i=mode==='work'&&phase>=0&&matchesPhase(phase,t.name
 function projName(p){return projectLabel(p)}
 function taskName(t){return t.title.replace(/^(計画|実行|チェック|改善)\s*[｜|]\s*/,'')||t.title}
 function inView(t){
- return (stateFilter<0||t.state===stateFilter)&&(!runFilter||glances.get(t.key)?.kind===runFilter)&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement));
+ return (stateFilter<0||progressState(t)===stateFilter)&&(!runFilter||glances.get(t.key)?.kind===runFilter)&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement));
 }
 function emptyResults(host){
  const rows=space.tasks.filter(t=>!project||t.project===project);
  const count=rows.filter(inView).length;
  const scope=project?projName(project):'全プロジェクト';
- const category=[phases[phase],states[stateFilter],KINDS[runFilter]?.[1]].filter(Boolean).join('・')||'すべてのタスク';
+ const category=[phases[phase],progressStates[stateFilter],KINDS[runFilter]?.[1]].filter(Boolean).join('・')||'すべてのタスク';
  const title=!rows.length?scope+'の登録タスクは0件です':count?'「'+query+'」に一致するタスクはありません':scope+'の'+category+'は0件です';
  host.append(doc('h2','empty',title));
  if(rows.length){
-  const counts=states.map((label,i)=>[label,rows.filter(t=>t.state===i).length]).filter(([,n])=>n);
+  const counts=progressStates.map((label,i)=>[label,rows.filter(t=>progressState(t)===i).length]).filter(([,n])=>n);
   host.append(doc('p','muted',scope+'の登録タスク '+rows.length+'件（'+counts.map(([label,n])=>label+' '+n+'件').join('・')+'）'));
  }
  const actions=doc('div','empty-actions');
@@ -191,7 +194,7 @@ function followTask(target){
 function showPhase(reader,t){
  const intro=doc('section','phase-brief'),bar=doc('div','bar');
  const title=['計画の受入条件','実行状況','チェック結果','改善の根拠'][phase];
- bar.append(doc('h3','',title),doc('small','muted',states[t.state]||''));intro.append(bar);
+ bar.append(doc('h3','',title),doc('small','muted',progressStates[progressState(t)]||''));intro.append(bar);
  if(phase===0)intro.append(doc('p','prose',t.condition||'受入条件は未設定です。'));
  if(phase===1)intro.append(doc('p','',t.agent+'　·　'+(loading?'履歴を読み込み中':historyError?'履歴を確認できません':turns.length?outcome(turns.at(-1)):'依頼前')));
  if(phase>=2){
@@ -229,8 +232,8 @@ function requestMap(task,turn,phaseIndex,groups){
   expandedTurns?.add(v.key);
   pickedTurn=v.key;pickedGroup=v.group;runTab=tab;conversation=true;drawDetail();
   const lane=document.querySelector('.request-map .self');if(lane){
+   // 新しい会話を上に並べるので、開いたときは先頭（最新）を見せる。
    lane.scrollTop=offset;
-   if(!inspect)lane.scrollTop=lane.scrollHeight;
   }
  }
  for(const [direction,i] of [['prev',(phaseIndex+3)%4],['self',phaseIndex],['next',(phaseIndex+1)%4]]){
@@ -259,7 +262,8 @@ function requestMap(task,turn,phaseIndex,groups){
     const legend=doc('div','flow-legend');for(const label of ['依頼','AIの処理','成果'])legend.append(doc('span','',label));list.append(legend);
     const sessions=[...new Set(active.map(v=>v.session).filter(Boolean))];
     expandedTurns??=new Set([turn.key]);
-    active.forEach((v,index)=>{
+    // 新しい会話から並べる（古い順だと最新を見るたびに下まで送る必要があった。2026-12-16 利用者の依頼）。番号は時系列のまま。
+    active.map((v,index)=>[v,index]).reverse().forEach(([v,index])=>{
      const record=doc('div','conversation-record'+(v.key===turn.key?' selected':''));
      record.dataset.run=v.key;
      const meta=doc('small','',startTime(v.stamp)+(v.session?'　S'+(1+sessions.indexOf(v.session)):''));
@@ -325,6 +329,8 @@ function rowSummary(turn){
  return [action||'具体的な作業の記録なし',result];
 }
 const paneRatios={stack:50,side:50};
+// 境界を人が動かした向き。動かしたあとは、次にすることの候補に合わせて自動で広げない（人の決めた高さを残す）
+const paneSized={stack:false,side:false};
 function paneDivider(body,reader,layout){
  const vertical=layout==='side',bar=doc('div','pane-divider');
  bar.tabIndex=0;bar.setAttribute('role','separator');
@@ -333,18 +339,20 @@ function paneDivider(body,reader,layout){
  bar.setAttribute('aria-controls','task-diagram task-inspector');
  bar.setAttribute('aria-valuemin','10');bar.setAttribute('aria-valuemax','90');
  bar.title='ドラッグで幅・高さを調整（ダブルクリックで等分）';
- function resize(value){
+ // auto：候補に合わせて広げたとき。覚えている割合（次のタスクの初めの高さ）は変えない
+ function resize(value,auto=false){
   const percent=Math.max(10,Math.min(90,value));
-  paneRatios[layout]=percent;
+  shown=percent;if(!auto)paneRatios[layout]=percent;
   body.style.setProperty('--diagram-size',percent+'fr');
   body.style.setProperty('--reader-size',(100-percent)+'fr');
   bar.setAttribute('aria-valuenow',String(Math.round(percent)));
  }
- resize(paneRatios[layout]);
+ let shown=paneRatios[layout]; // 今の割合（自動で合わせたときは覚えている割合と違う）
+ resize(shown);
  let pointer=null,offset=0;
  bar.addEventListener('pointerdown',e=>{
   if(e.button!==0||pointer!==null)return;
-  reader.open=true;inspectorOpen=true;
+  reader.open=true;inspectorOpen=true;paneSized[layout]=true;
   const rect=bar.getBoundingClientRect();
   offset=vertical?rect.width/2:rect.height/2;
   pointer=e.pointerId;
@@ -360,11 +368,26 @@ function paneDivider(body,reader,layout){
   bar.focus({preventScroll:true});e.preventDefault();
   if(bar.hasPointerCapture(e.pointerId)===false){try{bar.setPointerCapture(e.pointerId)}catch{}}
  });
- bar.ondblclick=()=>{reader.open=true;resize(50)};
+ bar.ondblclick=()=>{reader.open=true;paneSized[layout]=true;resize(50)};
  bar.onkeydown=e=>{
   const delta=e.key===(vertical?'ArrowLeft':'ArrowUp')?-5:e.key===(vertical?'ArrowRight':'ArrowDown')?5:0;
   if(!delta&&e.key!=='Home')return;
-  e.preventDefault();reader.open=true;resize(delta?paneRatios[layout]+delta:50);
+  e.preventDefault();reader.open=true;paneSized[layout]=true;resize(delta?shown+delta:50);
+ };
+ // 次にすることの候補が詳細の欄からはみ出すとき、候補を全部見せる（2026-12-16）。
+ // 1. 上下に分けた表示：詳細の側を広げる。関連図は 25% までしか縮めない。境界を人が動かしたあとは広げない
+ // 2. それでも下が切れるとき：詳細の欄を、候補の最後の行が見えるところまでスクロールする（候補の先頭は欄の上に残す）
+ bar.fit=list=>{
+  if(!list?.isConnected||!reader.open)return;
+  const top=()=>reader.getBoundingClientRect().top+reader.clientTop;
+  if(layout==='stack'&&!paneSized.stack){
+   const pad=parseFloat(getComputedStyle(reader).paddingBottom)||0;
+   const needed=list.getBoundingClientRect().bottom-top()+reader.scrollTop+pad+6;
+   const span=body.getBoundingClientRect().height-bar.getBoundingClientRect().height;
+   if(needed>reader.clientHeight+1&&span>0)resize(Math.max(25,Math.min(paneRatios.stack,(span-needed)*100/span)),true);
+  }
+  const r=list.getBoundingClientRect(),over=r.bottom+8-(top()+reader.clientHeight);
+  if(over>0)reader.scrollTop+=Math.max(0,Math.min(over,r.top-top()-8));
  };
  return bar;
 }
@@ -375,7 +398,7 @@ function drawDetail(){
  // 名前・期限・完了条件・ピンは、見出しでその場で直す（task-edit.js）
  const t=current,head=doc('div','heading');
  const facts=editHead({t,doc,btn,invoke,taskName,old:t.key.startsWith('old-'),oldNote:oldTaskNote,redraw:drawDetail,
-  saved:async(text,what)=>{await refresh();msg(text);document.querySelector('#detail [data-edit="'+what+'"]')?.focus()},
+  saved:async(text,what)=>{await refresh();msg(text);document.querySelector('#detail [data-edit="'+what+'"]')?.focus({preventScroll:true})},
   failed:async text=>{await refresh();msg(text)}});
  head.append(facts.title);
  const actions=doc('div','actions');
@@ -391,7 +414,8 @@ function drawDetail(){
  reader.open=inspectorOpen;reader.ontoggle=()=>{if(reader.isConnected)inspectorOpen=reader.open};
  const disclosure=doc('summary','inspector-title');disclosure.append(icon('document'),doc('strong','',({request:'依頼本文',progress:'作業の途中経過',quality:'成果の確認',answer:'この依頼の結果'})[runTab]));reader.append(disclosure);
  diagram.id='task-diagram';reader.id='task-inspector';
- body.append(diagram,paneDivider(body,reader,orientation),reader);host.append(body);
+ const divider=paneDivider(body,reader,orientation);
+ body.append(diagram,divider,reader);host.append(body);
  const groups=new Map();
  for(const v of turns){if(!groups.has(v.group))groups.set(v.group,[]);groups.get(v.group).push(v)}
  const selected=turns.find(v=>v.key===pickedTurn)||groups.get(pickedGroup)?.[0]||turns.at(-1);
@@ -469,7 +493,8 @@ function drawDetail(){
   latest:!turn||turn.key===newest?.key,done:t.state===3,glance:()=>glances.get(t.key),
   onLatest:()=>{expandedTurns?.add(newest.key);pickedTurn=newest.key;pickedGroup=newest.group;conversation=true;inspectorOpen=true;runTab='progress';drawDetail()},
   onWrite:old?null:()=>{const box=host.querySelector('.composer textarea');if(box){box.scrollIntoView({block:'center'});box.focus({preventScroll:true})}},
-  onDone:old?null:()=>changeState(t,3),
+  onChoose:old?null:async text=>await host.querySelector('.composer')?.useChoice(text)||(msg('返信を送っているところなので、候補を入れられません'),false),
+  onDone:old?null:()=>changeState(t,3),onShown:list=>requestAnimationFrame(()=>divider.fit(list)),
   onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
  }});
@@ -503,7 +528,7 @@ function drawDetail(){
   const last=()=>{
    if(!newest)return {reason:loading?'履歴を読み込んでいます':historyError?'履歴を確認できません':'送った依頼がありません'};
    const g=glances.get(t.key),kind=g?.run===newest.key?g.kind:newest.failed?'error':newest.reply?'answered':'';
-   const reason=['error','limit','stopped'].includes(kind)?'':kind==='answered'?'直前の依頼には回答が届いています':kind==='running'?'AI が依頼を実行中です':'直前の依頼の様子を確かめています';
+   const reason=['error','limit','stopped'].includes(kind)?'':kind==='answered'?'直前の依頼には回答が届いています':kind==='running'?'AI が依頼を実行中です':kind==='approval'?'AI がコマンドの承認を待っています':'直前の依頼の様子を確かめています';
    return {run:newest.key,request:newest.request,reason};
   };
   const box=composer(t,invoke,async()=>{await refresh();msg('返信を受け付けました')},/^[0-9a-f]{32}$/.test(t.key)?(name,text,images)=>{askFor(t.key,taskName(t),name,text,images);drawDetail();document.querySelector('#detail .ai-ask')?.scrollIntoView({block:'center'})}:null,last);
@@ -544,12 +569,12 @@ async function homeTask(task,tab){
  remember();mode='work';stateFilter=now.state===2?2:-1;runFilter='';phase=-1;query='';choose(now,{runTab:tab});
 }
 function statusChart(tasks){
- const chart=doc('section','card status-chart');const counts=states.map((_,i)=>tasks.filter(t=>t.state===i).length);
+ const chart=doc('section','card status-chart');const counts=progressStates.map((_,i)=>tasks.filter(t=>progressState(t)===i).length);
  const bar=doc('div','bar');bar.append(doc('h3','','タスクの進捗'),doc('small','muted',tasks.length+'件'));chart.append(bar);
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 100 8');svg.setAttribute('preserveAspectRatio','none');svg.setAttribute('aria-hidden','true');
  let x=0;
  counts.forEach((count,i)=>{if(!count)return;const width=100*count/tasks.length;const segment=document.createElementNS(svg.namespaceURI,'rect');segment.setAttribute('x',x);segment.setAttribute('y',0);segment.setAttribute('width',width);segment.setAttribute('height',8);segment.setAttribute('class','state-'+i);svg.append(segment);x+=width});
- chart.append(svg);const legend=doc('ul','state-key');states.forEach((name,i)=>{const item=doc('li');item.append(doc('i','state-'+i),doc('span','',name),doc('b','',String(counts[i])));legend.append(item)});chart.append(legend,doc('small','muted','完了率　'+rate(counts[3],tasks.length)));return chart;
+ chart.append(svg);const legend=doc('ul','state-key');progressStates.forEach((name,i)=>{const item=doc('li');item.append(doc('i','state-'+i),doc('span','',name),doc('b','',String(counts[i])));legend.append(item)});chart.append(legend,doc('small','muted','完了率　'+rate(counts[3],tasks.length)));return chart;
 }
 function sharedChart(row){
  const chart=doc('section','shared-chart'),bar=doc('div','bar');
@@ -586,6 +611,9 @@ function nextWork(tasks){
   box.append(btn(label,action,'next','primary'));
  }
  const rank=(a,b)=>Number(b.pinned)-Number(a.pinned)||(a.due||'9999').localeCompare(b.due||'9999');
+ // コマンドの承認待ちは、答えるまで AI の作業が進まないので、確認待ちより先に出す（Issue #29）
+ const asking=tasks.filter(t=>glances.get(t.key)?.kind==='approval').sort(rank);
+ if(asking.length){show(asking[0],'コマンドの承認待ち','承認の内容を確認',()=>homeTask(asking[0],'progress'));return box}
  const pending=tasks.filter(t=>t.state===2).sort(rank);
  const review=pending.find(t=>reasons.get(t.key)==='回答を確認')||pending[0];
  if(review){
@@ -619,16 +647,24 @@ function overview(){
  const tasks=space.tasks.filter(t=>!project||t.project===project);
  const dashboard=doc('div','cycle-dashboard');view.append(dashboard);
  const cycle=doc('section','home-cycle');const cycleHead=doc('div','bar');cycleHead.append(doc('h3','','PDCAサイクル'),toolButton('週の計画','plan','plan'));cycle.append(cycleHead,phaseBar(tasks));dashboard.append(cycle,nextWork(tasks));view.append(usageCard({doc,btn,invoke}),toolsWidget());
- const pending=tasks.filter(t=>t.state===2);
+ // 確認待ちには、コマンドの承認待ち（状態は作業中のことが多い）も含めて先に出す。押すと、そのタスクの途中経過（承認に答える所）が開く
+ const asking=tasks.filter(t=>glances.get(t.key)?.kind==='approval'),pending=tasks.filter(t=>t.state===2&&!asking.includes(t));
  const queue=doc('section','card home-queue'),queueHead=doc('div','bar');
  const review=btn('確認待ち '+pending.length+'件を開く',()=>{remember();mode='work';stateFilter=2;runFilter='';phase=-1;query='';reconcile()},'review');
- queueHead.append(doc('h3','','確認待ち'));if(pending.length)queueHead.append(review);queue.append(queueHead);
+ const approve=btn('承認待ち '+asking.length+'件を開く',()=>{remember();mode='work';stateFilter=-1;runFilter='approval';phase=-1;query='';reconcile()},'review');
+ const waiting=asking.length+pending.length;
+ queueHead.append(doc('h3','','確認待ち'+(waiting?' '+waiting+'件':'')));if(asking.length)queueHead.append(approve);if(pending.length)queueHead.append(review);queue.append(queueHead);
+ for(const task of asking){
+  const row=btn(taskName(task),()=>homeTask(task,'progress'),null,'queue-task queue-approval');
+  row.replaceChildren(doc('small','muted',projName(task.project)),doc('strong','',taskName(task)),doc('span','reason','コマンドの承認待ち'),doc('span','go','→'));row.dataset.key=task.key;
+  queue.append(row);
+ }
  for(const task of pending){
   const row=btn(taskName(task),()=>homeTask(task,reasons.get(task.key)==='回答を確認'?'quality':'request'),null,'queue-task');
   row.replaceChildren(doc('small','muted',projName(task.project)),doc('strong','',taskName(task)),doc('span','reason',reasons.get(task.key)||'内容を確認'),doc('span','go','→'));row.dataset.key=task.key;
   queue.append(row);
  }
- if(!pending.length)queue.append(doc('p','muted','確認が必要なタスクはありません'));
+ if(!waiting)queue.append(doc('p','muted','確認が必要なタスクはありません'));
  const local=statusChart(tasks);
  const board=doc('div','home-board'),numbers=doc('div','home-numbers');board.append(queue,numbers);numbers.append(local);view.append(board);
  const panel=doc('section','card shared-kpi');panel.tabIndex=-1;const head=doc('div','bar');head.append(doc('h3','','共有進捗のKPI'),doc('span','muted',''));panel.append(head);
@@ -680,8 +716,8 @@ function taskRows(rows){
   b.onkeydown=e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();taskMenu(t,b)}};
   b.setAttribute('aria-haspopup','menu');
   b.setAttribute('aria-pressed',current?.key===t.key);b.dataset.key=t.key;
-  const state=stateFilter===2?(reasons.get(t.key)||'内容を確認'):states[t.state]||'状態不明';
-  const statusIcon=icon(['pending','working','review','done'][t.state]||'tasks');const stateMark=doc('span','task-state-icon state-'+t.state);stateMark.title=state;stateMark.append(statusIcon);b.setAttribute('aria-label',taskName(t));b.replaceChildren(stateMark,doc('span','list-name',listCaption(taskName(t))));b.title=taskName(t)+' · '+state+'（右クリックで状態・親・削除）';
+  const state=stateFilter===2?(reasons.get(t.key)||'内容を確認'):progressStates[progressState(t)]||'状態不明';
+  const statusIcon=icon(['pending','working','review','done','reply'][progressState(t)]||'tasks');const stateMark=doc('span','task-state-icon state-'+progressState(t));stateMark.title=state;stateMark.append(statusIcon);b.setAttribute('aria-label',taskName(t));b.replaceChildren(stateMark,doc('span','list-name',listCaption(taskName(t))));b.title=taskName(t)+' · '+state+'（右クリックで状態・親・削除）';
   const marks=rowMarks(t,doc);if(marks)b.append(marks);
   if(all.length)b.append(doc('small','muted','子タスク完了 '+all.filter(child=>child.state===3).length+' / '+all.length));
   const item=doc('div','task-item');row.append(b);item.append(row);group.append(item);
@@ -706,7 +742,7 @@ const oldTaskNote='番号のない旧版の形のタスクは、ここでは変�
 const stateGlyphs=['pending','working','review','done'];
 // 一覧から外れる行の次に選ぶ行（同じ並びの次の行。最後の行なら1つ前）。
 function nextRow(order,key){const i=order.indexOf(key);const k=order[i+1]??order[i-1];return space.tasks.find(v=>v.key===k)}
-function shownCategory(){return [phases[phase],states[stateFilter],KINDS[runFilter]?.[1]].filter(Boolean).join('・')}
+function shownCategory(){return [phases[phase],progressStates[stateFilter],KINDS[runFilter]?.[1]].filter(Boolean).join('・')}
 async function changeState(t,next){
  if(t.key.startsWith('old-')){msg(oldTaskNote);return}
  const before=t.state;if(next===before)return;
@@ -716,7 +752,7 @@ async function changeState(t,next){
  const gone=!inView({...t,state:next});
  if(gone&&current?.key===t.key)current=nextRow(order,t.key);
  await refresh();
- if(document.activeElement===document.body)document.querySelector('.tasklist .task.active')?.focus();
+ if(document.activeElement===document.body)document.querySelector('.tasklist .task.active')?.focus({preventScroll:true});
  notice(name+'を'+states[next]+'にしました'+(gone?'。'+(category||'表示中')+'の一覧から外れました':''),'元に戻す',async()=>{
   try{await invoke('set_task_state',{key:t.key,state:before,expected:next})}catch(e){await refresh();msg(String(e));return}
   current=t;await refresh();msg(name+'を'+states[before]+'に戻しました');
@@ -881,7 +917,13 @@ function listCaption(value){
  const inner=value.match(/今回の依頼[：:]\s*([\s\S]+)/);
  return (inner?.[1]||value).trim().split(/\r?\n/).find(Boolean)?.replace(/^[-*]\s+/,'')||'依頼';
 }
+// 一覧を隠して詳細を広げた間も、直前の絞り込みと位置を保持する。
+let listScope='',listTop=0;
 function render(){
+ const previous=app.querySelector('.tasklist');
+ if(previous)listTop=previous.scrollTop;
+ const scope=JSON.stringify([mode,project,phase,stateFilter,query]);
+ if(scope!==listScope){listScope=scope;listTop=0}
  keepLayout();
  drawnSig=viewSig();
 
@@ -918,7 +960,7 @@ function render(){
    const adder=btn('タスクを登録',()=>{if(quick.open)closeQuick();else startQuick()},'tasks','quick-open');adder.setAttribute('aria-expanded',String(quick.open));adder.title='タスクを登録（Ctrl+N）';
    bar.append(doc('h2','','タスク一覧'),doc('small','count',rows.length+'件'),adder);const runCounts=doc('div','run-counts');
    const adderBox=quick.open&&space.projects.length?quickBox({space,doc,btn,selector,projName,taskName,invoke,added:quickAdded,close:closeQuick}):'';
-   const filters=doc('details','task-filters');filters.open=!!query||stateFilter>=0;filters.append(doc('summary','','絞り込み'),btn('全タスク',()=>setPhase(-1),'tasks'),selector('状態',[['-1','すべての状態'],...states.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);runFilter='';reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,runCounts,adderBox,strip,filters,taskRows(rows));
+   const filters=doc('details','task-filters');filters.open=!!query||stateFilter>=0;filters.append(doc('summary','','絞り込み'),btn('全タスク',()=>setPhase(-1),'tasks'),selector('状態',[['-1','すべての状態'],...progressStates.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);runFilter='';reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,runCounts,adderBox,strip,filters,taskRows(rows));
    main.append(list,paneSizer({doc,pane:list,label:'タスク一覧の幅',min:180,width:listWidth,onChange:v=>{listWidth=v;keepLayout()}}))
   }
   const detail=doc('section','detail');detail.id='detail';main.append(detail);drawDetail();
@@ -944,6 +986,8 @@ function render(){
  app.append(crumbs);
  const status=doc('footer');status.id='status';status.setAttribute('role','status');app.append(status);
  paintAi();paintGlance();
+ const list=app.querySelector('.tasklist');
+ if(list&&listTop)list.scrollTop=listTop;
  if(quick.focus){const field=app.querySelector('.quick-add input');if(field){quick.focus=false;field.focus();field.setSelectionRange(field.value.length,field.value.length)}}
 }
 // ── タスクを登録する導線（すぐ足す欄。quick-add.js） ──
@@ -1022,7 +1066,7 @@ const folds=()=>[...document.querySelectorAll('#detail details,.tasklist details
 // 画面に出ている中身の印（台帳のうち一覧と見出しに出る項目と、様子）。同じなら描き直さない
 let drawnSig='';
 function viewSig(){
- return JSON.stringify([space.projects,space.tasks.map(t=>[t.key,t.title,t.state,t.parent,t.pinned,t.due,t.project,t.condition,t.agent]),space.links.length,[...glances].map(([key,g])=>[key,g.run,g.kind])]);
+ return JSON.stringify([space.projects,space.tasks.map(t=>[t.key,t.title,progressState(t),t.parent,t.pinned,t.due,t.project,t.condition,t.agent]),space.links.length,[...glances].map(([key,g])=>[key,g.run,g.kind])]);
 }
 async function softRefresh(){
  await loadSpace();
@@ -1053,7 +1097,7 @@ async function tick(){
    if(glanceDue&&!busy()){glanceDue=false;await softRefresh()}
    else{paintGlance();document.querySelector('#detail .run-panel')?.tick?.()}
   }
- }catch{}finally{ticking=false;glanceTimer=setTimeout(tick,[...glances.values()].some(g=>g.kind==='running')?FAST:SLOW)}
+ }catch{}finally{ticking=false;glanceTimer=setTimeout(tick,[...glances.values()].some(g=>LIVE.includes(g.kind))?FAST:SLOW)}
 }
 // 窓を前に出したとき（ほかのアプリから戻ったとき）は、すぐ1回読み直す
 function wake(){if(Date.now()-lastTick>1000)tick()}
@@ -1075,7 +1119,9 @@ async function start(){const result=await fetch(wasmUrl);if(!result.ok)throw Err
  await refresh();
  async function activate(){const key=await invoke('take_activation');if(!key)return;
   if(key==='guard'){openTool('guard');return}
-  const task=space.tasks.find(t=>t.key===key||t.folders?.includes(key));if(task)openRecord(task,'','request');
+  // 承認待ちの通知は「履歴のフォルダー~承認の番号」で来る。そのタスクの途中経過（承認に答える所）を開く
+  const [folder,approval]=key.split('~');
+  const task=space.tasks.find(t=>t.key===folder||t.folders?.includes(folder));if(task)openRecord(task,'',approval?'progress':'request');
  }
  await window.__TAURI__.event.listen('activate-task',activate);await activate();
  setInterval(()=>loadAi(),5*60*1000);
