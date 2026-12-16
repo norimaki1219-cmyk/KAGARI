@@ -469,6 +469,7 @@ function drawDetail(){
   latest:!turn||turn.key===newest?.key,done:t.state===3,glance:()=>glances.get(t.key),
   onLatest:()=>{expandedTurns?.add(newest.key);pickedTurn=newest.key;pickedGroup=newest.group;conversation=true;inspectorOpen=true;runTab='progress';drawDetail()},
   onWrite:old?null:()=>{const box=host.querySelector('.composer textarea');if(box){box.scrollIntoView({block:'center'});box.focus({preventScroll:true})}},
+  onChoose:old?null:async text=>await host.querySelector('.composer')?.useChoice(text)||(msg('返信を送っているところなので、候補を入れられません'),false),
   onDone:old?null:()=>changeState(t,3),
   onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);

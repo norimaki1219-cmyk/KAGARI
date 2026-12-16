@@ -19,6 +19,8 @@ pub(super) fn overview(text: &str, questions: &[super::decisions::Question], ans
     let mut outstanding = Vec::new();
     let mut in_outstanding = false;
     let mut in_next_steps = false;
+    // 「次の候補」は、残件がなくても AI が出す案。未決事項・残件には数えない。
+    let mut in_ideas = false;
     let mut section = None;
     let mut fence = None;
     let mut offset = 0;
@@ -53,11 +55,13 @@ pub(super) fn overview(text: &str, questions: &[super::decisions::Question], ans
             _ => None,
         };
         if category.is_some() || trim.starts_with('#') || matches!(heading,"利用者が決めること"|"決めること") || (trim.starts_with("**") && trim.ends_with("**")) {
+            in_ideas = heading == "次の候補";
             in_next_steps = matches!(heading,"次にすること" | "次のアクション" | "次のステップ" | "Next steps");
             in_outstanding = matches!(heading,"未決事項" | "保留事項" | "残件" | "残件と理由");
             section = category;
             continue;
         }
+        if in_ideas { continue; }
         let item = line.trim_start_matches("- ").trim_start_matches("* ").trim_start_matches("+ ");
         let group = if item.starts_with("[x]") { Some(0) }
             else if item.starts_with("[ ]") { Some(2) }
@@ -99,6 +103,7 @@ fn extract(text: &str) -> Vec<String> {
     let mut concrete = Vec::new();
     let mut next_section = false;
     let mut section = false;
+    let mut in_ideas = false;
     let mut in_code = false;
     for raw in text.lines() {
         let line = clean(raw);
@@ -128,6 +133,7 @@ fn extract(text: &str) -> Vec<String> {
             && !heading.contains(['。', '：', ':'])
         {
             section = true;
+            in_ideas = false;
             next_section = matches!(heading,"次にすること" | "次のアクション" | "次のステップ" | "Next steps" | "Next actions");
             continue;
         }
@@ -135,11 +141,13 @@ fn extract(text: &str) -> Vec<String> {
             if is_heading {
                 section = false;
                 next_section = false;
+                in_ideas = heading == "次の候補";
             }
             if line.is_empty() {
                 continue;
             }
         }
+        if in_ideas { continue; }
         if line.starts_with('[') && line.contains("](") {
             continue;
         }
@@ -317,6 +325,15 @@ mod tests {
         let reply=Reply{time:0,previous:String::new(),text:"ファイルを確認しました。\n内容は一致しています。\n- そのため、次の3つが残っています。\n  1. 記録\n  2. 更新\n  3. 共有\n\n## 別の話題".into()};
         let view=conversation(&reply);
         assert!(view.contains("1. 記録\n  2. 更新\n  3. 共有"));
+    }
+    #[test]
+    fn ideas_for_the_next_request_are_not_unfinished_work() {
+        let text="作業が終わりました。\n## 次の候補\n1. 【最優先】利用者｜成果を見る — 画面を開いて確かめてください。\n2. 【中】AI｜横展開 — ほかの画面にも広げてください。\n";
+        assert!(overview(text,&[],&[]).pending.is_empty());
+        assert!(!run(text,"").contains("横展開"));
+        let both=text.replace("## 次の候補","## 次にすること\n- AI：対象の画面を開く。\n## 次の候補");
+        assert_eq!(overview(&both,&[],&[]).pending,["AI：対象の画面を開く。"]);
+        assert!(run(&both,"").contains("対象の画面") && !run(&both,"").contains("横展開"));
     }
     #[test]
     fn explicit_next_steps_precede_residual_observations() {

@@ -177,5 +177,15 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
   const addition='修正依頼：'+note;if(!input.value.endsWith(addition)){input.value=[input.value,addition].filter(Boolean).join('\n\n');input.dispatchEvent(new Event('input'))}
   input.focus();input.scrollIntoView({block:'center'});
  };
+ // 「次にすること」の候補の文を入れる（送らない）。選び直したら、前に入れた候補の文だけを差し替える。人が書いた文は消さない。
+ form.useChoice=async text=>{
+  await ready;if(!draft||draft.token||submitting||!form.isConnected)return false;
+  const now=input.value,last=draft.choice||'';
+  const own=last&&now.endsWith(last)?now.slice(0,-last.length).trimEnd():now.trimEnd();
+  input.value=[own,text].filter(Boolean).join('\n\n');draft.choice=text;
+  input.rows=Math.max(2,Math.min(8,input.value.split('\n').length+1));input.dispatchEvent(new Event('input'));
+  input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);form.scrollIntoView({block:'nearest'});
+  return true;
+ };
  return form;
 }
