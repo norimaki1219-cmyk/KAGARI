@@ -590,7 +590,7 @@ pub(super) fn request_running(task: &Task) -> bool {
 // keys はタスクに付いた履歴のフォルダー名（選んでいるセッション＋ほかのセッション）。選び方は selected_run と同じ：
 // 実行中の回があればそれ、なければいちばん新しい回。
 // 戻り値は（回＝「フォルダー/回」, 様子, 始まった時刻, 最後の記録の時刻）。時刻は 1970 年からのミリ秒。
-// 様子：running（実行中）・stopped（回答もエラーもないのに実行のプロセスがいない）・answered（回答あり）・error・limit（利用上限）
+// 様子：running（実行中）・approval（実行中で、コマンドの承認を待っている）・stopped（回答もエラーもないのに実行のプロセスがいない）・answered（回答あり）・error・limit（利用上限）
 const GLANCE_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 pub(super) fn run_glance(keys: &[String]) -> Option<(String, &'static str, u64, u64)> {
     run_glance_at(&base().ok()?, keys, SystemTime::now())
@@ -634,7 +634,8 @@ fn run_glance_at(root: &Path, keys: &[String], now: SystemTime) -> Option<(Strin
     };
     let reply = message_path(&dir, "reply");
     let kind = if live {
-        "running"
+        // 実行中でも、コマンドの承認を待っているあいだは進まない（承認待ちとして分ける。答える口は desktop_ops::answer_approval）
+        if Approval::pending(&dir).is_some() { "approval" } else { "running" }
     } else if reply.is_file() {
         if limit_reply(&head(reply)) { "limit" } else { "answered" }
     } else if dir.join("error.txt").is_file() {
@@ -895,9 +896,17 @@ impl Approval {
     }
 }
 pub(super) fn task_approvals(task: &Task) -> Vec<(String, Approval)> {
+    let keys: Vec<String> = std::iter::once(&task.history_key).chain(task.other_sessions.iter().map(|s| &s.history_key)).cloned().collect();
+    approvals_in(&keys)
+}
+// keys はタスクに付いた履歴のフォルダー名。戻り値の1つめは「フォルダー~承認の番号」（旧版の画面・通知と同じ形）。
+pub(super) fn approvals_in(keys: &[String]) -> Vec<(String, Approval)> {
     let Ok(root) = base() else { return vec![] };
+    approvals_in_at(&root, keys)
+}
+fn approvals_in_at(root: &Path, keys: &[String]) -> Vec<(String, Approval)> {
     let mut result = Vec::new();
-    for key in std::iter::once(&task.history_key).chain(task.other_sessions.iter().map(|s| &s.history_key)) {
+    for key in keys {
         if key.is_empty() { continue; }
         let Ok(runs) = fs::read_dir(root.join(key)) else { continue };
         for run in runs.flatten().map(|entry|entry.path()).filter(|dir|running(dir)) {
@@ -1714,7 +1723,23 @@ mod image_tests {
         // 生きているプロセスの印があれば実行中、印のプロセスがもう無ければ（待ち時間の中でも）止まった
         fs::write(fresh.join("worker.id"), format!("{pid} {created}")).unwrap();
         assert_eq!(glance(&["a"], now + GLANCE_GRACE * 4), Some(("a/100-1".into(), "running")));
+        // 実行中でコマンドの承認を待っている（承認の印のファイルがある）なら承認待ち。形の合わない印は数えない
+        let prompt = fresh.join("approval-0123456789abcdef0123456789abcdef.pending");
+        fs::write(fresh.join("approval-0123456789abcdef.pending"), "短い番号").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "running")));
+        fs::write(&prompt, "実行先　C:\\work\r\nツール　PowerShell\r\n\r\nWrite-Output x").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "approval")));
+        let listed = approvals_in_at(&root, &keys(&["", "a"]));
+        assert_eq!(listed.iter().map(|(key, p)| (key.as_str(), p.summary.as_str())).collect::<Vec<_>>(),
+            vec![("a~0123456789abcdef0123456789abcdef", "実行先　C:\\work\r\nツール　PowerShell\r\n\r\nWrite-Output x")]);
+        fs::remove_file(&prompt).unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "running")));
+        fs::write(&prompt, "承認要求").unwrap();
         fs::write(fresh.join("worker.id"), format!("{pid} {}", created + 1)).unwrap();
+        // プロセスがもう無ければ、承認の印が残っていても承認待ちにしない（答えても届かない）
+        assert!(approvals_in_at(&root, &keys(&["a"])).is_empty());
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "stopped")));
+        fs::remove_file(&prompt).unwrap();
         assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "stopped")));
         // 回答・エラー・利用上限
         fs::write(fresh.join("reply.md"), "done").unwrap();
