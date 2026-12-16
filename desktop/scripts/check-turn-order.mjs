@@ -9,12 +9,15 @@ import {fileURLToPath} from 'node:url';
 // 会話履歴は新しい会話を上に並べる（2026-12-16 利用者の依頼）。番号は時系列のまま、開いたときに最新が見えること。
 async function check(){
  const key='a'.repeat(32),base=1797400000000000000n;
+ // 最新の会話には「次の候補」を付ける。候補を全部見せるために関連図の側が縮んでも（PR #64）、最新の番号が見えること。
+ const ideas='\n\n## 次の候補\n'+['高','高','中','中','低'].map((r,i)=>(i+1)+'. 【'+r+'】AI｜操作'+(i+1)+' — 候補 '+(i+1)+' の内容と理由').join('\n');
  const turns=Array.from({length:16},(_,i)=>({key:'341/'+String(i).padStart(3,'0'),group:'341/000',stamp:String(base+BigInt(i)*60000000000n)+'-'+i,
-  request:'依頼 '+(i+1),reply:'回答 '+(i+1),session:'s1',work_note:'',result_note:'',outputs:[],failed:false,agent:'Codex'}));
+  request:'依頼 '+(i+1),reply:'回答 '+(i+1)+(i===15?ideas:''),session:'s1',work_note:'',result_note:'',outputs:[],failed:false,agent:'Codex'}));
  window.__TAURI__={event:{listen:async()=>{}},core:{invoke:async name=>{
   if(name==='workspace')return {tasks:[{key,title:'計画｜会話の並び',project:'demo',state:0,named:0,linked:0,improvement:false,agent:'Codex'}],projects:['demo'],links:[]};
   if(name==='history')return turns;
   if(name==='take_activation')return '';
+  if(name==='inspect_run')return {output:'',revision:'1',plan:''};
   return [];
  }}};
  const wait=async test=>{for(let i=0;i<150;i++){if(test())return;await new Promise(r=>setTimeout(r,30))}throw Error(document.body.innerText.slice(0,160))};
@@ -23,10 +26,11 @@ async function check(){
  // タスクを選ぶと最新の会話が開く。依頼一覧に戻って依頼を選び直しても、同じく最新が上に見える。
  const opened=async()=>{
   await wait(()=>document.querySelectorAll('.conversation-record').length===16);
-  await new Promise(r=>setTimeout(r,100));
+  await new Promise(r=>setTimeout(r,400));
   return verify();
  };
  const first=await opened();
+ if(!document.querySelector('.next-choices'))throw Error('次にすることの候補が出ていません（関連図が縮む場合を確かめられない）');
  document.querySelector('[aria-label="依頼一覧に戻る"]').click();
  await wait(()=>document.querySelector('.request-group'));
  document.querySelector('.request-group').click();

@@ -502,7 +502,11 @@ function drawDetail(){
   onLatest:()=>{expandedTurns?.add(newest.key);pickedTurn=newest.key;pickedGroup=newest.group;conversation=true;inspectorOpen=true;runTab='progress';drawDetail()},
   onWrite:old?null:()=>{const box=host.querySelector('.composer textarea');if(box){box.scrollIntoView({block:'center'});box.focus({preventScroll:true})}},
   onChoose:old?null:async text=>await host.querySelector('.composer')?.useChoice(text)||(msg('返信を送っているところなので、候補を入れられません'),false),
-  onDone:old?null:()=>changeState(t,3),onShown:list=>requestAnimationFrame(()=>divider.fit(list)),
+  onDone:old?null:()=>changeState(t,3),onShown:list=>requestAnimationFrame(()=>{
+   divider.fit(list);
+   // 候補に合わせて関連図の側を縮めたあとも、選んだ会話の番号を見える所に残す（見えていれば動かさない）
+   revealInMap(host.querySelector('.request-map .conversation-record.selected'));
+  }),
   onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
  }});
