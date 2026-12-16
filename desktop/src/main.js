@@ -326,6 +326,8 @@ function rowSummary(turn){
  return [action||'具体的な作業の記録なし',result];
 }
 const paneRatios={stack:50,side:50};
+// 境界を人が動かした向き。動かしたあとは、次にすることの候補に合わせて自動で広げない（人の決めた高さを残す）
+const paneSized={stack:false,side:false};
 function paneDivider(body,reader,layout){
  const vertical=layout==='side',bar=doc('div','pane-divider');
  bar.tabIndex=0;bar.setAttribute('role','separator');
@@ -334,18 +336,20 @@ function paneDivider(body,reader,layout){
  bar.setAttribute('aria-controls','task-diagram task-inspector');
  bar.setAttribute('aria-valuemin','10');bar.setAttribute('aria-valuemax','90');
  bar.title='ドラッグで幅・高さを調整（ダブルクリックで等分）';
- function resize(value){
+ // auto：候補に合わせて広げたとき。覚えている割合（次のタスクの初めの高さ）は変えない
+ function resize(value,auto=false){
   const percent=Math.max(10,Math.min(90,value));
-  paneRatios[layout]=percent;
+  shown=percent;if(!auto)paneRatios[layout]=percent;
   body.style.setProperty('--diagram-size',percent+'fr');
   body.style.setProperty('--reader-size',(100-percent)+'fr');
   bar.setAttribute('aria-valuenow',String(Math.round(percent)));
  }
- resize(paneRatios[layout]);
+ let shown=paneRatios[layout]; // 今の割合（自動で合わせたときは覚えている割合と違う）
+ resize(shown);
  let pointer=null,offset=0;
  bar.addEventListener('pointerdown',e=>{
   if(e.button!==0||pointer!==null)return;
-  reader.open=true;inspectorOpen=true;
+  reader.open=true;inspectorOpen=true;paneSized[layout]=true;
   const rect=bar.getBoundingClientRect();
   offset=vertical?rect.width/2:rect.height/2;
   pointer=e.pointerId;
@@ -361,11 +365,26 @@ function paneDivider(body,reader,layout){
   bar.focus({preventScroll:true});e.preventDefault();
   if(bar.hasPointerCapture(e.pointerId)===false){try{bar.setPointerCapture(e.pointerId)}catch{}}
  });
- bar.ondblclick=()=>{reader.open=true;resize(50)};
+ bar.ondblclick=()=>{reader.open=true;paneSized[layout]=true;resize(50)};
  bar.onkeydown=e=>{
   const delta=e.key===(vertical?'ArrowLeft':'ArrowUp')?-5:e.key===(vertical?'ArrowRight':'ArrowDown')?5:0;
   if(!delta&&e.key!=='Home')return;
-  e.preventDefault();reader.open=true;resize(delta?paneRatios[layout]+delta:50);
+  e.preventDefault();reader.open=true;paneSized[layout]=true;resize(delta?shown+delta:50);
+ };
+ // 次にすることの候補が詳細の欄からはみ出すとき、候補を全部見せる（2026-12-16）。
+ // 1. 上下に分けた表示：詳細の側を広げる。関連図は 25% までしか縮めない。境界を人が動かしたあとは広げない
+ // 2. それでも下が切れるとき：詳細の欄を、候補の最後の行が見えるところまでスクロールする（候補の先頭は欄の上に残す）
+ bar.fit=list=>{
+  if(!list?.isConnected||!reader.open)return;
+  const top=()=>reader.getBoundingClientRect().top+reader.clientTop;
+  if(layout==='stack'&&!paneSized.stack){
+   const pad=parseFloat(getComputedStyle(reader).paddingBottom)||0;
+   const needed=list.getBoundingClientRect().bottom-top()+reader.scrollTop+pad+6;
+   const span=body.getBoundingClientRect().height-bar.getBoundingClientRect().height;
+   if(needed>reader.clientHeight+1&&span>0)resize(Math.max(25,Math.min(paneRatios.stack,(span-needed)*100/span)),true);
+  }
+  const r=list.getBoundingClientRect(),over=r.bottom+8-(top()+reader.clientHeight);
+  if(over>0)reader.scrollTop+=Math.max(0,Math.min(over,r.top-top()-8));
  };
  return bar;
 }
@@ -392,7 +411,8 @@ function drawDetail(){
  reader.open=inspectorOpen;reader.ontoggle=()=>{if(reader.isConnected)inspectorOpen=reader.open};
  const disclosure=doc('summary','inspector-title');disclosure.append(icon('document'),doc('strong','',({request:'依頼本文',progress:'作業の途中経過',quality:'成果の確認',answer:'この依頼の結果'})[runTab]));reader.append(disclosure);
  diagram.id='task-diagram';reader.id='task-inspector';
- body.append(diagram,paneDivider(body,reader,orientation),reader);host.append(body);
+ const divider=paneDivider(body,reader,orientation);
+ body.append(diagram,divider,reader);host.append(body);
  const groups=new Map();
  for(const v of turns){if(!groups.has(v.group))groups.set(v.group,[]);groups.get(v.group).push(v)}
  const selected=turns.find(v=>v.key===pickedTurn)||groups.get(pickedGroup)?.[0]||turns.at(-1);
@@ -471,7 +491,7 @@ function drawDetail(){
   onLatest:()=>{expandedTurns?.add(newest.key);pickedTurn=newest.key;pickedGroup=newest.group;conversation=true;inspectorOpen=true;runTab='progress';drawDetail()},
   onWrite:old?null:()=>{const box=host.querySelector('.composer textarea');if(box){box.scrollIntoView({block:'center'});box.focus({preventScroll:true})}},
   onChoose:old?null:async text=>await host.querySelector('.composer')?.useChoice(text)||(msg('返信を送っているところなので、候補を入れられません'),false),
-  onDone:old?null:()=>changeState(t,3),
+  onDone:old?null:()=>changeState(t,3),onShown:list=>requestAnimationFrame(()=>divider.fit(list)),
   onReply:note=>{
    runTab='request';drawDetail();const box=host.querySelector('.composer');if(box)box.appendReviewNote(note);
  }});

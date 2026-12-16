@@ -42,7 +42,8 @@ function approvalBox({task,invoke,doc,btn}){
 
 // latest：見ている会話がいちばん新しいか。onLatest・onWrite・onDone は「次にすること」のボタン（無ければ出さない）。
 // onChoose：選んだ候補の文を返信の欄に入れる（入れられたら true。無ければ返信の候補は出さない）
-export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply,latest=true,done=false,onLatest,onWrite,onChoose,onDone,glance}){
+// onShown：候補の一覧を出したあとに呼ぶ（一覧を渡す。詳細の欄の高さとスクロールを合わせる。自動の読み直しでは呼ばない）
+export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply,latest=true,done=false,onLatest,onWrite,onChoose,onDone,onShown,glance}){
  const panel=doc('section','run-panel');
  panel.dataset.view=tab;
  const bar=doc('div','bar'),content=doc('div','run-content');
@@ -120,9 +121,11 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
       pick.setAttribute('aria-current','true');
      },null,'next-choice',true);
      const who=CHOICE[c.who];
-     pick.title=c.detail||c.title;pick.setAttribute('aria-description','優先度 '+c.rank+'。'+who+'。'+(c.detail||''));
-     const body=doc('span','choice-body');body.append(doc('strong','',c.title),doc('small','',who));
+     pick.title=c.title+(c.detail?'\n'+c.detail:'');pick.setAttribute('aria-description','優先度 '+c.rank+'。'+who+'。'+(c.detail||''));
+     // 1行に並べる：題・説明（欄の幅で切る）・担当。全文はツールチップで読む
+     const body=doc('span','choice-body');body.append(doc('strong','',c.title));
      if(c.detail)body.append(doc('span','choice-detail',c.detail));
+     body.append(doc('small','',who));
      const rank=doc('span','choice-rank',c.rank);rank.dataset.rank=c.rank;
      pick.append(rank,body);
      const row=doc('li');row.append(pick);list.append(row);
@@ -137,6 +140,7 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    else{if(interrupted||stopped)add('write','自分で返信を書く',onWrite,'reply');if(!interrupted)add('refresh','経過を読み直す',load,'retry')}
    if(steps.childElementCount)next.append(steps);
    content.append(next);
+   if(choices.length&&quiet!==true)onShown?.(next.querySelector('.next-choices'));
    if(reply.trim()&&!interrupted){
     const full=doc('details','full-reply');full.append(doc('summary','','回答全文'),markdown(reply,task.key,run,invoke));content.append(full);
    }
