@@ -1,6 +1,6 @@
 import {markdown} from './markdown.js';
 import {nextStep,sentences} from './next-step.js';
-import {KINDS,DETAIL,elapsed,clock,latestLine} from './run-glance.js';
+import {KINDS,DETAIL,elapsed,clock,latestLine,quietFor} from './run-glance.js';
 
 // latest：見ている会話がいちばん新しいか。onLatest・onWrite・onDone は「次にすること」のボタン（無ければ出さない）
 export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply,latest=true,done=false,onLatest,onWrite,onDone,glance}){
@@ -22,7 +22,13 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
  const limitText=/^(?:you.ve hit your .*limit|usage limit reached|rate limit exceeded)/i;
  // いちばん新しい依頼の様子のうち、この会話の回のもの
  const mine=()=>{const g=glance?.();return g&&g.run===run?g:null};
- const liveLine=g=>'開始 '+clock(g.started)+'（'+elapsed(g.started,Date.now())+'）　最後の記録 '+clock(g.last);
+ const liveLine=g=>{const now=Date.now(),quiet=quietFor(g,now);return '開始 '+clock(g.started)+'（'+elapsed(g.started,now)+'）　最後の記録 '+clock(g.last)+(quiet?'（'+quiet+'前）':'')};
+ // 実行中のまま長く新しい記録がないとき：時間の数字だけでは「順調に動いている」と読めてしまうので、案内を添える
+ function paintQuiet(hint,g){
+  const quiet=quietFor(g,Date.now());hint.hidden=!quiet;
+  const text=quiet?'最後の記録から '+quiet+'、新しい記録がありません。AI のプロセスは動いていますが、長いコマンドや時刻を待つ処理の中にいることがあります。何を待っているかは、下の最新の状況（重ねると全文）と技術ログで確かめられます。':'';
+  if(hint.textContent!==text)hint.textContent=text;
+ }
  // 「最新の状況」の1行を、今の記録に合わせる。書き込みの途中で読めなかったとき（時刻の付いた記録が空）は、前の行を残す
  function paintLatest(row,data){
   const v=latestLine(data.latest,data.operations);if(row.dataset.timed&&!v.timed)return;
@@ -57,7 +63,8 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    report.append(doc('h3','',heading));
    const arrived=stale?sentences(data.output)[0]||'回答が届きました。':turn.reply||turn.failed?summary[1]:g?DETAIL[g.kind]+'。':summary[1];
    const conclusion=received||interrupted?arrived:live?liveLine(g):stopped?DETAIL.stopped+'。最後の記録 '+clock(g.last):'この実行の回答はまだ届いていません。';
-   const line=doc('p','brief-conclusion',conclusion);report.append(line);if(live){shown.now=doc('p','run-latest');paintLatest(shown.now,data);report.append(shown.now)}
+   const line=doc('p','brief-conclusion',conclusion);report.append(line);
+   if(live){shown.quiet=doc('p','brief-hint run-quiet');paintQuiet(shown.quiet,g);shown.now=doc('p','run-latest');paintLatest(shown.now,data);report.append(shown.quiet,shown.now)}
    if(shown)shown.line=line;
    // モデルが使えないと断られたとき：次にできることを添える（CLI が古いと、新しいモデルが使えないことがある）
    if(interrupted&&/model\b.{0,120}(is not supported|does not exist|not found|not available)/i.test(reply))
@@ -152,6 +159,7 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
   if(!panel.isConnected||!shown)return;
   if(data.revision){await load(true);return}
   if(shown.line){const text=liveLine(g);if(shown.line.textContent!==text)shown.line.textContent=text}
+  if(shown.quiet)paintQuiet(shown.quiet,g);
   if(shown.now)paintLatest(shown.now,data);
   const log=data.log.trim()||data.stage.trim();
   if(shown.pre&&log&&shown.pre.textContent!==log){const pre=shown.pre,stick=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-4;pre.textContent=log;if(stick)pre.scrollTop=pre.scrollHeight}
