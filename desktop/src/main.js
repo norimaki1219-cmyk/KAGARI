@@ -375,7 +375,7 @@ function drawDetail(){
  // 名前・期限・完了条件・ピンは、見出しでその場で直す（task-edit.js）
  const t=current,head=doc('div','heading');
  const facts=editHead({t,doc,btn,invoke,taskName,old:t.key.startsWith('old-'),oldNote:oldTaskNote,redraw:drawDetail,
-  saved:async(text,what)=>{await refresh();msg(text);document.querySelector('#detail [data-edit="'+what+'"]')?.focus()},
+  saved:async(text,what)=>{await refresh();msg(text);document.querySelector('#detail [data-edit="'+what+'"]')?.focus({preventScroll:true})},
   failed:async text=>{await refresh();msg(text)}});
  head.append(facts.title);
  const actions=doc('div','actions');
@@ -716,7 +716,7 @@ async function changeState(t,next){
  const gone=!inView({...t,state:next});
  if(gone&&current?.key===t.key)current=nextRow(order,t.key);
  await refresh();
- if(document.activeElement===document.body)document.querySelector('.tasklist .task.active')?.focus();
+ if(document.activeElement===document.body)document.querySelector('.tasklist .task.active')?.focus({preventScroll:true});
  notice(name+'を'+states[next]+'にしました'+(gone?'。'+(category||'表示中')+'の一覧から外れました':''),'元に戻す',async()=>{
   try{await invoke('set_task_state',{key:t.key,state:before,expected:next})}catch(e){await refresh();msg(String(e));return}
   current=t;await refresh();msg(name+'を'+states[before]+'に戻しました');
@@ -881,7 +881,13 @@ function listCaption(value){
  const inner=value.match(/今回の依頼[：:]\s*([\s\S]+)/);
  return (inner?.[1]||value).trim().split(/\r?\n/).find(Boolean)?.replace(/^[-*]\s+/,'')||'依頼';
 }
+// 一覧を隠して詳細を広げた間も、直前の絞り込みと位置を保持する。
+let listScope='',listTop=0;
 function render(){
+ const previous=app.querySelector('.tasklist');
+ if(previous)listTop=previous.scrollTop;
+ const scope=JSON.stringify([mode,project,phase,stateFilter,query]);
+ if(scope!==listScope){listScope=scope;listTop=0}
  keepLayout();
  drawnSig=viewSig();
 
@@ -944,6 +950,8 @@ function render(){
  app.append(crumbs);
  const status=doc('footer');status.id='status';status.setAttribute('role','status');app.append(status);
  paintAi();paintGlance();
+ const list=app.querySelector('.tasklist');
+ if(list&&listTop)list.scrollTop=listTop;
  if(quick.focus){const field=app.querySelector('.quick-add input');if(field){quick.focus=false;field.focus();field.setSelectionRange(field.value.length,field.value.length)}}
 }
 // ── タスクを登録する導線（すぐ足す欄。quick-add.js） ──
