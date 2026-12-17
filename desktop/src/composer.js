@@ -187,5 +187,7 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
   input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);form.scrollIntoView({block:'nearest'});
   return true;
  };
+ // 「次にすること」の中身の欄の「送る」ボタンから：「送信」を押したのと同じ（いま選んでいる AI・モデル・エフォートで送る。@ai の相手なら依頼の欄を開く）
+ form.send=async()=>{await ready;if(!draft||send.disabled||!form.isConnected)return false;await submit();return true};
  return form;
 }

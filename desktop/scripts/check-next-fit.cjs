@@ -47,6 +47,13 @@ const rows=await ev("[...document.querySelectorAll('.next-choices li')].map(li=>
 assert(rows.every(h=>h<=36),'候補の行が高すぎる '+JSON.stringify(rows));
 assert(await ev("[...document.querySelectorAll('.next-choice')].every(b=>b.title.includes('\\n'))"),'候補の説明の全文はツールチップで読める');
 assert.equal(await ev("new Set([...document.querySelectorAll('.next-choices li')].map(li=>Math.round(li.querySelector('strong').getBoundingClientRect().top))).size"),5,'題は行ごとに1行');
+// 候補の中身の欄（2026-12-17）：広い欄では候補の右に並べ、押す前からいちばん上の候補の説明の全文と「送る」ボタンが見える
+const cardBox=()=>ev(`(()=>{const c=document.querySelector('.choice-card'),l=document.querySelector('.next-choices'),r=document.querySelector('#task-inspector');if(!c)return null;const a=c.getBoundingClientRect(),b=l.getBoundingClientRect(),v=r.getBoundingClientRect();
+ return {beside:a.left>=b.right-1,inside:a.top>=v.top-.5&&a.bottom<=v.top+r.clientTop+r.clientHeight+.5,title:c.querySelector('h4').textContent,detail:c.querySelector('.card-detail')?.textContent||'',send:c.querySelector('.card-actions button')?.getAttribute('aria-label')}})()`);
+if(process.env.KAGARI_SHOT){const {data}=await cdp('Page.captureScreenshot',{format:'png'});require('node:fs').writeFileSync(path.join(process.env.KAGARI_SHOT,'next-1280x800.png'),Buffer.from(data,'base64'))}
+const wide=await cardBox();
+assert.deepEqual(wide,{beside:true,inside:true,title:'新しい版で見え方を確かめる',detail:'再起動して、上下に分けた表示で候補が5つとも見えるかを見ます。いちばん確かな確認です。',send:'済んだので AI に知らせる'},'1280×800：候補の中身の欄');
+assert(await ev("document.querySelector('.full-reply').open"),'回答全文は初めから開く');
 
 // 2. 窓 1280×640：低い窓でも5つとも見える（関連図を縮める。25% まで）
 await size(1280,640);await open(E);await open(C);await choices('1280×640');
@@ -71,6 +78,12 @@ await size(1280,800);await click('左右分割');await wait(300);await open(E);a
 const side=await allShown('左右分割');
 const cut=await ev("[...document.querySelectorAll('.next-choices strong')].filter(s=>s.scrollWidth>s.clientWidth+1||s.getBoundingClientRect().width<40).map(s=>s.textContent)");
 assert.deepEqual(cut,[],'狭い欄でも題は切らずに見せる');
+// 狭い欄では、候補の中身の欄は候補の下に出る
+assert.equal((await cardBox()).beside,false,'狭い欄では候補の中身は候補の下');
+if(process.env.KAGARI_SHOT){const {data}=await cdp('Page.captureScreenshot',{format:'png'});require('node:fs').writeFileSync(path.join(process.env.KAGARI_SHOT,'next-side.png'),Buffer.from(data,'base64'))}
+// 回答全文を閉じたら、ほかのタスクを開いて戻っても閉じたまま
+await ev("document.querySelector('.full-reply').open=false");await wait(200);await open(E);await open(C);await choices('閉じたあと');
+assert.equal(await ev("document.querySelector('.full-reply').open"),false,'閉じた回答全文は閉じたまま');
 console.log('次にすることの候補の見え方：PASS',JSON.stringify({big:Math.round(big.diagram)+'/'+Math.round(big.reader),small:Math.round(small.diagram)+'/'+Math.round(small.reader),side:Math.round(side.reader),rows}));
 }finally{k.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
