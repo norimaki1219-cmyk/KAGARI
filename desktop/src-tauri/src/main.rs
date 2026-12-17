@@ -725,6 +725,21 @@ fn main() {
     }
     tools_view::put_activation(args.iter().filter_map(|v|v.to_str()).collect());
     use tauri::Manager;
+    // Keep an isolated UI test from activating the user's running instance.
+    // Only opt in for a synthetic workspace and a separate WebView profile.
+    let mut context = tauri::generate_context!();
+    let isolated = ["KAGARI_OPEN_FIXTURE", "KAGARI_AI_FIXTURE", "KAGARI_REPLY_FIXTURE"]
+        .iter().all(|key| std::env::var(*key).as_deref() == Ok("1"))
+        && std::env::var_os("LOCALAPPDATA").is_some_and(|dir| {
+            let local = PathBuf::from(dir);
+            local.is_absolute() && local.ends_with("local")
+                && local.join("RustAIWorkspace/.isolated-ui-test").is_file()
+        })
+        && std::env::var_os("WEBVIEW2_USER_DATA_FOLDER")
+            .is_some_and(|dir| Path::new(&dir).is_absolute());
+    if isolated {
+        context.config_mut().identifier.push_str(".fixture");
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
             tools_view::put_activation(argv.iter().skip(1).map(String::as_str).collect());
@@ -757,7 +772,7 @@ fn main() {
             document_map::document_map,tools_view::save_period,tools_view::task_files,tools_view::start_shell,tools_view::project_graph,tools_view::project_document,tools_view::save_graph,
             attachment
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("KAGARI startup");
 }
 

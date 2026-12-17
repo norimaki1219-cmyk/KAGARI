@@ -1,4 +1,6 @@
 use super::*;
+#[path = "write_scope.rs"]
+mod write_scope;
 use std::time::{SystemTime, UNIX_EPOCH};
 pub(super) const DEFAULT: &str = "CLIの既定";
 #[cfg(test)]
@@ -1228,6 +1230,8 @@ impl Ask {
         {
             return Err("モデル名を確認してください".into());
         }
+        // Check only the new request, before allocating history or changing the task.
+        write_scope::check(draft, a, &app.projects, request)?;
         let cli = client::find(a)?;
         let root = base()?;
         let folder = match &self.folder {
