@@ -283,6 +283,8 @@ const MIGRATED_PROJECTS: &[(&str, &str, &str)] = &[
     // 2026-11-26: line_model joined the kasane group, slack_bot the os group (D:\.company\CLAUDE.md).
     ("line_model", r"kasane\line_model", "package.json"),
     ("slack_bot", r"os\slack_bot", "package.json"),
+    // 2026-12-17: the @ai resident split out of slack_bot into os\ai_bot (#76).
+    ("ai_bot", r"os\ai_bot", "package.json"),
 ];
 // Parent folders that only group the projects above; they are not projects themselves.
 const PROJECT_GROUPS: &[&str] = &["kasane", "os"];
