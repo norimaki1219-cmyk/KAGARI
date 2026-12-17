@@ -351,7 +351,7 @@ pub fn move_task(child:&str,parent:Option<&str>,expected:&str)->Result<()>{
         let previous=app.tasks[index].parent.map(|id|id.to_string()).unwrap_or_default();
         if expected!=previous{return Err("親が変更されています。一覧を更新してください".into())}
         let target=parent.map(find).transpose()?;
-        app.set_parent(index,target)?;
+        app.move_to_parent(index,target)?;
         app.save()
     })
 }

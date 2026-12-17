@@ -825,7 +825,7 @@ function chooseParent(task){
  const byKey=new Map(space.tasks.map(t=>[t.key,t])),excluded=new Set([task.key]),descendants=new Map();
  for(const t of space.tasks){if(!descendants.has(t.parent))descendants.set(t.parent,[]);descendants.get(t.parent).push(t.key)}
  const queue=[task.key];for(const id of queue)for(const child of descendants.get(id)||[])if(!excluded.has(child)){excluded.add(child);queue.push(child)}
- const candidates=space.tasks.filter(t=>t.project.toLowerCase()===task.project.toLowerCase()&&!excluded.has(t.key));
+ const candidates=space.tasks.filter(t=>t.state!==3&&t.project.toLowerCase()===task.project.toLowerCase()&&!excluded.has(t.key));
  const path=t=>{const names=[],seen=new Set();while(t&&!seen.has(t.key)){seen.add(t.key);names.unshift(taskName(t));t=byKey.get(t.parent)}return names.join(' › ')};
  const search=doc('input'),list=doc('select');search.type='search';search.placeholder='親タスクを検索';search.setAttribute('aria-label',search.placeholder);list.size=8;list.setAttribute('aria-label','移動先');
  const save=btn('変更する',async()=>{
@@ -834,7 +834,13 @@ function chooseParent(task){
   catch(e){status.textContent=String(e);save.disabled=false}
  },null,'primary');
  const status=doc('p','muted');
- function filter(){const q=search.value.trim().toLowerCase(),prior=list.value;list.replaceChildren(new Option('最上位（親なし）',''));for(const t of candidates){const label=path(t);if(label.toLowerCase().includes(q))list.add(new Option(label,t.key))}list.value=prior;save.disabled=list.selectedIndex<0||list.value===task.parent}
+ function filter(){
+  const q=search.value.trim().toLowerCase(),prior=list.selectedIndex<0?null:list.value;
+  list.replaceChildren(new Option('最上位（親なし）',''));
+  for(const t of candidates){const label=path(t);if(label.toLowerCase().includes(q))list.add(new Option(label,t.key))}
+  if(prior===null)list.selectedIndex=-1;else list.value=prior;
+  save.disabled=list.selectedIndex<0||list.value===task.parent;
+ }
  search.oninput=filter;list.onchange=()=>{save.disabled=list.selectedIndex<0||list.value===task.parent};
  filter();list.value=task.parent;save.disabled=true;
  const actions=doc('div','actions');actions.append(btn('キャンセル',()=>dialog.close()),save);

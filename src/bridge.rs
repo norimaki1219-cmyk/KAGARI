@@ -442,11 +442,11 @@ fn workspace_action(h:H,id:i32,index:i32,input:Ptr,phase:i32,keys:&std::collecti
  720 => { editor::open_with_parent(h,&mut a,true,false,Some(index as usize))?; },
  721 => {
     let parent=if text=="root"{None}else{Some(text.parse::<usize>().map_err(|_|"親タスクが不正です")?)};
-    let mut next=a.clone();next.set_parent(index as usize,parent)?;next.save()?;*a=next;
+    let mut next=a.clone();next.move_to_parent(index as usize,parent)?;next.save()?;*a=next;
  },
  722 => {
     let mut out=String::from("<parents>");
-    for (p,t) in a.tasks.iter().enumerate().filter(|(p,_)|a.can_parent(index as usize,*p)){
+    for (p,t) in a.tasks.iter().enumerate().filter(|(p,_)|a.check_move_target(*p).is_ok() && a.can_parent(index as usize,*p)){
         let _=write!(out,"<parent id=\"{p}\">{}</parent>",xml(&t.title));
     }
     out.push_str("</parents>");return Ok(out);
@@ -455,6 +455,13 @@ fn workspace_action(h:H,id:i32,index:i32,input:Ptr,phase:i32,keys:&std::collecti
     let mut next=a.clone();
     if id==741 {
         let undo=bulk_edit::apply(&mut next,&text)?;
+        for (i,old) in &undo {
+            if next.tasks[*i].parent!=old.parent {
+                if let Some(p)=next.tasks[*i].parent.and_then(|id|next.task_row(id)){
+                    next.check_move_target(p)?;
+                }
+            }
+        }
         next.save()?;
         next.bulk_undo=Some((next.project,undo));
     } else {
@@ -472,7 +479,7 @@ fn workspace_action(h:H,id:i32,index:i32,input:Ptr,phase:i32,keys:&std::collecti
  743 => {
     let ids=bulk_edit::selection(&a,&text)?;
     let mut out=String::from("<parents>");
-    for (p,t) in a.tasks.iter().enumerate().filter(|(p,_)|ids.iter().all(|&i|a.can_parent(i,*p))){
+    for (p,t) in a.tasks.iter().enumerate().filter(|(p,_)|a.check_move_target(*p).is_ok() && ids.iter().all(|&i|a.can_parent(i,*p))){
         let _=write!(out,"<parent id=\"{p}\">{}</parent>",xml(&t.title));
     }
     out.push_str("</parents>");return Ok(out);
