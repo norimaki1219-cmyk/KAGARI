@@ -72,7 +72,7 @@ assert.deepEqual(await counts(),[['実行中 1件','false'],['止まった 1件'
 await ev("document.querySelector('.task[data-key="+q(B)+"]').click()");
 await until("document.querySelector('.execution-brief h3')?.textContent==='■ 止まった'",'止まった回の途中経過');
 assert.equal(await text('.next-lead'),'回答を受け取る前に、AI の実行が止まりました。次にすることを選んでください（上ほど優先）。');
-assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-choices button'),b=>b.getAttribute('aria-label'))"),['同じ依頼をもう一度送る','別の AI・モデルで続きを頼む','作業を小さく分けて頼む','止まった理由と直し方を説明してもらう','経過を読み直す']);
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-choice'),b=>b.getAttribute('aria-label'))"),['同じ依頼をもう一度送る','別の AI・モデルで続きを頼む','作業を小さく分けて頼む','止まった理由と直し方を説明してもらう','経過を読み直す']);
 assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step .actions button'),b=>b.getAttribute('aria-label'))"),['自分で返信を書く']);
 await ev("document.querySelector('.task[data-key="+q(A)+"]').click()");
 await until("document.querySelector('.execution-brief h3')?.textContent==='▶ 実行中'",'実行中の回の途中経過');

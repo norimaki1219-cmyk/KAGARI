@@ -265,17 +265,18 @@ body.pane-sizing{cursor:col-resize;user-select:none}
 /* 狭い欄（左右分割など）：題を折り返して全部見せ、説明は隠す（全文はツールチップ）。担当は題の下 */
 .next-choices{container-type:inline-size}@container (max-width:460px){.choice-body{flex-wrap:wrap;gap:0 10px}.choice-body strong{flex:1 1 100%;white-space:normal;overflow-wrap:anywhere}.choice-detail{display:none}.choice-body small{margin-left:0}}
 .next-step .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-/* 候補の中身（2026-12-17）：説明の全文・押すと何が起きるか・送る文と「送る」ボタン。広い欄では候補の右、狭い欄では候補の下 */
-.next-step{container-type:inline-size;container-name:next}.next-body{display:grid;gap:10px;margin-bottom:8px}.next-body .next-choices{margin:0}
-/* 2列のとき、候補の行は1行に詰める（題は「…」で切り、担当と説明は中身の欄で見せる）。詳細の欄が低い（1280×800 の上下分割で 336px）ので、行を折り返さない */
-@container next (min-width:540px){.next-body{grid-template-columns:minmax(0,1fr) minmax(240px,1fr);align-items:start}
- .next-body .choice-body{flex-wrap:nowrap}.next-body .choice-body strong{flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.next-body .choice-body small,.next-body .choice-detail{display:none}}
-.choice-card{min-width:0;padding:10px 12px;border:1px solid #c9d6e8;border-left:4px solid var(--blue);border-radius:5px;background:#f7faff}
-.choice-card .card-label{margin:0;font-size:12px;color:#4a5f7a}.choice-card h4{margin:2px 0 4px;font-size:15px;overflow-wrap:anywhere}
-.choice-card .card-detail{margin:0 0 4px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}.choice-card .card-who{margin:0;font-size:12px;color:#40536b}
-.choice-card .card-text-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0 2px;font-size:12px;color:#4a5f7a}
-.choice-card .card-edit{min-height:0;padding:1px 8px;font-size:12px;line-height:20px}.choice-card .card-edit svg{width:13px;height:13px}.choice-card .card-text{margin:0;max-height:4.5em;overflow:auto;padding:4px 8px;border:1px solid #d5dfec;border-radius:4px;background:#fff;font-family:inherit;font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
-.choice-card .card-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+/* 候補の中身（2026-12-17）：左右に分けず、見せている候補の行のすぐ下に開く（ほかの行の下には出さない）。説明の全文・押すと何が起きるか・送る文と「送る」ボタン */
+.next-body{margin-bottom:8px}.next-body .next-choices{margin:0}
+.choice-card{min-width:0;margin:4px 0 6px 18px;padding:8px 12px;border:1px solid #c9d6e8;border-left:4px solid var(--blue);border-radius:5px;background:#f7faff}
+/* 開いている行：題は折り返して全部見せ、行の中の説明は中身の欄に任せる */
+.next-choices li.open .choice-body strong{white-space:normal;overflow-wrap:anywhere}.next-choices li.open .choice-detail{display:none}
+.choice-card .card-detail{margin:0 0 4px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+/* 送る文は2行まで（続きはスクロール。全文は返信の欄にも入る） */
+.choice-card .card-text{margin:0;max-height:3em;overflow:auto;padding:2px 8px;border:1px solid #d5dfec;border-radius:4px;background:#fff;font-family:inherit;font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.choice-card .card-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:6px}.choice-card .card-who{flex:1 1 200px;margin:0;font-size:12px;color:#40536b}
+.choice-card .card-actions button{min-height:0;padding-top:4px;padding-bottom:4px}
+/* 狭い欄（左右分割など）：字下げを減らし、ボタンの文字を折り返さない */
+@container (max-width:460px){.choice-card{margin-left:6px;padding:6px 8px}.choice-card .card-actions button{white-space:nowrap}}
 .full-reply{margin:12px 0}.full-reply summary{cursor:pointer;font-size:13px}
 /* いちばん新しい依頼の様子（L20）：一覧の行の札・見出しの数。色だけで区別しない（印と文字の両方） */
 .run-badge{grid-column:2;justify-self:start;padding:0 7px;border:1px solid #b9c4d3;border-radius:9px;font-size:11px;line-height:17px;white-space:nowrap;color:#33475f;background:#fff}
