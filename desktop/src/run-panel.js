@@ -4,6 +4,12 @@ import {KINDS,DETAIL,elapsed,clock,latestLine,quietFor} from './run-glance.js';
 
 // 「次にすること」の候補に添える、だれがするか
 const CHOICE={ai:'AI に頼む',you:'あなたがする（済んだら選ぶ）',answer:'AI に答える',app:'KAGARI の操作'};
+// 候補の中身の欄（2026-12-17）：押すと何が起きるか・押すボタンの名前。候補の行を押さなくても、いちばん上の候補の中身は初めから見せる
+const OUTCOME={ai:'AI に頼む作業です。送ると、AI がこの文のとおりに進めます。',you:'あなたがする作業です。済ませてから送ると、AI に知らせて続きを進めてもらいます。',
+ answer:'AI があなたの答えを待っています。送ると、この答えで AI が続けます。',app:'KAGARI の操作です。押すとすぐに行います（AI には送りません）。'};
+const SEND={ai:'この文で AI に頼む',you:'済んだので AI に知らせる',answer:'この答えを送る'};
+// 回答全文を人が閉じたか（閉じたら、ほかのタスク・会話でも閉じたまま出す。KAGARI を開き直すと開いた状態に戻る）
+let replyFolded=false;
 // この画面で答えた承認（描き直しても、もう一度押せるようにしない。本体も同じ承認への2回目は断る）
 const answered=new Map();
 
@@ -42,8 +48,9 @@ function approvalBox({task,invoke,doc,btn}){
 
 // latest：見ている会話がいちばん新しいか。onLatest・onWrite・onDone は「次にすること」のボタン（無ければ出さない）。
 // onChoose：選んだ候補の文を返信の欄に入れる（入れられたら true。無ければ返信の候補は出さない）
-// onShown：候補の一覧を出したあとに呼ぶ（一覧を渡す。詳細の欄の高さとスクロールを合わせる。自動の読み直しでは呼ばない）
-export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply,latest=true,done=false,onLatest,onWrite,onChoose,onDone,onShown,glance}){
+// onSend：返信の欄の文を送る（送り始めたら true。無ければ中身の欄に「送る」ボタンを出さない）
+// onShown：候補の一覧を出したあとに呼ぶ（一覧と中身の欄を囲む要素を渡す。詳細の欄の高さとスクロールを合わせる。自動の読み直しでは呼ばない）
+export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onReply,latest=true,done=false,onLatest,onWrite,onChoose,onSend,onDone,onShown,glance}){
  const panel=doc('section','run-panel');
  panel.dataset.view=tab;
  const bar=doc('div','bar'),content=doc('div','run-content');
@@ -119,26 +126,50 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    next.append(doc('h3','','次にすること'),doc('p','next-lead',step.lead));
    const screen={check:()=>onTab('quality'),done:onDone,refresh:load};
    const choices=step.choices.filter(c=>c.kind==='reply'?onChoose:screen[c.kind]);
+   let body=null;
    if(choices.length){
-    const list=doc('ol','next-choices');
+    const list=doc('ol','next-choices'),card=doc('section','choice-card');body=doc('div','next-body');
+    card.setAttribute('aria-live','polite');card.setAttribute('aria-label','候補の中身');
+    const mark=c=>{for(const [i,b] of [...list.querySelectorAll('.next-choice')].entries())if(choices[i]===c)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current')};
+    // 候補の中身：題・説明の全文・押すと何が起きるか・送る文と、その場で送る／直すボタン
+    const paintCard=(c,picked)=>{
+     card.replaceChildren(doc('p','card-label',(picked?'選んだ候補':c!==choices[0]?'見ている候補':c.rank==='最優先'?'いちばんのおすすめ':'いちばん上の候補')+'　·　優先度 '+c.rank),doc('h4','',c.title));
+     if(c.detail)card.append(doc('p','card-detail',c.detail));
+     card.append(doc('p','card-who',OUTCOME[c.who]||OUTCOME.ai));
+     const actions=doc('div','card-actions');
+     if(c.kind==='reply'){
+      const use=async()=>{if(!await onChoose(c.text))return false;mark(c);paintCard(c,true);return true};
+      // 「文を直す」は送る文の見出しの横（狭い欄でも、送るボタンと2段にならないように）
+      const head=doc('div','card-text-head');head.append(doc('span','','送る文'),btn('文を直す',async()=>{if(await use())onWrite?.()},'improve','card-edit'));
+      head.lastChild.title='返信の欄に文を入れて、欄へ移ります（直してから「送信」）';
+      card.append(head,doc('pre','card-text',c.text));
+      if(onSend)actions.append(btn(SEND[c.who]||SEND.ai,async e=>{const b=e.currentTarget;b.disabled=true;try{if(await use())await onSend()}finally{if(b.isConnected)b.disabled=false}},'reply','primary'));
+     }else actions.append(btn(c.title,screen[c.kind],c.kind==='check'?'check':c.kind==='done'?'done':'retry','primary'));
+     card.append(actions);
+    };
     for(const c of choices){
      const pick=btn(c.title,c.kind!=='reply'?screen[c.kind]:async()=>{
       if(!await onChoose(c.text))return;
-      for(const b of list.querySelectorAll('button'))b.removeAttribute('aria-current');
-      pick.setAttribute('aria-current','true');
+      mark(c);paintCard(c,true);
      },null,'next-choice',true);
+     // 押さずに重ねる・移るだけでも、中身の欄にその候補を見せる（選んだ候補があるときは変えない）
+     const peek=()=>{if(!list.querySelector('[aria-current=true]'))paintCard(c,false)};
+     pick.addEventListener('mouseenter',peek);pick.addEventListener('focus',peek);
      const who=CHOICE[c.who];
      pick.title=c.title+(c.detail?'\n'+c.detail:'');pick.setAttribute('aria-description','優先度 '+c.rank+'。'+who+'。'+(c.detail||''));
      // 1行に並べる：題・説明（欄の幅で切る）・担当。全文はツールチップで読む
-     const body=doc('span','choice-body');body.append(doc('strong','',c.title));
-     if(c.detail)body.append(doc('span','choice-detail',c.detail));
-     body.append(doc('small','',who));
+     const face=doc('span','choice-body');face.append(doc('strong','',c.title));
+     if(c.detail)face.append(doc('span','choice-detail',c.detail));
+     face.append(doc('small','',who));
      const rank=doc('span','choice-rank',c.rank);rank.dataset.rank=c.rank;
-     pick.append(rank,body);
+     pick.append(rank,face);
      const row=doc('li');row.append(pick);list.append(row);
     }
-    next.append(list);
-    if(choices.some(c=>c.kind==='reply'))next.append(doc('small','muted','選ぶと、下の返信の欄に文が入ります。直してから送れます（「送信」を押すまで AI には届きません）。'+(step.more?'ここに出ていない「次にすること」がほか '+step.more+'件あります（下の「回答全文」）。':'')));
+    // 重ねるのをやめたら、いちばん上の候補（選んだ候補があればそれ）に戻す
+    list.addEventListener('mouseleave',()=>{if(!list.querySelector('[aria-current=true]'))paintCard(choices[0],false)});
+    paintCard(choices[0],false);
+    body.append(list,card);next.append(body);
+    if(choices.some(c=>c.kind==='reply'))next.append(doc('small','muted','候補を押すと、中身と送る文が出て、返信の欄に文が入ります。'+(onSend?'中身の欄のボタン（「'+(SEND[choices.find(c=>c.kind==='reply')?.who]||SEND.ai)+'」など）か「送信」':'「送信」')+'を押すまで AI には届きません。'+(step.more?'ここに出ていない「次にすること」がほか '+step.more+'件あります（下の「回答全文」）。':'')));
    }
    const steps=doc('div','actions'),listed=new Set(choices.map(c=>c.kind));
    const add=(id,label,action,glyph)=>{if(action&&!listed.has(id))steps.append(btn(label,action,glyph,step.go===id?'primary':''))};
@@ -147,9 +178,11 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    else{if(interrupted||stopped)add('write','自分で返信を書く',onWrite,'reply');if(!interrupted)add('refresh','経過を読み直す',load,'retry')}
    if(steps.childElementCount)next.append(steps);
    content.append(next);
-   if(choices.length&&quiet!==true)onShown?.(next.querySelector('.next-choices'));
+   if(body&&quiet!==true)onShown?.(body);
+   // 回答全文は初めから開いておく（2026-12-17。折りたたみを開かないと中身が読めないのが手間だった）。閉じれば閉じたまま描き直す
    if(reply.trim()&&!interrupted){
-    const full=doc('details','full-reply');full.append(doc('summary','','回答全文'),markdown(reply,task.key,run,invoke));content.append(full);
+    const full=doc('details','full-reply');full.open=!replyFolded;full.ontoggle=()=>{if(full.isConnected)replyFolded=!full.open};
+    full.append(doc('summary','','回答全文'),markdown(reply,task.key,run,invoke));content.append(full);
    }
    // 実行中は「最新の状況」の1行が代わりになる（この行は自動では進まない）
    if(!live){

@@ -502,6 +502,7 @@ function drawDetail(){
   onLatest:()=>{expandedTurns?.add(newest.key);pickedTurn=newest.key;pickedGroup=newest.group;conversation=true;inspectorOpen=true;runTab='progress';drawDetail()},
   onWrite:old?null:()=>{const box=host.querySelector('.composer textarea');if(box){box.scrollIntoView({block:'center'});box.focus({preventScroll:true})}},
   onChoose:old?null:async text=>await host.querySelector('.composer')?.useChoice(text)||(msg('返信を送っているところなので、候補を入れられません'),false),
+  onSend:old?null:async()=>await host.querySelector('.composer')?.send()||(msg('今は送れません（送信中か、返信の欄が空です）'),false),
   onDone:old?null:()=>changeState(t,3),onShown:list=>requestAnimationFrame(()=>{
    divider.fit(list);
    // 候補に合わせて関連図の側を縮めたあとも、選んだ会話の番号を見える所に残す（見えていれば動かさない）
@@ -523,7 +524,7 @@ function drawDetail(){
   if(output.summary)reader.append(doc('p','output-summary',turn.result_note.trim()||output.summary));
   else if(!turn?.reply||output.glyph==='error')reader.append(doc('p','',output.caption));
   if(turn?.reply){
-   const full=doc('details','full-answer');full.open=!output.summary&&!output.files?.length;
+   const full=doc('details','full-answer');full.open=true;
    full.append(doc('summary','','回答全文'),markdown(turn.reply,t.key,turn.key,invoke));reader.append(full);
   }
   if(turn&&output.glyph!=='pending'&&output.glyph!=='error')reader.append(btn('成果をチェックする',()=>{runTab='quality';drawDetail()},'check'));
