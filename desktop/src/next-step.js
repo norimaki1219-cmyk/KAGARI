@@ -27,13 +27,27 @@ const headingOf=line=>{
  return m?plainText(m[1]).replace(/[：:]$/,'').trim():null;
 };
 
+// 1行を文に分ける。かっこ（「」『』（））の中の「？」「。」では切らない：「？ 承認待ち」のような札の名前や引用を、問いと読み違えないため
+const TERM='。！？?!',OPEN='「『（(',CLOSE='」』）)';
+function splitLine(line){
+ const out=[];let cur='',depth=0,ended=false;
+ for(const ch of line){
+  if(ended&&!TERM.includes(ch)){out.push(cur);cur=''}
+  cur+=ch;
+  if(OPEN.includes(ch))depth++;else if(CLOSE.includes(ch)&&depth>0)depth--;
+  ended=depth===0&&TERM.includes(ch);
+ }
+ if(cur)out.push(cur);
+ // かっこが閉じていない行は、前と同じ切り方に戻す
+ return depth?line.match(/[^。！？?!]+[。！？?!]*/g)||[]:out;
+}
 // 回答を文に分ける。見出し・表・コードの囲みは読まない
 export function sentences(text){
  const out=[];
  for(const raw of bodyLines(text)){
   const line=raw.trim();
   if(!line||/^(?:#|\||>|固定ID[： :])/.test(line))continue;
-  for(const part of plainText(line).replace(bullet,'').match(/[^。！？?!]+[。！？?!]*/g)||[]){const v=part.trim();if(v)out.push(v)}
+  for(const part of splitLine(plainText(line).replace(bullet,''))){const v=part.trim();if(v)out.push(v)}
  }
  return out;
 }
