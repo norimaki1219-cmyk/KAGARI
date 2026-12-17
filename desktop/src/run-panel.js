@@ -131,30 +131,33 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
     const list=doc('ol','next-choices'),card=doc('section','choice-card');body=doc('div','next-body');
     card.setAttribute('aria-live','polite');card.setAttribute('aria-label','候補の中身');
     const mark=c=>{for(const [i,b] of [...list.querySelectorAll('.next-choice')].entries())if(choices[i]===c)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current')};
-    // 候補の中身：題・説明の全文・押すと何が起きるか・送る文と、その場で送る／直すボタン
+    // 中身の欄の置き場所（2026-12-17 オーナー指摘「左右に分けずに、選択した案の下に表示。他の案を選択したら非表示」）：
+    // 欄の幅によらず、見せている候補の行のすぐ下に開く（ほかの行の下には出さない）。初めはいちばん上の候補。
+    // 重ねただけでは替えない（行の間に開くので、重ねるたびに並びが動かないように）
+    // 候補の中身：説明の全文・押すと何が起きるか・送る文と、その場で送る／直すボタン（題と優先度はすぐ上の行にあるので繰り返さない）
     const paintCard=(c,picked)=>{
-     card.replaceChildren(doc('p','card-label',(picked?'選んだ候補':c!==choices[0]?'見ている候補':c.rank==='最優先'?'いちばんのおすすめ':'いちばん上の候補')+'　·　優先度 '+c.rank),doc('h4','',c.title));
+     const row=list.children[choices.indexOf(c)];if(row&&card.parentElement!==row)row.append(card);
+     for(const li of list.children)li.classList.toggle('open',li===row);
+     card.dataset.state=picked?'picked':'first';
+     card.replaceChildren();
      if(c.detail)card.append(doc('p','card-detail',c.detail));
-     card.append(doc('p','card-who',OUTCOME[c.who]||OUTCOME.ai));
-     const actions=doc('div','card-actions');
+     // 押すと何が起きるかの1行は、ボタンと同じ段に置く（行の間に開くので、高さを詰める）
+     const actions=doc('div','card-actions');actions.append(doc('p','card-who',OUTCOME[c.who]||OUTCOME.ai));
      if(c.kind==='reply'){
       const use=async()=>{if(!await onChoose(c.text))return false;mark(c);paintCard(c,true);return true};
-      // 「文を直す」は送る文の見出しの横（狭い欄でも、送るボタンと2段にならないように）
-      const head=doc('div','card-text-head');head.append(doc('span','','送る文'),btn('文を直す',async()=>{if(await use())onWrite?.()},'improve','card-edit'));
-      head.lastChild.title='返信の欄に文を入れて、欄へ移ります（直してから「送信」）';
-      card.append(head,doc('pre','card-text',c.text));
+      const text=doc('pre','card-text',c.text);text.title='送る文（返信の欄に入ります）';text.setAttribute('aria-label','送る文');card.append(text);
       if(onSend)actions.append(btn(SEND[c.who]||SEND.ai,async e=>{const b=e.currentTarget;b.disabled=true;try{if(await use())await onSend()}finally{if(b.isConnected)b.disabled=false}},'reply','primary'));
+      const edit=btn('文を直す',async()=>{if(await use())onWrite?.()},'improve','card-edit');edit.title='返信の欄に文を入れて、欄へ移ります（直してから「送信」）';actions.append(edit);
      }else actions.append(btn(c.title,screen[c.kind],c.kind==='check'?'check':c.kind==='done'?'done':'retry','primary'));
      card.append(actions);
+     if(picked&&card.isConnected)card.scrollIntoView({block:'nearest'});
     };
     for(const c of choices){
      const pick=btn(c.title,c.kind!=='reply'?screen[c.kind]:async()=>{
       if(!await onChoose(c.text))return;
       mark(c);paintCard(c,true);
      },null,'next-choice',true);
-     // 押さずに重ねる・移るだけでも、中身の欄にその候補を見せる（選んだ候補があるときは変えない）
-     const peek=()=>{if(!list.querySelector('[aria-current=true]'))paintCard(c,false)};
-     pick.addEventListener('mouseenter',peek);pick.addEventListener('focus',peek);
+     pick.setAttribute('aria-controls','next-card');
      const who=CHOICE[c.who];
      pick.title=c.title+(c.detail?'\n'+c.detail:'');pick.setAttribute('aria-description','優先度 '+c.rank+'。'+who+'。'+(c.detail||''));
      // 1行に並べる：題・説明（欄の幅で切る）・担当。全文はツールチップで読む
@@ -165,10 +168,9 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
      pick.append(rank,face);
      const row=doc('li');row.append(pick);list.append(row);
     }
-    // 重ねるのをやめたら、いちばん上の候補（選んだ候補があればそれ）に戻す
-    list.addEventListener('mouseleave',()=>{if(!list.querySelector('[aria-current=true]'))paintCard(choices[0],false)});
+    card.id='next-card';
+    body.append(list);next.append(body);
     paintCard(choices[0],false);
-    body.append(list,card);next.append(body);
     if(choices.some(c=>c.kind==='reply'))next.append(doc('small','muted','候補を押すと、中身と送る文が出て、返信の欄に文が入ります。'+(onSend?'中身の欄のボタン（「'+(SEND[choices.find(c=>c.kind==='reply')?.who]||SEND.ai)+'」など）か「送信」':'「送信」')+'を押すまで AI には届きません。'+(step.more?'ここに出ていない「次にすること」がほか '+step.more+'件あります（下の「回答全文」）。':'')));
    }
    const steps=doc('div','actions'),listed=new Set(choices.map(c=>c.kind));
