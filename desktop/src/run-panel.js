@@ -107,7 +107,7 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    const report=doc('section','execution-brief');
    // この回を実行した AI（回の記録から）。タスクの今の担当は、あとから替えられるので使わない
    report.append(doc('small','muted',when+' · '+(turn.agent||task.agent)));
-   const heading=interrupted?'中断の理由':received?'AIが報告した結果':live?KINDS.running.join(' '):asking?KINDS.approval.join(' '):stopped?KINDS.stopped.join(' '):'回答待ち';
+   const heading=interrupted?'中断の理由':received?'AIが報告した結果':live?KINDS.running.join(' '):asking?KINDS.approval.join(' '):stopped?KINDS.stopped.join(' '):'AI の回答待ち';
    report.append(doc('h3','',heading));
    const arrived=stale?sentences(data.output)[0]||'回答が届きました。':turn.reply||turn.failed?summary[1]:g?DETAIL[g.kind]+'。':summary[1];
    const conclusion=received||interrupted?arrived:live?liveLine(g):asking?DETAIL.approval+'。開始 '+clock(g.started)+'（'+elapsed(g.started,Date.now())+'）':stopped?DETAIL.stopped+'。最後の記録 '+clock(g.last):'この実行の回答はまだ届いていません。';

@@ -7,7 +7,8 @@ import {paneSizer,savedWidth} from './pane-size.js';
 import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
-import {KINDS,COUNTED,FAST,SLOW,LIVE,badgeText,badgeTitle,signature} from './run-glance.js';
+import {KINDS,COUNTED,FAST,SLOW,LIVE,badgeText,badgeTitle,signature,viewKind} from './run-glance.js';
+import {awaitsAnswer} from './next-step.js';
 import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
 import {quick,openQuick,quickBox} from './quick-add.js';
@@ -121,7 +122,7 @@ function taskRoute(t){const i=mode==='work'&&phase>=0&&matchesPhase(phase,t.name
 function projName(p){return projectLabel(p)}
 function taskName(t){return t.title.replace(/^(計画|実行|チェック|改善)\s*[｜|]\s*/,'')||t.title}
 function inView(t){
- return (stateFilter<0||progressState(t)===stateFilter)&&(!runFilter||glances.get(t.key)?.kind===runFilter)&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement));
+ return (stateFilter<0||progressState(t)===stateFilter)&&(!runFilter||viewKind(glances.get(t.key))===runFilter)&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement));
 }
 function emptyResults(host){
  const rows=space.tasks.filter(t=>!project||t.project===project);
@@ -333,13 +334,13 @@ function outputInfo(turn){
  if(turn.failed||outcome(turn)==='AIの利用上限で中断')return {caption:turn.failed?'実行エラー':'利用上限で中断',glyph:'error'};
  const files=[...new Set(turn.outputs||[])];
  const summary=reportLines(turn.result_note)[0]||reportLines(turn.reply)[0];
- const caption=files.length?files[0].split(/[\\/]/).pop()+(files.length>1?' ほか'+(files.length-1)+'件':''):summary||(turn.reply?'回答本文':'回答待ち');
+ const caption=files.length?files[0].split(/[\\/]/).pop()+(files.length>1?' ほか'+(files.length-1)+'件':''):summary||(turn.reply?'回答本文':'AI の回答待ち');
  return {files,summary,caption,glyph:files.length?'document':turn.reply||summary?'reply':'pending'};
 }
 function rowSummary(turn){
  const lines=reportLines(turn.reply);
  const action=reportLines(turn.work_note)[0]||(!turn.failed&&lines.find(v=>/(照会|集計|検索|照合|更新|整理|修正|実装|確認|作成|検証|調査)(しました|した)[。！]?$/.test(v)));
- const result=turn.failed?'エラー · '+(lines[0]||'原因の記録なし'):outcome(turn)==='AIの利用上限で中断'?'利用上限で中断':lines[0]||reportLines(turn.result_note)[0]||(turn.reply?'回答本文を表示':'回答待ち');
+ const result=turn.failed?'エラー · '+(lines[0]||'原因の記録なし'):outcome(turn)==='AIの利用上限で中断'?'利用上限で中断':lines[0]||reportLines(turn.result_note)[0]||(turn.reply?'回答本文を表示':'AI の回答待ち');
  return [action||'具体的な作業の記録なし',result];
 }
 const paneRatios={stack:50,side:50};
@@ -665,8 +666,11 @@ function overview(){
  const queue=doc('section','card home-queue'),queueHead=doc('div','bar');
  const review=btn('確認待ち '+pending.length+'件を開く',()=>{remember();mode='work';stateFilter=2;runFilter='';phase=-1;query='';reconcile()},'review');
  const approve=btn('承認待ち '+asking.length+'件を開く',()=>{remember();mode='work';stateFilter=-1;runFilter='approval';phase=-1;query='';reconcile()},'review');
+ // 回答の中で、あなたの返事を待っているもの（状態は作業中のままのことが多い）。数だけ出し、押すとその一覧を開く
+ const unanswered=tasks.filter(t=>viewKind(glances.get(t.key))==='waiting');
+ const answer=btn('あなたの回答待ち '+unanswered.length+'件を開く',()=>{remember();mode='work';stateFilter=-1;runFilter='waiting';phase=-1;query='';reconcile()},'reply');
  const waiting=asking.length+pending.length;
- queueHead.append(doc('h3','','確認待ち'+(waiting?' '+waiting+'件':'')));if(asking.length)queueHead.append(approve);if(pending.length)queueHead.append(review);queue.append(queueHead);
+ queueHead.append(doc('h3','','確認待ち'+(waiting?' '+waiting+'件':'')));if(asking.length)queueHead.append(approve);if(unanswered.length)queueHead.append(answer);if(pending.length)queueHead.append(review);queue.append(queueHead);
  for(const task of asking){
   const row=btn(taskName(task),()=>homeTask(task,'progress'),null,'queue-task queue-approval');
   row.replaceChildren(doc('small','muted',projName(task.project)),doc('strong','',taskName(task)),doc('span','reason','コマンドの承認待ち'),doc('span','go','→'));row.dataset.key=task.key;
@@ -677,7 +681,7 @@ function overview(){
   row.replaceChildren(doc('small','muted',projName(task.project)),doc('strong','',taskName(task)),doc('span','reason',reasons.get(task.key)||'内容を確認'),doc('span','go','→'));row.dataset.key=task.key;
   queue.append(row);
  }
- if(!waiting)queue.append(doc('p','muted','確認が必要なタスクはありません'));
+ if(!waiting&&!unanswered.length)queue.append(doc('p','muted','確認が必要なタスクはありません'));
  const local=statusChart(tasks);
  const board=doc('div','home-board'),numbers=doc('div','home-numbers');board.append(queue,numbers);numbers.append(local);view.append(board);
  const panel=doc('section','card shared-kpi');panel.tabIndex=-1;const head=doc('div','bar');head.append(doc('h3','','共有進捗のKPI'),doc('span','muted',''));panel.append(head);
@@ -1045,9 +1049,14 @@ async function quickAdded(key,open){
 }
 // ── いちばん新しい依頼の様子と、自動の読み直し（改善の依頼 L20） ──
 // 様子（実行中・止まった・回答あり・エラー・上限で中断）は本体から読むだけ。台帳は書き換えない。
+// 回答のある回が、あなたの返事を待っているか。回ごとに1回だけ本文を読んで覚える（回答は届いたあと変わらない）
+const asks=new Map();
 async function loadGlance(){
  const got=await invoke('run_glances');
- glances.clear();for(const g of got.runs)glances.set(g.key,g);
+ const fresh=got.runs.filter(g=>g.kind==='answered'&&!asks.has(g.run)).map(g=>g.run);
+ // 読めなかったときは覚えず、次の読み直しでもう一度読む（札は「回答あり」の決まりのまま）
+ if(fresh.length)try{for(const {run,text} of await invoke('run_replies',{runs:fresh}))asks.set(run,awaitsAnswer(text))}catch{}
+ glances.clear();for(const g of got.runs)glances.set(g.key,g.kind==='answered'&&asks.get(g.run)?{...g,ask:true}:g);
  glanceSig=signature(got.stamp,glances);
 }
 // 一覧の行の札・ホームの確認待ちの行の札・見出しの数を、今ある画面の上で差し替える（描き直さない）
@@ -1055,17 +1064,17 @@ function paintGlance(){
  document.querySelector('#detail .composer')?.paintResend?.();
  const now=Date.now(),states=new Map(space.tasks.map(t=>[t.key,t.state]));
  for(const row of document.querySelectorAll('.task[data-key],.queue-task[data-key]')){
-  // 「回答あり」の札は、確認待ちのタスクだけに出す（作業中・未着手の行にまで付くと多すぎる）
-  let g=glances.get(row.dataset.key);if(g?.kind==='answered'&&states.get(row.dataset.key)!==2)g=null;
+  // 「回答あり」の札は、確認待ちのタスクだけに出す（作業中・未着手の行にまで付くと多すぎる）。「あなたの回答待ち」は状態によらず出す
+  let g=glances.get(row.dataset.key);if(viewKind(g)==='answered'&&states.get(row.dataset.key)!==2)g=null;
   let badge=row.querySelector(':scope>.run-badge');
   if(!g){badge?.remove();continue}
   if(!badge){badge=doc('span','run-badge');(row.querySelector(':scope>.list-name,:scope>strong')||row.lastChild).after(badge)}
-  const cls='run-badge run-'+g.kind,text=badgeText(g,now),title=badgeTitle(g,now);
+  const cls='run-badge run-'+viewKind(g),text=badgeText(g,now),title=badgeTitle(g,now);
   if(badge.className!==cls)badge.className=cls;if(badge.textContent!==text)badge.textContent=text;if(badge.title!==title)badge.title=title;
  }
  const host=document.querySelector('.tasklist .run-counts');if(!host)return;
  const scope=space.tasks.filter(t=>!project||t.project===project);
- const counts=COUNTED.map(kind=>[kind,scope.filter(t=>glances.get(t.key)?.kind===kind).length]).filter(([kind,n])=>n||runFilter===kind);
+ const counts=COUNTED.map(kind=>[kind,scope.filter(t=>viewKind(glances.get(t.key))===kind).length]).filter(([kind,n])=>n||runFilter===kind);
  const sig=counts.map(([kind,n])=>kind+n).join()+'|'+runFilter;
  if(host.dataset.sig===sig)return;
  host.dataset.sig=sig;host.hidden=!counts.length;host.replaceChildren();
@@ -1087,7 +1096,7 @@ const folds=()=>[...document.querySelectorAll('#detail details,.tasklist details
 // 画面に出ている中身の印（台帳のうち一覧と見出しに出る項目と、様子）。同じなら描き直さない
 let drawnSig='';
 function viewSig(){
- return JSON.stringify([space.projects,space.tasks.map(t=>[t.key,t.title,progressState(t),t.parent,t.pinned,t.due,t.project,t.condition,t.agent]),space.links.length,[...glances].map(([key,g])=>[key,g.run,g.kind])]);
+ return JSON.stringify([space.projects,space.tasks.map(t=>[t.key,t.title,progressState(t),t.parent,t.pinned,t.due,t.project,t.condition,t.agent]),space.links.length,[...glances].map(([key,g])=>[key,g.run,viewKind(g)])]);
 }
 async function softRefresh(){
  await loadSpace();

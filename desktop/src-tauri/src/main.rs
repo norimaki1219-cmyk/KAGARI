@@ -279,6 +279,21 @@ async fn run_glances() -> Result<Glances, String> {
         Ok(Glances { stamp, runs })
     }).await.map_err(|e| e.to_string())?
 }
+// 回答の本文（一覧の札「あなたの回答待ち」の見分け用）。runs は run_glances が返した「フォルダー/回」。形の合わない名前と、回答のない回は飛ばす。読むだけ。
+#[derive(Serialize)]
+struct RunReply { run: String, text: String }
+fn run_replies_in(base: &Path, runs: Vec<String>) -> Vec<RunReply> {
+    runs.into_iter().filter_map(|run| {
+        let (folder, stamp) = run.split_once('/')?;
+        if !segment(folder) || !segment(stamp) { return None; }
+        let text = message(&base.join(folder).join(stamp), "reply");
+        (!text.is_empty()).then_some(RunReply { run, text })
+    }).collect()
+}
+#[tauri::command]
+async fn run_replies(runs: Vec<String>) -> Result<Vec<RunReply>, String> {
+    off_screen(move || Ok(run_replies_in(&home()?.join("history"), runs))).await
+}
 // コマンドの承認（Issue #29）。タスクに付いた履歴のフォルダーのうち、実行中の回が待っている承認を返す。読むだけ。
 #[derive(Serialize)]
 struct PendingApproval { key: String, summary: String }
@@ -752,7 +767,7 @@ fn main() {
         }))
         .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release()}})
         .invoke_handler(tauri::generate_handler![
-            workspace,run_glances,approvals,answer_approval,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
+            workspace,run_glances,run_replies,approvals,answer_approval,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
             week_plan,
             kpi_records,
             submit_reply,
@@ -784,6 +799,18 @@ mod materials;
 mod global_files;
 mod document_map;
 mod model_pane;
+
+#[test]
+fn run_replies_reads_only_answered_runs_by_valid_name() {
+    let root = tempfile::tempdir().unwrap();
+    for (run, file) in [("100-01/1", "reply.md"), ("100-01/2", "reply.txt"), ("100-01/3", "error.txt")] {
+        fs::create_dir_all(root.path().join(run)).unwrap();
+        fs::write(root.path().join(run).join(file), run).unwrap();
+    }
+    let ask = ["100-01/1", "100-01/2", "100-01/3", "100-01/9", "100-01", "../100-01/1", "100-01/../100-01/1"].map(String::from).to_vec();
+    let got: Vec<_> = run_replies_in(root.path(), ask).into_iter().map(|r| (r.run, r.text)).collect();
+    assert_eq!(got, [("100-01/1".into(), "100-01/1".into()), ("100-01/2".into(), "100-01/2".into())]);
+}
 
 #[test]
 #[ignore = "Run in an isolated LOCALAPPDATA with KAGARI_FOLLOWUP_TEST set to that directory"]
