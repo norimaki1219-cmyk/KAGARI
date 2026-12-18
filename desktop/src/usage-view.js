@@ -39,13 +39,25 @@ export function usageCard({doc,btn,invoke}){
  const head=doc('div','bar'),when=doc('span','muted usage-read','読み込み中…'),list=doc('div','usage-agents');
  const again=btn('使用状況を読み直す',()=>load(true),'retry','',true);
  head.append(doc('h3','','AI 使用状況'),when,again);box.append(head,list);
+ // 輪の円グラフ（旧版 ui/Usage.cs の UsageTile と同じ形）：使った分だけ上から時計回りに塗り、中に % を出す。期限切れは点線の輪だけ
+ function ring(row){
+  const NS='http://www.w3.org/2000/svg',around=2*Math.PI*24,svg=document.createElementNS(NS,'svg');
+  svg.setAttribute('viewBox','0 0 52 52');svg.setAttribute('aria-hidden','true');
+  const circle=name=>{const c=document.createElementNS(NS,'circle');c.setAttribute('cx','26');c.setAttribute('cy','26');c.setAttribute('r','24');c.setAttribute('class',name);svg.append(c);return c};
+  circle('track');
+  const used=row.expired?0:Math.max(0,Math.min(100,row.percent));
+  if(used>0)circle('arc').setAttribute('stroke-dasharray',(around*used/100).toFixed(2)+' '+around.toFixed(2));
+  const box=doc('span','usage-ring');box.append(svg,doc('strong','usage-value',row.expired?'—':rate(row.percent)));
+  return box;
+ }
  function line(row){
   const e=doc('div','usage-row'+(row.expired?' expired':row.percent>=95?' high':row.percent>=80?' warn':''));
-  const meter=doc('span','usage-meter'),fill=doc('i');fill.style.width=(row.expired?0:Math.max(0,Math.min(100,row.percent)))+'%';meter.append(fill);
+  // 取得元・いつの記録かは画面に出さない（重ねると出る説明に入れる。読んだ時刻は見出しの横に1つ）
   const detail=row.name+'\n'+(row.expired?'期限切れ・前回値 ':'実測 ')+rate(row.percent)+'\nリセット予定 '+stampFull(row.reset)+'\n'+forecastText(row)+'\n取得元 '+row.source+'\n記録 '+stampFull(row.sample);
   e.title=detail;e.setAttribute('aria-label',detail.replace(/\n/g,'、'));
-  e.append(doc('span','usage-name',shortName(row.name)),meter,doc('strong','usage-value',row.expired?'—':rate(row.percent)),
-   doc('span','usage-reset','リセット '+stampShort(row.reset)),doc('span','usage-note',forecastText(row)),doc('small','muted usage-from','記録 '+stampShort(row.sample)));
+  const words=doc('span','usage-words');
+  words.append(doc('span','usage-name',shortName(row.name)),doc('span','usage-reset','リセット '+stampShort(row.reset)),doc('span','usage-note',forecastText(row)));
+  e.append(ring(row),words);
   return e;
  }
  function show(usage){
@@ -57,10 +69,7 @@ export function usageCard({doc,btn,invoke}){
    // 読めなかった理由・まだ記録がない理由（実測 0% や期限切れとは別に出す）
    if(a.failed)rows.append(doc('p','ai-error usage-issue','読み取り失敗：'+a.issue));
    else if(!a.rows.length)rows.append(doc('p','muted usage-issue','取得待ち：'+a.issue));
-   else{
-    const from=[...new Set(a.rows.map(r=>r.source))];rows.append(doc('small','muted usage-source','取得元 '+from.join('・')));
-    if(a.issue)rows.append(doc('small','ai-error usage-issue',a.issue));
-   }
+   else if(a.issue)rows.append(doc('small','ai-error usage-issue',a.issue));
    return group;
   }));
  }
