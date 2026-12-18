@@ -40,7 +40,7 @@ const names=()=>texts('.task .list-name');
 // ここから先は「更新」も行も押さずに待つ場面がある。待つのは読み直しの間隔（実行中があれば5秒）より長く
 async function waitFor(expression,what,seconds=12){for(let i=0;i<seconds*10;i++){if(await ev(expression))return;await wait(100)}assert.fail('待ち：'+what+'\n'+await ev("document.body.innerText.slice(0,800)"))}
 
-// 1. 行の札：実行中（始まってからの時間つき）・止まった・回答あり・エラー。依頼前と完了には出さない
+// 1. 行の札：実行中（始まってからの時間つき）・止まった・回答あり（確認待ちのタスクだけ）・エラー。依頼前と完了には出さない
 await until("!!document.querySelector('[aria-label=\"全プロジェクトの全タスクを表示\"]')",'起動した直後の一覧');await click('全プロジェクトの全タスクを表示');
 await until("document.querySelectorAll('.task .run-badge').length===4",'行の札');
 assert.match(await badge(A),/^▶ 実行中 /);
@@ -115,7 +115,8 @@ assert.deepEqual(await typing(),['かきかけの返信',3,true,true]);
 // 6. 履歴に回答を置く → 押さずに待つと、行の札と見出しの数が変わり、途中経過が結果に替わる。
 //    入力の途中なので画面は描き直さない：文・カーソル・開いた折りたたみは残る
 fs.writeFileSync(path.join(run('100-01','20261214-090000'),'reply.md'),'架空の作業を終えました。\n\nこのまま進めてよいですか？');
-await waitFor("document.querySelector('.task[data-key="+q(A)+"] .run-badge')?.textContent==='● 回答あり'",'行の札が回答ありに変わる');
+// 「回答あり」の札は確認待ちのタスクだけ：作業中のままのこの行からは、実行中の札が消える（7. で確認待ちになると出る）
+await waitFor("!document.querySelector('.task[data-key="+q(A)+"] .run-badge')",'作業中の行から実行中の札が消える');
 await waitFor("document.querySelectorAll('.run-counts button').length===1",'見出しの数が変わる');
 assert.deepEqual(await counts(),[['止まった 1件','false']]);
 await waitFor("document.querySelector('.execution-brief h3')?.textContent==='AIが報告した結果'",'途中経過が結果に替わる');

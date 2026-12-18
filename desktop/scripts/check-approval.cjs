@@ -93,20 +93,21 @@ assert.match(await ev("window.__TAURI__.core.invoke('answer_approval',{key:"+q(D
 assert.match(await ev("window.__TAURI__.core.invoke('answer_approval',{key:"+q(A)+",approval:"+q(prompts[A].folder+'~'+prompts[A].id)+",summary:'ちがう文',allow:true}).then(()=>'ok',e=>String(e))"),/内容が変わりました/);
 assert.equal(answers[A].length,0);
 
-// 3. 「今回だけ許可」：答えが実行の側に1回だけ届く。押し直し・2回目の呼び出しは断る。押さずに待つと「回答あり」に進む
+// 3. 「今回だけ許可」：答えが実行の側に1回だけ届く。押し直し・2回目の呼び出しは断る。押さずに待つと回答に進む（作業中の行なので札は消える）
 await click('今回だけ許可');
 await until("document.querySelector('.approval-status')?.textContent==='許可しました。AI が続きを進めます。'",'許可の知らせ');
 assert.deepEqual(await ev("Array.from(document.querySelectorAll('.approval-request button'),b=>b.disabled)"),[true,true]);
 assert.match(await ev("window.__TAURI__.core.invoke('answer_approval',{key:"+q(A)+",approval:"+q(prompts[A].folder+'~'+prompts[A].id)+",summary:"+q(prompts[A].summary)+",allow:false}).then(()=>'ok',e=>String(e))"),/もう答えました/);
 await wait(400);
 assert.deepEqual(answers[A],['A'+prompts[A].summary]);
-await waitFor("document.querySelector('.task[data-key="+q(A)+"] .run-badge')?.textContent==='● 回答あり'",'許可のあとの回答');
+// 「回答あり」の札は確認待ちのタスクだけ：作業中のままのこの行からは、承認待ちの札が消える
+await waitFor("!document.querySelector('.task[data-key="+q(A)+"] .run-badge')",'許可のあとの回答');
 assert(fs.existsSync(path.join(run(prompts[A].folder),'ran.txt')),'許可したコマンドが実行されていない');
 await waitFor("document.querySelector('.execution-brief h3')?.textContent==='AIが報告した結果'",'許可のあとの途中経過');
 assert.equal(await ev("document.querySelectorAll('.approval-request').length"),0);
 assert.deepEqual(await ev("Array.from(document.querySelectorAll('.run-counts button'),b=>b.getAttribute('aria-label'))"),['承認待ち 1件','止まった 1件']);
 
-// 4. 「拒否」：拒否が届き、コマンドは実行されない。押さずに待つと「回答あり」に進む
+// 4. 「拒否」：拒否が届き、コマンドは実行されない。押さずに待つと回答に進む（作業中の行なので札は消える）
 await click('承認待ち 1件');
 await until("document.querySelectorAll('.task').length===1",'承認待ちだけの一覧');
 assert.deepEqual(await texts('.task .list-name'),['拒否する作業']);
@@ -121,7 +122,7 @@ assert.deepEqual(answers[B],['D'+prompts[B].summary]);
 await waitFor("document.querySelector('[aria-label=\"承認待ち 0件\"]')?.getAttribute('aria-pressed')==='true'&&document.querySelectorAll('.task').length===0",'拒否のあと、承認待ちの一覧から外れる');
 await click('承認待ち 0件');
 await until("document.querySelectorAll('.task').length===4",'絞り込みを外す');
-assert.equal(await badge(B),'● 回答あり');
+assert.equal(await badge(B),null); // 作業中のままなので「回答あり」の札は出ない
 assert.deepEqual(await ev("Array.from(document.querySelectorAll('.run-counts button'),b=>b.getAttribute('aria-label'))"),['止まった 1件']);
 assert(!fs.existsSync(path.join(run(prompts[B].folder),'ran.txt')),'拒否したコマンドが実行された');
 assert.deepEqual(answers[A].length+answers[B].length,2);

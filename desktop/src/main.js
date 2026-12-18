@@ -1053,9 +1053,11 @@ async function loadGlance(){
 // 一覧の行の札・ホームの確認待ちの行の札・見出しの数を、今ある画面の上で差し替える（描き直さない）
 function paintGlance(){
  document.querySelector('#detail .composer')?.paintResend?.();
- const now=Date.now();
+ const now=Date.now(),states=new Map(space.tasks.map(t=>[t.key,t.state]));
  for(const row of document.querySelectorAll('.task[data-key],.queue-task[data-key]')){
-  const g=glances.get(row.dataset.key);let badge=row.querySelector(':scope>.run-badge');
+  // 「回答あり」の札は、確認待ちのタスクだけに出す（作業中・未着手の行にまで付くと多すぎる）
+  let g=glances.get(row.dataset.key);if(g?.kind==='answered'&&states.get(row.dataset.key)!==2)g=null;
+  let badge=row.querySelector(':scope>.run-badge');
   if(!g){badge?.remove();continue}
   if(!badge){badge=doc('span','run-badge');(row.querySelector(':scope>.list-name,:scope>strong')||row.lastChild).after(badge)}
   const cls='run-badge run-'+g.kind,text=badgeText(g,now),title=badgeTitle(g,now);
