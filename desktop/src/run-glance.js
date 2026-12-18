@@ -1,16 +1,20 @@
 // いちばん新しい依頼の様子（一覧の札・見出しの数・詳細の途中経過）。
 // 色だけで区別しない：印と文字の両方を出す。札は短い語だけで、くわしい理由は重ねたときに出す。
-export const KINDS={approval:['？','承認待ち'],running:['▶','実行中'],stopped:['■','止まった'],answered:['●','回答あり'],error:['！','エラー'],limit:['！','上限で中断']};
+export const KINDS={approval:['？','承認待ち'],running:['▶','実行中'],stopped:['■','止まった'],answered:['●','回答あり'],waiting:['◆','あなたの回答待ち'],error:['！','エラー'],limit:['！','上限で中断']};
 export const DETAIL={
  approval:'AI がコマンドを実行してよいか、あなたの承認を待っています（答えるまで作業は進みません）',
  running:'AI が依頼を実行中です',
  stopped:'回答もエラーもないまま、実行のプロセスが終わっています（または確かめられません）',
  answered:'回答が届いています',
+ waiting:'AI があなたの返事を待っています（回答に、決めること・質問があります）。タスクを開くと「次にすること」から答えられます',
  error:'実行エラーで止まりました',
  limit:'AI の利用上限で中断しました',
 };
 // 見出しに数を出す様子（押すと、その様子のタスクだけの一覧になる）
-export const COUNTED=['approval','running','stopped'];
+export const COUNTED=['approval','waiting','running','stopped'];
+// 画面に出す様子：回答が届いていて、その回答があなたの返事を待っている（g.ask。main.js の loadGlance が付ける）なら waiting。
+// 本体の様子（g.kind）は answered のまま。返信を送ると新しい回になるので、この様子は自然に消える
+export const viewKind=g=>!g?'':g.kind==='answered'&&g.ask?'waiting':g.kind;
 // 読み直しの間隔（ミリ秒）：実行中・承認待ちのタスクがあるとき・ないとき
 export const FAST=5000,SLOW=20000;
 // AI のプロセスが動いている様子（読み直しを速くする）
@@ -34,11 +38,11 @@ export function clock(ms){
  return two(d.getHours())+':'+two(d.getMinutes());
 }
 export function badgeText(g,now){
- const [mark,label]=KINDS[g.kind]||['',''];
+ const [mark,label]=KINDS[viewKind(g)]||['',''];
  return mark+' '+label+(g.kind==='running'&&g.started?' '+elapsed(g.started,now):'');
 }
 export function badgeTitle(g,now){
- const parts=[DETAIL[g.kind]||''];
+ const parts=[DETAIL[viewKind(g)]||''];
  if(g.started)parts.push('開始 '+clock(g.started)+(g.kind==='running'?'（'+elapsed(g.started,now)+'）':''));
  const quiet=quietFor(g,now);
  if(g.last)parts.push('最後の記録 '+clock(g.last)+(quiet?'（'+quiet+'、新しい記録なし）':''));
@@ -57,5 +61,5 @@ export function latestLine(latest,operations){
 }
 // 変わったかどうかを見分ける印（台帳の更新時刻と、タスクごとの回と様子。時間の進みは入れない）
 export function signature(stamp,map){
- return stamp+'|'+[...map].map(([key,g])=>key+':'+g.run+':'+g.kind).sort().join(',');
+ return stamp+'|'+[...map].map(([key,g])=>key+':'+g.run+':'+viewKind(g)).sort().join(',');
 }

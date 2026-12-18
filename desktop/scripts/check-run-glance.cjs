@@ -115,10 +115,10 @@ assert.deepEqual(await typing(),['かきかけの返信',3,true,true]);
 // 6. 履歴に回答を置く → 押さずに待つと、行の札と見出しの数が変わり、途中経過が結果に替わる。
 //    入力の途中なので画面は描き直さない：文・カーソル・開いた折りたたみは残る
 fs.writeFileSync(path.join(run('100-01','20261214-090000'),'reply.md'),'架空の作業を終えました。\n\nこのまま進めてよいですか？');
-// 「回答あり」の札は確認待ちのタスクだけ：作業中のままのこの行からは、実行中の札が消える（7. で確認待ちになると出る）
-await waitFor("!document.querySelector('.task[data-key="+q(A)+"] .run-badge')",'作業中の行から実行中の札が消える');
-await waitFor("document.querySelectorAll('.run-counts button').length===1",'見出しの数が変わる');
-assert.deepEqual(await counts(),[['止まった 1件','false']]);
+// この回答は返事を待っている（問いがある）ので、作業中のままの行でも「あなたの回答待ち」になる
+await waitFor("document.querySelector('.task[data-key="+q(A)+"] .run-badge')?.textContent==='◆ あなたの回答待ち'",'作業中の行の札が回答待ちに変わる');
+await waitFor("!document.querySelector('.run-counts .run-running')",'見出しの数が変わる');
+assert.deepEqual(await counts(),[['あなたの回答待ち 1件','false'],['止まった 1件','false']]);
 await waitFor("document.querySelector('.execution-brief h3')?.textContent==='AIが報告した結果'",'途中経過が結果に替わる');
 assert.equal(await text('.brief-conclusion'),'架空の作業を終えました。');
 assert.equal(await text('.next-lead'),'AI が返事を待っています。答えを選んでください（上ほど優先）。');
@@ -141,7 +141,7 @@ assert.equal(await text('.map-title h3'),'会話履歴　1件');
 await waitFor("document.querySelector('.execution-brief h3')?.textContent==='AIが報告した結果'",'読み直したあとの途中経過');
 await waitFor("document.querySelector('.operation-details')?.open===true",'開いていた折りたたみ');
 await waitFor("document.querySelector('.composer textarea')?.value==='かきかけの返信'",'返信の欄の文');
-assert.equal(await badge(A),'● 回答あり');
+assert.equal(await badge(A),'◆ あなたの回答待ち');
 
 // 8. 読むだけ：台帳は書き換えていない（検証が書いた中身のまま）
 assert.equal(fs.readFileSync(path.join(store,'workspace.tsv'),'utf8'),['V\t0','P\t'+project,...rows(2)].join('\n')+'\n');

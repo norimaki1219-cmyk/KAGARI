@@ -150,6 +150,10 @@ function ranked(list,optional){
 }
 const low=(list,rank='低')=>list.map(v=>({...v,rank}));
 
+const WAITS='AI が返事を待っています。答えを選んでください（上ほど優先）。';
+// 回答があなたの返事を待っているか（決めることの表・問いがある）。一覧の札「あなたの回答待ち」に使う。詳細の案内と食い違わないよう、同じ見分けを通す
+export const awaitsAnswer=reply=>nextStep({reply}).lead===WAITS;
+
 // 状態と回答から、案内の1行（lead）と候補（choices）を返す。go：候補がないときに、いちばんに押すボタン（'latest'・'refresh'・''）
 // more：5つに入りきらなかった「次にすること」の数
 export function nextStep({reply='',request='',waiting=false,running=false,approval=false,stopped=false,interrupted=false,limited=false,badModel=false,verdict='',note='',done=false,latest=true}={}){
@@ -187,7 +191,7 @@ export function nextStep({reply='',request='',waiting=false,running=false,approv
   :settled||done?[...closing,...low([IDEA,VERIFY],'中'),...low([FIX,EXPLAIN])]
   :[CHECK,...low([FIX,VERIFY],'中'),...low([IDEA,...closing])];
  const choices=ranked([...found,...fill],done),shown=new Set(choices.map(v=>v.text));
- const lead=answers.length?'AI が返事を待っています。答えを選んでください（上ほど優先）。'
+ const lead=answers.length?WAITS
   :done?'このタスクは完了しています。続きがあれば、ここから頼めます。'
   :fix.length?'要修正と判定済みです。次にすることを選んでください（上ほど優先）。'
   :steps.length||pending.length?'まだ残っている作業があります。次にすることを選んでください（上ほど優先）。'
