@@ -81,5 +81,35 @@ assert.equal(nextStep({waiting:true,approval:true}).lead,'AI がコマンドの�
 // 7. 6つ以上あれば5つに絞り、入らなかった数を返す
 s=nextStep({reply:'## 次にすること\n'+Array.from({length:7},(_,i)=>'- AI：作業'+(i+1)+'をする。').join('\n')});
 assert.deepEqual([s.choices.length,s.more],[5,2]);
-console.log('PASS 次にすることの候補（節・担当・優先度・決めることの表・問い・状態・絞り込み）');
+
+// 8. 継続か完了かの決まった1行（Issue #63）：手順の文がその1行とまったく同じなら、前に何も付けずに1行だけを入れる
+const {CONTINUE_OR_COMPLETE:LINE}=await import(pathToFileURL(path.join(__dirname,'../src/next-step.js')).href);
+// 写しが本体（src/editor.rs）とずれていない
+const rust=require('node:fs').readFileSync(path.join(__dirname,'../../src/editor.rs'),'utf8').match(/const CONTINUE_OR_COMPLETE:\s*&str\s*=\s*"([^"]*)"/);
+assert(rust,'src/editor.rs に CONTINUE_OR_COMPLETE が見つからない');
+assert.equal(LINE,rust[1]);
+// 本体の受け付けと同じ見方（src/ask.rs の allow_completion：本文のどれかの行を trim すると、決まった1行と同じ）
+const accepted=text=>text.split(/\r?\n/).some(l=>l.trim()===LINE);
+const closeOf=v=>v.choices.find(c=>c.text===LINE);
+for(const form of ['- 利用者｜'+LINE,'- 利用者：'+LINE,'- 利用者 — '+LINE,'- AI｜'+LINE,'- AI：'+LINE,'- **利用者**｜'+LINE,'- 【高】利用者｜'+LINE,'- 利用者｜`'+LINE+'`','- 利用者｜継続か完了か — '+LINE]){
+ const v=nextStep({reply:'## 次にすること\n'+form+'\n- AI：架空の作業をする。\n- AI：別の架空の作業をする。\n'}),c=closeOf(v);
+ assert(c,form+' '+titles(v));
+ assert.equal(c.text,LINE,form);assert(accepted(c.text),form);
+ assert.deepEqual([c.title,c.who,c.kind],['継続か完了かを AI に確かめてもらう','ai','reply'],form);
+ // ほかの手順のまとめには入れない（入れると前に文が付き、合図にならない）
+ const bundle=v.choices.find(x=>x.title.startsWith('AI の作業'));
+ assert(bundle&&!bundle.text.includes(LINE),form);
+ // ほかの手順の文は今のまま
+ assert.equal(v.choices.find(x=>x.title==='架空の作業をする').text,'次の作業を進めてください。\n・架空の作業をする。',form);
+}
+// 「次の候補」に書いてあっても同じ
+assert.equal(closeOf(nextStep({reply:'## 次の候補\n1. 【高】AI｜'+LINE+'\n'})).text,LINE);
+// 少しでもちがう文は合図として扱わず、今のままにする
+for(const other of [LINE.replace(/。$/,''),'まず、'+LINE,LINE+'急ぎです。','この作業票の返信の欄に、'+LINE]){
+ const v=nextStep({reply:'## 次にすること\n- 利用者｜'+other+'\n'});
+ assert(!closeOf(v),other);assert(!v.choices.some(c=>c.title==='継続か完了かを AI に確かめてもらう'),other);
+}
+// コードの囲みの中は今までどおり読まない
+assert(!closeOf(nextStep({reply:'## 次にすること\n```\n- 利用者｜'+LINE+'\n```\n'})));
+console.log('PASS 次にすることの候補（節・担当・優先度・決めることの表・問い・状態・絞り込み・継続か完了かの1行）');
 })().catch(e=>{console.error(e);process.exitCode=1});

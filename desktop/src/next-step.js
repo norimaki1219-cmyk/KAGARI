@@ -129,7 +129,15 @@ function fromAsks(asks){
  }
  return out;
 }
+// 継続か完了かを AI に確かめてもらう、決まった1行（本体 src/editor.rs の CONTINUE_OR_COMPLETE の写し。check-next-step.cjs が同じ文かを確かめる）。
+// 本体は、返信の本文にこの1行が前後に何も付かない行としてあるときだけ、AI からの完了の知らせを受け付ける（src/ask.rs の allow_completion）。
+export const CONTINUE_OR_COMPLETE='このタスクの依頼内容とこれまでの結果を確認してください。残っている作業があれば継続し、すべて完了していればタスクのステータスを「完了」にしてください。';
+// 手順の文が決まった1行とまったく同じか。「利用者｜<1行>」は区切りがないので担当が外れずに残る。その形も同じと見る
+const closes=s=>[s.text,s.text.replace(new RegExp('^'+PERSON+'\\s*[｜|]\\s*'),'')].includes(CONTINUE_OR_COMPLETE);
+const CLOSE_DETAIL='決まった1行だけが返信の欄に入ります。送ると、AI が残りの作業を確かめ、すべて済んでいれば完了にします。';
 function fromStep(s){
+ // 前に文を付けると本体が合図と見なさないので、決まった1行だけを入れる（Issue #63）
+ if(closes(s))return say('継続か完了かを AI に確かめてもらう',CLOSE_DETAIL,CONTINUE_OR_COMPLETE,'ai',s.rank);
  const first=firstSentence(s.text),title=s.topic||cut(first,60),detail=title===s.text.replace(/。$/,'')?'':s.text,line='・'+(s.topic?s.topic+'：':'')+s.text;
  return s.who==='you'?say(title,detail,'次のことを済ませました。続きを進めてください。\n'+line,'you',s.rank):say(title,detail,'次の作業を進めてください。\n'+line,'ai',s.rank);
 }
@@ -168,7 +176,8 @@ export function nextStep({reply='',request='',waiting=false,running=false,approv
  const pending=listed||rows.length?[]:all.filter(v=>!ASK.test(v)&&PENDING.test(v)).slice(0,2);
  const answers=[...fromDecisions(rows),...fromAsks(asks)],own=steps.map(fromStep);
  const fix=verdict==='要修正'?[say('修正点を伝えて、直してもらう',note.trim()?cut(note.trim(),80):'直す所を書き足して送ります。','次の所を直してください。\n・'+note.trim())]:[];
- const helpers=steps.filter(s=>s.who==='ai');
+ // 決まった1行は、ほかの作業とまとめると前に文が付いて合図にならないので、まとめに入れない
+ const helpers=steps.filter(s=>s.who==='ai'&&!closes(s));
  const bundle=helpers.length>1?[say('AI の作業'+helpers.length+'件をまとめて頼む','上から順に、できる所まで進めてもらいます。','次の作業を、上から順にできる所まで進めてください。\n'+helpers.map(s=>'・'+(s.topic?s.topic+'：':'')+s.text).join('\n'),'ai','中')]:[];
  const more=pending.map(v=>say('残りの作業を進めてもらう',v,'次の点がまだ済んでいません。続きを進めてください。\n・'+v));
  const found=[...fix,...answers,...own,...ideas.map(fromStep).map(v=>({...v,rank:v.rank||'中'})),...more];
