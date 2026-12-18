@@ -283,6 +283,8 @@ const MIGRATED_PROJECTS: &[(&str, &str, &str)] = &[
     // 2026-11-26: line_model joined the kasane group, slack_bot the os group (D:\.company\CLAUDE.md).
     ("line_model", r"kasane\line_model", "package.json"),
     ("slack_bot", r"os\slack_bot", "package.json"),
+    // 2026-12-17: the @ai resident split out of slack_bot into os\ai_bot (#76).
+    ("ai_bot", r"os\ai_bot", "package.json"),
 ];
 // Parent folders that only group the projects above; they are not projects themselves.
 const PROJECT_GROUPS: &[&str] = &["kasane", "os"];
@@ -735,6 +737,17 @@ impl App {
     fn notification_row(&self,key:&str)->Option<usize>{
         self.tasks.iter().position(|t| !key.is_empty() &&
             (t.history_key==key || t.other_sessions.iter().any(|s|s.history_key==key)))
+    }
+    // 読み込み時は完了済みの親子関係も有効。移動先を選ぶときだけ制限する。
+    fn check_move_target(&self,parent:usize)->Result<()> {
+        if self.tasks.get(parent).is_some_and(|t|t.status==3){
+            return Err("完了したタスクには移動できません。別の親タスクを選んでください".into());
+        }
+        Ok(())
+    }
+    fn move_to_parent(&mut self,child:usize,parent:Option<usize>)->Result<()> {
+        if let Some(p)=parent {self.check_move_target(p)?;}
+        self.set_parent(child,parent)
     }
     fn set_parent(&mut self,child:usize,parent:Option<usize>)->Result<()> {
         if child>=self.tasks.len() || parent.is_some_and(|p|!self.can_parent(child,p)){
@@ -1640,6 +1653,21 @@ mod tests {
         assert_eq!(app.document_root().unwrap(),app.projects[2]);
         app.project=1;
         assert_eq!(app.scope(),vec![1]);
+    }
+    #[test]
+    fn completed_parent_is_preserved_but_cannot_be_a_move_target() {
+        let mut a=App::default();
+        a.tasks=(0..3).map(|_|Task{project:"p".into(),..Default::default()}).collect();
+        a.tasks[0].status=3;
+        a.set_parent(1,Some(0)).unwrap();
+        assert!(a.can_parent(1,0));
+        assert!(a.move_to_parent(2,Some(0)).is_err());
+        assert_eq!(a.tasks[1].parent,Some(a.tasks[0].id));
+        assert!(a.tasks[2].parent.is_none());
+        a.move_to_parent(2,Some(1)).unwrap();
+        a.move_to_parent(1,None).unwrap();
+        a.tasks[0].status=2;
+        a.move_to_parent(1,Some(0)).unwrap();
     }
     #[test]
     fn task_hierarchy_survives_deleting_an_intermediate_row() {

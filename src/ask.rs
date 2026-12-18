@@ -1,4 +1,6 @@
 use super::*;
+#[path = "write_scope.rs"]
+mod write_scope;
 use std::time::{SystemTime, UNIX_EPOCH};
 pub(super) const DEFAULT: &str = "CLIの既定";
 #[cfg(test)]
@@ -325,9 +327,15 @@ pub(super) fn followup_reply(task: &Task) -> Option<PathBuf> {
 }
 
 fn followup_reply_in(task: &Task, root: &Path) -> Option<PathBuf> {
-    if task.status != 0 { return None; }
-    let runs: Vec<_> = std::iter::once(&task.history_key)
-        .chain(task.other_sessions.iter().map(|session| &session.history_key))
+    let keys = std::iter::once(&task.history_key)
+        .chain(task.other_sessions.iter().map(|session| &session.history_key));
+    followup_for_keys(task.status, root, keys)
+}
+
+// 集計とデスクトップ一覧で、全セッションの最新回答と実行中の依頼を同じ条件で判定する。
+pub(super) fn followup_for_keys<'a>(status: usize, root: &Path, keys: impl Iterator<Item = &'a String>) -> Option<PathBuf> {
+    if status != 0 { return None; }
+    let runs: Vec<_> = keys
         .filter(|key| !key.is_empty())
         .flat_map(|key| recent(&root.join(key)))
         .collect();
@@ -586,6 +594,72 @@ pub(super) fn recorded_id(run:&Path)->Option<String>{
 pub(super) fn request_running(task: &Task) -> bool {
     selected_run(task).is_some_and(|(_, _, live)| live)
 }
+// ── 新版の画面向け：タスクのいちばん新しい依頼の様子（読むだけ。台帳も履歴も書き換えない） ──
+// keys はタスクに付いた履歴のフォルダー名（選んでいるセッション＋ほかのセッション）。選び方は selected_run と同じ：
+// 実行中の回があればそれ、なければいちばん新しい回。
+// 戻り値は（回＝「フォルダー/回」, 様子, 始まった時刻, 最後の記録の時刻）。時刻は 1970 年からのミリ秒。
+// 様子：running（実行中）・approval（実行中で、コマンドの承認を待っている）・stopped（回答もエラーもないのに実行のプロセスがいない）・answered（回答あり）・error・limit（利用上限）
+const GLANCE_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) fn run_glance(keys: &[String]) -> Option<(String, &'static str, u64, u64)> {
+    run_glance_at(&base().ok()?, keys, SystemTime::now())
+}
+fn limit_reply(text: &str) -> bool {
+    // 新版の画面の見分け（outcome）と同じ：回答の頭が利用上限の文面
+    let head = text.trim_start().lines().next().unwrap_or("").to_lowercase();
+    let hit = head.strip_prefix("you").and_then(|rest| {
+        let mut chars = rest.chars();
+        chars.next()?;
+        chars.as_str().strip_prefix("ve hit your ")
+    });
+    hit.is_some_and(|rest| rest.contains("limit")) || head.starts_with("usage limit reached") || head.starts_with("rate limit exceeded")
+}
+fn limit_error(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    ["5-hour limit","usage limit","usage_limit_reached","insufficient_quota","quota exceeded","weekly limit"].iter().any(|s| lower.contains(s))
+}
+fn run_glance_at(root: &Path, keys: &[String], now: SystemTime) -> Option<(String, &'static str, u64, u64)> {
+    let mut pick: Option<(&String, PathBuf, bool)> = None;
+    for key in keys.iter().filter(|k| !k.is_empty()) {
+        let mut runs = recent(&root.join(key));
+        if let Some(dir) = runs.iter().rev().find(|dir| running(dir)) {
+            pick = Some((key, dir.clone(), true));
+            break;
+        }
+        if let Some(dir) = runs.pop() {
+            if pick.as_ref().is_none_or(|(_, previous, _)| dir.file_name() > previous.file_name()) {
+                pick = Some((key, dir, false));
+            }
+        }
+    }
+    let (key, dir, live) = pick?;
+    let millis = |t: SystemTime| t.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let start = fs::metadata(dir.join("meta.txt")).and_then(|m| m.modified()).ok();
+    let head = |path: PathBuf| {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        if let Ok(file) = fs::File::open(path) { let _ = file.take(4096).read_to_end(&mut bytes); }
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    let reply = message_path(&dir, "reply");
+    let kind = if live {
+        // 実行中でも、コマンドの承認を待っているあいだは進まない（承認待ちとして分ける。答える口は desktop_ops::answer_approval）
+        if Approval::pending(&dir).is_some() { "approval" } else { "running" }
+    } else if reply.is_file() {
+        if limit_reply(&head(reply)) { "limit" } else { "answered" }
+    } else if dir.join("error.txt").is_file() {
+        if limit_error(&head(dir.join("error.txt"))) { "limit" } else { "error" }
+    } else if !dir.join("worker.id").exists() && start.is_some_and(|t| now.duration_since(t).map_or(true, |d| d < GLANCE_GRACE)) {
+        // 始まった直後は、実行のプロセスの印（worker.id）がまだ無い。しばらくは実行中として扱う
+        "running"
+    } else {
+        "stopped"
+    };
+    let last = fs::read_dir(&dir).ok()?.flatten()
+        .filter_map(|e| e.metadata().ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok()))
+        .max().or(start);
+    let name = dir.file_name()?.to_string_lossy().into_owned();
+    Some((format!("{key}/{name}"), kind, start.map(millis).unwrap_or(0), last.map(millis).unwrap_or(0)))
+}
 pub(super) fn active_session(task: &Task) -> Option<usize> {
     let (session, _, live) = selected_run(task)?;
     live.then_some(session).flatten()
@@ -784,7 +858,7 @@ fn reported_outcomes(root:&Path,task:&Task)->String {
     blocks.join("\n\n")
 }
 fn prompt(t: &Task, request: &str, previous: &str) -> String {
-    format!("回答はMarkdown形式で記述してください。着手前に、依頼全体（検証を含む）で追加の許可が必要なコマンドを整理してください。利用者の判断が必要なものは、処理を開始する前に、各コマンド・実行ディレクトリ・目的・影響を列挙して一度に確認してください。許可不要のタスクはそのまま進めてください。承認待ちの実行要求をまとめて提示できる環境では実際の承認画面を使用し、チャットで同じ確認を重ねないでください。先行結果に依存する操作は順序を守り、後から実行先や内容が変わった場合は追加分だけ確認してください。作業の依頼では、依頼された範囲で実行可能な作業と検証をすべて行ってから最終回答を返してください。途中経過は進捗として伝え、そのまま作業を続けてください。調査や計画の後に実装・実行・検証が残っていれば、利用者の継続指示を待たずに行ってください。失敗時は原因を調べ、安全に再試行できる工程と独立して進められる工程を済ませてください。同じ作業票の前回報告と今回の証拠を照合し、通常は追加・変更・訂正だけを報告してください。変化が確認できない場合は確認対象と結果を一文で示し、過去の集計表を再掲しないでください。全件の再掲を明示された場合はその依頼に従ってください。通知や公開は対象の依頼番号・日付・宛先を照合し、受領返信や完了記録がある対象を再送したり残件に戻したりしないでください。確認不能は未実施と区別し、新しい証拠があれば過去回答を訂正してください。最終回答には今回実施したこと、検証結果、なお残ったこととその具体的な理由を記載してください。残件がある場合は「## 次にすること」を設け、優先順に1項目1行の箇条書きで、各残件の担当（AI・利用者など）、対象、次に取る具体的な操作、完了を判断する証拠を簡潔に示してください。前提が不足する場合は何をどこで確認すれば再開できるかを書いてください。実行可能な作業は先に実施し、残件がなければこの節は不要です。実行環境の障害は原因を報告し、通常の手順や再試行の判断を利用者に差し戻さないでください。依頼範囲を超える操作や権限の承認など、利用者の判断がなければ進めない場合に限り、ID・決めること・選択肢の列を持つMarkdown表に項目をまとめ、各候補を同じセル内で<br>で分けてください。判断表には「課題」列も加え、判断が必要な理由を一文で書いてください。選択肢は短い操作名にし、根拠のある推奨案だけ先頭に「おすすめ：」を付けてください。自由入力だけの項目は選択肢を空欄にしてください。\n\nタスク: {}\n固定ID: {}\n共通スキルの開発依頼で外部実行を検証した場合は、実行ファイルと入力・結果を保存し、プロジェクトの .kagari/skill-packages/{}.json に取り込み用定義を作成してください。skill は skill_id（32桁16進）, name, processor, processor_version（EXEのSHA-256小文字）, timeout_seconds, output, triggers, definitions（role,label,filename,optional,columns,options）の共通定義、runs は案件ごとの name, request, result の配列です。request と result はプロジェクト相対パスでschema_version 2の実行記録を指定し、request.json と同じ階層の input に元ファイルを保存します。回答には取り込み状況を記載してください。\n仕様書: {}\n作業ログ: {}\n結果: {}\n\nこれまでのやり取り（参考）:\n{}\n\n今回の依頼:\n{}",t.title,t.id,t.id,t.docs[0],t.docs[1],t.docs[2],previous,request)
+    format!("回答はMarkdown形式で記述してください。着手前に、依頼全体（検証を含む）で追加の許可が必要なコマンドを整理してください。利用者の判断が必要なものは、処理を開始する前に、各コマンド・実行ディレクトリ・目的・影響を列挙して一度に確認してください。許可不要のタスクはそのまま進めてください。承認待ちの実行要求をまとめて提示できる環境では実際の承認画面を使用し、チャットで同じ確認を重ねないでください。先行結果に依存する操作は順序を守り、後から実行先や内容が変わった場合は追加分だけ確認してください。作業の依頼では、依頼された範囲で実行可能な作業と検証をすべて行ってから最終回答を返してください。途中経過は進捗として伝え、そのまま作業を続けてください。調査や計画の後に実装・実行・検証が残っていれば、利用者の継続指示を待たずに行ってください。失敗時は原因を調べ、安全に再試行できる工程と独立して進められる工程を済ませてください。同じ作業票の前回報告と今回の証拠を照合し、通常は追加・変更・訂正だけを報告してください。変化が確認できない場合は確認対象と結果を一文で示し、過去の集計表を再掲しないでください。全件の再掲を明示された場合はその依頼に従ってください。通知や公開は対象の依頼番号・日付・宛先を照合し、受領返信や完了記録がある対象を再送したり残件に戻したりしないでください。確認不能は未実施と区別し、新しい証拠があれば過去回答を訂正してください。最終回答には今回実施したこと、検証結果、なお残ったこととその具体的な理由を記載してください。残件がある場合は「## 次にすること」を設け、優先順に1項目1行の箇条書きで、各残件の担当（AI・利用者など）、対象、次に取る具体的な操作、完了を判断する証拠を簡潔に示してください。前提が不足する場合は何をどこで確認すれば再開できるかを書いてください。実行可能な作業は先に実施し、残件がなければこの節は不要です。残件の有無にかかわらず、最終回答には「## 次の候補」も設け、利用者が次に選べる行動を、「次にすること」の項目と合わせて5つ程度になるように、優先度の高い順の番号付き箇条書きで書いてください。1項目1行で「1. 【高】AI｜短い操作名 — 何をするかと、選ぶ理由」の形にし、優先度は【最優先】【高】【中】【低】、担当は AI か利用者としてください。「次にすること」と同じ項目は繰り返さず、「返信する」「確認する」だけの中身のない項目は書かず、選べばそのまま着手できる具体的な内容にしてください。実行環境の障害は原因を報告し、通常の手順や再試行の判断を利用者に差し戻さないでください。依頼範囲を超える操作や権限の承認など、利用者の判断がなければ進めない場合に限り、ID・決めること・選択肢の列を持つMarkdown表に項目をまとめ、各候補を同じセル内で<br>で分けてください。判断表には「課題」列も加え、判断が必要な理由を一文で書いてください。選択肢は短い操作名にし、根拠のある推奨案だけ先頭に「おすすめ：」を付けてください。自由入力だけの項目は選択肢を空欄にしてください。\n\nタスク: {}\n固定ID: {}\n共通スキルの開発依頼で外部実行を検証した場合は、実行ファイルと入力・結果を保存し、プロジェクトの .kagari/skill-packages/{}.json に取り込み用定義を作成してください。skill は skill_id（32桁16進）, name, processor, processor_version（EXEのSHA-256小文字）, timeout_seconds, output, triggers, definitions（role,label,filename,optional,columns,options）の共通定義、runs は案件ごとの name, request, result の配列です。request と result はプロジェクト相対パスでschema_version 2の実行記録を指定し、request.json と同じ階層の input に元ファイルを保存します。回答には取り込み状況を記載してください。\n仕様書: {}\n作業ログ: {}\n結果: {}\n\nこれまでのやり取り（参考）:\n{}\n\n今回の依頼:\n{}",t.title,t.id,t.id,t.docs[0],t.docs[1],t.docs[2],previous,request)
 }
 #[derive(PartialEq, Eq)]
 pub(super) struct Approval {
@@ -830,9 +904,17 @@ impl Approval {
     }
 }
 pub(super) fn task_approvals(task: &Task) -> Vec<(String, Approval)> {
+    let keys: Vec<String> = std::iter::once(&task.history_key).chain(task.other_sessions.iter().map(|s| &s.history_key)).cloned().collect();
+    approvals_in(&keys)
+}
+// keys はタスクに付いた履歴のフォルダー名。戻り値の1つめは「フォルダー~承認の番号」（旧版の画面・通知と同じ形）。
+pub(super) fn approvals_in(keys: &[String]) -> Vec<(String, Approval)> {
     let Ok(root) = base() else { return vec![] };
+    approvals_in_at(&root, keys)
+}
+fn approvals_in_at(root: &Path, keys: &[String]) -> Vec<(String, Approval)> {
     let mut result = Vec::new();
-    for key in std::iter::once(&task.history_key).chain(task.other_sessions.iter().map(|s| &s.history_key)) {
+    for key in keys {
         if key.is_empty() { continue; }
         let Ok(runs) = fs::read_dir(root.join(key)) else { continue };
         for run in runs.flatten().map(|entry|entry.path()).filter(|dir|running(dir)) {
@@ -1148,6 +1230,8 @@ impl Ask {
         {
             return Err("モデル名を確認してください".into());
         }
+        // Check only the new request, before allocating history or changing the task.
+        write_scope::check(draft, a, &app.projects, request)?;
         let cli = client::find(a)?;
         let root = base()?;
         let folder = match &self.folder {
@@ -1623,6 +1707,71 @@ mod image_tests {
         assert_eq!(company_read_root(Path::new(r"\\?\D:\.company\eda")), Some(r"D:\.company".into()));
         assert_eq!(company_read_root(Path::new(r"\\?\UNC\server\share\.company\eda\docs")), Some(r"\\server\share\.company".into()));
         assert_eq!(company_read_root(Path::new(r"D:\other\eda")), None);
+    }
+
+    // 新版の画面の札：いちばん新しい依頼の様子（実行中・止まった・回答あり・エラー・上限）
+    #[test]
+    fn run_glance_tells_running_stopped_answered_error_and_limit() {
+        let root = unique_dir(&std::env::temp_dir()).unwrap();
+        let run = |key: &str, name: &str| {
+            let dir = root.join(key).join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("meta.txt"), "Codex").unwrap();
+            dir
+        };
+        let keys = |list: &[&str]| list.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        let now = SystemTime::now();
+        let glance = |list: &[&str], at: SystemTime| run_glance_at(&root, &keys(list), at).map(|(run, kind, _, _)| (run, kind));
+        let (pid, created) = (std::process::id(), process_creation(std::process::id()).unwrap());
+        // 履歴がなければ札なし
+        assert_eq!(glance(&["none"], now), None);
+        assert_eq!(glance(&[""], now), None);
+        // 始まった直後（印がまだ無い）は実行中、待ち時間を過ぎたら止まった
+        let fresh = run("a", "100-1");
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "running")));
+        assert_eq!(glance(&["a"], now + GLANCE_GRACE + std::time::Duration::from_secs(5)), Some(("a/100-1".into(), "stopped")));
+        // 生きているプロセスの印があれば実行中、印のプロセスがもう無ければ（待ち時間の中でも）止まった
+        fs::write(fresh.join("worker.id"), format!("{pid} {created}")).unwrap();
+        assert_eq!(glance(&["a"], now + GLANCE_GRACE * 4), Some(("a/100-1".into(), "running")));
+        // 実行中でコマンドの承認を待っている（承認の印のファイルがある）なら承認待ち。形の合わない印は数えない
+        let prompt = fresh.join("approval-0123456789abcdef0123456789abcdef.pending");
+        fs::write(fresh.join("approval-0123456789abcdef.pending"), "短い番号").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "running")));
+        fs::write(&prompt, "実行先　C:\\work\r\nツール　PowerShell\r\n\r\nWrite-Output x").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "approval")));
+        let listed = approvals_in_at(&root, &keys(&["", "a"]));
+        assert_eq!(listed.iter().map(|(key, p)| (key.as_str(), p.summary.as_str())).collect::<Vec<_>>(),
+            vec![("a~0123456789abcdef0123456789abcdef", "実行先　C:\\work\r\nツール　PowerShell\r\n\r\nWrite-Output x")]);
+        fs::remove_file(&prompt).unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "running")));
+        fs::write(&prompt, "承認要求").unwrap();
+        fs::write(fresh.join("worker.id"), format!("{pid} {}", created + 1)).unwrap();
+        // プロセスがもう無ければ、承認の印が残っていても承認待ちにしない（答えても届かない）
+        assert!(approvals_in_at(&root, &keys(&["a"])).is_empty());
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "stopped")));
+        fs::remove_file(&prompt).unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "stopped")));
+        // 回答・エラー・利用上限
+        fs::write(fresh.join("reply.md"), "done").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "answered")));
+        fs::write(fresh.join("reply.md"), "You've hit your 5-hour limit · resets 4pm").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "limit")));
+        fs::remove_file(fresh.join("reply.md")).unwrap();
+        fs::write(fresh.join("error.txt"), "invalid model").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "error")));
+        fs::write(fresh.join("error.txt"), "usage_limit_reached").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "limit")));
+        // セッションをまたいで、いちばん新しい回を見る。実行中の回があれば、古くてもそれ
+        let newer = run("b", "200-1");
+        fs::write(newer.join("reply.md"), "done").unwrap();
+        assert_eq!(glance(&["a", "b"], now), Some(("b/200-1".into(), "answered")));
+        fs::remove_file(fresh.join("error.txt")).unwrap();
+        fs::write(fresh.join("worker.id"), format!("{pid} {created}")).unwrap();
+        assert_eq!(glance(&["b", "a"], now), Some(("a/100-1".into(), "running")));
+        // 時刻：始まり＝meta.txt、最後の記録＝回のフォルダーでいちばん新しいファイル
+        let (_, _, started, last) = run_glance_at(&root, &keys(&["b"]), now).unwrap();
+        assert!(started > 0 && last >= started);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

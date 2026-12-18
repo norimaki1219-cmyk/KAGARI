@@ -12,7 +12,7 @@ fs.writeFileSync(path.join(codex,'models_cache.json'),JSON.stringify({models:[
 fs.writeFileSync(path.join(codex,'config.toml'),'model = "fx-large"\n[profiles.other]\nmodel = "fx-small"\n');
 // @ai の場所（通信の代わりの応答）：Muse が読める場所と Dots が読める場所。Duet が読める場所はない
 fs.mkdirSync(store,{recursive:true});
-fs.writeFileSync(path.join(store,'ai-summary.json'),JSON.stringify({toMe:0,openProposals:0,toMeLatest:[],taskLinks:[]}));
+fs.writeFileSync(path.join(store,'ai-summary.json'),JSON.stringify({toMe:0,unread:0,openProposals:0,toMeLatest:[],taskLinks:[]}));
 fs.writeFileSync(path.join(store,'ai-threads.json'),JSON.stringify({places:[
  {code:'os',label:'os',threads:0,level:'rw',readers:['owner','claude_code','muse'],readerLabels:['オーナー','Claude','Muse']},
  {code:'design',label:'デザイン',threads:0,level:'rw',readers:['owner','dots'],readerLabels:['オーナー','Dots']}],threads:[]}));
@@ -83,24 +83,24 @@ await pressSend();await askReady('Dots');
 assert.equal(await ev("document.querySelector('#detail .ai-ask select[aria-label=\"依頼する場所\"]').value"),'design');
 const copy=()=>ev("document.querySelector('#detail .ai-ask textarea').value");
 // まだ送っていないタスクは、返信の欄にタスクのメモが入っている。それが添えられる
-assert.equal(await copy(),'req @Dots (ac.halt+fit th:th"アイコンを描く" on:th"アプリのアイコンとロゴの素材を作る")');
+assert.equal(await copy(),'req @Dots (ac.halt+fit th:th.take"アイコンを描く" on:txt"アプリのアイコンとロゴの素材を作る")');
 // 返信の欄が空なら、今までの型のまま
 await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');
 await type('');await pick(0,'Dots');await pressSend();
-await until("document.querySelector('#detail .ai-ask textarea')?.value==='req @Dots (ac.halt+fit th:th\"アイコンを描く\")'",'空のときの型');
+await until("document.querySelector('#detail .ai-ask textarea')?.value==='req @Dots (ac.halt+fit th:th.take\"アイコンを描く\")'",'空のときの型');
 assert.equal(await ev("!!document.querySelector('#detail .ai-ask .ai-memo')"),false);
 // 4c. 返信の欄の文は、写しの「〜について」に添える（改行は空白・" は ”）。写しを手で直していても、押し直したら作り直す
 await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');
 await ev("(()=>{const a=document.querySelector('#detail .ai-ask textarea');a.value='req @Dots (ac.eye)';a.dispatchEvent(new Event('input',{bubbles:true}))})()");
 await type('アイコンの色は青で\n線は "太め" に');await pick(0,'Dots');await pressSend();
-await until("document.querySelector('#detail .ai-ask textarea')?.value==='req @Dots (ac.halt+fit th:th\"アイコンを描く\" on:th\"アイコンの色は青で 線は ”太め” に\")'",'返信の欄の文を添えた写し');
+await until("document.querySelector('#detail .ai-ask textarea')?.value==='req @Dots (ac.halt+fit th:th.take\"アイコンを描く\" on:txt\"アイコンの色は青で 線は ”太め” に\")'",'返信の欄の文を添えた写し');
 assert.match(await text('#detail .ai-ask .ai-memo'),/返信の欄の文を、写しの「〜について」に添えました/);
 assert.equal(await ev("!!document.querySelector('#detail .ai-ask .ai-memo-rest')"),false);
 // 長い文は 160文字ごとに分け、6つを超えた分は入りきらなかった文字数を伝える
 await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');
 await type('あ'.repeat(1000));await pick(0,'Dots');await pressSend();
 await until("document.querySelector('#detail .ai-ask .ai-memo-rest')?.textContent.includes('終わりの 40 文字は入りきりませんでした')",'入りきらない文字数');
-assert.equal((await copy()).split('th"'+'あ'.repeat(160)+'"').length-1,6);assert.match(await copy(),/ on:\(and\(th"/);
+assert.equal((await copy()).split('txt"'+'あ'.repeat(160)+'"').length-1,6);assert.match(await copy(),/ on:\(and\(txt"/);
 await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');await type('');
 // 読める場所のない相手は、そう伝える（宛先は変えない）
 await until("document.querySelectorAll('.composer select')[0]?.options.length>0",'返信の欄');await pick(0,'Duet');await pressSend();

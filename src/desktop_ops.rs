@@ -6,6 +6,25 @@ fn change<T>(f:impl FnOnce(&mut App)->Result<T>)->Result<T>{
     let mut app=App::load()?;
     f(&mut app)
 }
+// Claude Code の `/usage` を AI の応答なし（0 ターン）で動かし、CLI 自身の控え（.claude.json の cachedUsageUtilization）を新しくする。
+// 控えは通常の実行では新しくならない（2026-12-16 に確かめた：実行が続いても前日の値のまま）。
+// 返す値：0＝成功／1＝CLI が見つからない／2＝起動できない・失敗で終わった／3＝25秒で終わらず止めた（旧版 ui/Usage.cs と同じ）
+pub fn refresh_claude_usage()->i32{
+    use std::{process::Stdio,time::{Duration,Instant}};
+    let Ok(cli)=client::find(1) else{return 1};
+    let Ok(mut child)=Command::new(cli)
+        .args(["-p","/usage","--output-format","json","--no-session-persistence","--tools","","--max-turns","0"])
+        .current_dir(std::env::temp_dir()).creation_flags(0x08000000)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else{return 2};
+    let start=Instant::now();
+    loop {
+        match child.try_wait(){
+            Ok(Some(status))=>return if status.success(){0}else{2},
+            Ok(None) if start.elapsed()<Duration::from_secs(25)=>std::thread::sleep(Duration::from_millis(100)),
+            _=>{let _=child.kill();let _=child.wait();return 3;}
+        }
+    }
+}
 // parent は親にするタスク（なければ最上位）。登録と親の設定は1回の保存で行う（登録だけ成功して親が付かない、を作らない）。
 // 親は「親タスクを変更」と同じ決まり（同じプロジェクトのタスク）。合わなければ何も足さない。
 // more は登録のときに入れる（期限・完了条件・ピン）。形の決まりは編集（edit_task・set_pin）と同じで、合わなければ何も足さない。
@@ -244,6 +263,51 @@ pub fn propose(source:&str,title:&str,body:&str)->Result<(String,bool)>{
 
 pub fn migrate_task_ids()->Result<()>{change(|_|Ok(()))}
 
+pub fn awaiting_followup(status: usize, folders: &[String]) -> bool {
+    if status != 0 || folders.iter().all(String::is_empty) { return false; }
+    let keys = folders.iter().filter(|k| k.len() <= 64 && k.bytes().all(|c| c.is_ascii_digit() || c == b'-'));
+    state_path().is_ok_and(|p| ask::followup_for_keys(status, &p.with_file_name("history"), keys).is_some())
+}
+
+// ── いちばん新しい依頼の様子（新版の一覧の札・詳細の途中経過。読むだけで、台帳も履歴も書き換えない） ──
+pub struct RunGlance{
+    pub run:String,          // 回（「履歴のフォルダー/回」。新版の画面の会話の key と同じ形）
+    pub kind:&'static str,   // running・stopped・answered・error・limit
+    pub started:u64,         // 始まった時刻（1970 年からのミリ秒。分からなければ 0）
+    pub last:u64,            // 最後の記録の時刻
+}
+// keys はタスクに付いた履歴のフォルダー名（呼ぶ側が、名前として正しいものだけを渡す）。履歴がなければ None。
+pub fn run_glance(keys:&[String])->Option<RunGlance>{
+    ask::run_glance(keys).map(|(run,kind,started,last)|RunGlance{run,kind,started,last})
+}
+// ── コマンドの承認（新版の詳細の途中経過から。改善の依頼 L16・Issue #29） ──
+// 決まりは旧版と同じ：答えは「今回だけ許可」か「拒否」だけ。何を承認なしで通すかは変えない。
+// 答えは本体の Approval::respond が、依頼の実行プロセス（worker.id の番号）が開いた口にだけ送る。
+pub struct PendingApproval{
+    pub key:String,      // 「履歴のフォルダー~承認の番号」
+    pub summary:String,  // 実行先・ツール・コマンド（AI の側が書いた、見せる文のまま）
+}
+// keys はタスクに付いた履歴のフォルダー名。読むだけで、何も書かない。
+pub fn approvals(keys:&[String])->Vec<PendingApproval>{
+    ask::approvals_in(keys).into_iter().map(|(key,p)|PendingApproval{key,summary:p.summary}).collect()
+}
+// この画面で答えた承認（同じ承認に2回答えない。実行の側が印を消すまでのあいだに押し直されても送らない）
+static ANSWERED:Mutex<Vec<String>>=Mutex::new(Vec::new());
+fn claim(list:&mut Vec<String>,key:&str)->Result<()>{
+    if list.iter().any(|k|k==key){return Err("この承認にはもう答えました".into())}
+    if list.len()>=256{list.remove(0);}
+    list.push(key.into());Ok(())
+}
+// wanted は画面が見せていた承認（approvals の key）、shown はそのとき見せていた文。どちらかがちがえば送らない。
+pub fn answer_approval(keys:&[String],wanted:&str,shown:&str,allow:bool)->Result<()>{
+    let found=ask::approvals_in(keys).into_iter().find(|(key,_)|key==wanted);
+    let Some((_,prompt))=found else{return Err("この承認要求は変更または終了しました。画面を読み直してください".into())};
+    if prompt.summary!=shown{return Err("承認の内容が変わりました。画面を読み直してください".into())}
+    let mut list=ANSWERED.lock().map_err(|_|"承認に答えられません")?;
+    claim(&mut list,wanted)?;
+    if let Err(e)=prompt.respond(allow){list.retain(|k|k!=wanted);return Err(e)}
+    Ok(())
+}
 // ── タスクの状態の変更・削除（新版の一覧の行のメニューと、詳細の見出しから） ──
 // 旧版の形のタスク（番号のない行。画面の key が old- で始まる）は、どちらも断る（返信と同じ扱い）。
 fn own_task(key:&str)->Result<TaskId>{
@@ -287,7 +351,7 @@ pub fn move_task(child:&str,parent:Option<&str>,expected:&str)->Result<()>{
         let previous=app.tasks[index].parent.map(|id|id.to_string()).unwrap_or_default();
         if expected!=previous{return Err("親が変更されています。一覧を更新してください".into())}
         let target=parent.map(find).transpose()?;
-        app.set_parent(index,target)?;
+        app.move_to_parent(index,target)?;
         app.save()
     })
 }
@@ -295,6 +359,19 @@ pub fn move_task(child:&str,parent:Option<&str>,expected:&str)->Result<()>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_approval_is_answered_only_once() {
+        let mut list=Vec::new();
+        assert_eq!(claim(&mut list,"a~1"),Ok(()));
+        assert_eq!(claim(&mut list,"a~1").unwrap_err(),"この承認にはもう答えました");
+        assert_eq!(claim(&mut list,"a~2"),Ok(()));
+        // 覚えておく数には上限がある（古い物から忘れる）
+        for n in 0..300{let _=claim(&mut list,&format!("b~{n}"));}
+        assert_eq!(list.len(),256);
+        assert!(claim(&mut list,"b~299").is_err());
+        // 待っている承認がなければ、何も送らずに断る
+        assert!(answer_approval(&["no-such-history-folder".into()],"no-such-history-folder~0123456789abcdef0123456789abcdef","x",true).unwrap_err().contains("変更または終了"));
+    }
     #[test]
     fn delete_refuses_children_running_and_old_rows() {
         let parent=Task{project:"p".into(),title:"親".into(),..Default::default()};

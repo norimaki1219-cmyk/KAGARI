@@ -106,7 +106,7 @@ header{background:#262c36;align-items:center;gap:6px;padding:14px 5px;overflow-y
 .feature-page,.feature-page.feed-dialog,.feature-page.culture-dialog{margin:0;width:100%;max-width:none;height:100%;max-height:none;box-sizing:border-box;overflow:auto;padding:12px 20px}.feature-page>.bar{margin:12px 0}.feature-page>.feature-body{width:100%;min-width:0}.feature-page .feed-layout{height:clamp(320px,62vh,800px)}.feature-page .model-surface{height:max(240px,calc(100vh - 210px))}.feature-page .jobs-scroll{max-height:57vh}.feature-page .guard-chain{display:grid;gap:5px;border-left:2px solid #8aa5c6;padding:8px}
 
 :root{--surface:#fff;--canvas:#f3f5f8;--ink:#182b45;--accent:#28558f;--pending:#9aa7b8;--active:#4778bf;--waiting:#a66119;--done:#344359;--issue:#77549b}
-.state-0{--state-color:var(--pending)}.state-1{--state-color:var(--active)}.state-2{--state-color:var(--waiting)}.state-3{--state-color:var(--done)}.state-issue{--state-color:var(--issue)}
+.state-0{--state-color:var(--pending)}.state-1{--state-color:var(--active)}.state-2{--state-color:var(--waiting)}.state-3{--state-color:var(--done)}.state-4{--state-color:#67409a}.state-issue{--state-color:var(--issue)}
 .status-chart rect,.state-key i{fill:var(--state-color);background-color:var(--state-color)}.task-state-icon{color:var(--state-color)}.overview,.feature-page{background:var(--canvas);color:var(--ink)}.overview .card,.overview .next-action,.overview .home-cycle{background:var(--surface);border-color:var(--line)}.overview .next-action{border-left-color:var(--accent)}.overview .cycle button,.overview .phase-card{border-top-color:var(--accent)}.crumbs .global-find button{color:var(--accent)}#app,#app:has(.workspace){grid-template-columns:86px minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto}#app>header{grid-row:2/-1}#app>.global-toolbar{grid-area:1/1/2/-1;display:flex;align-items:center;gap:10px;padding:5px 14px;background:var(--surface);border-bottom:1px solid var(--line);z-index:20}.global-toolbar .app-home{width:48px;flex:none;color:var(--accent)}.global-toolbar .global-find{flex:1;min-width:0;margin:0;gap:6px}.global-toolbar .global-find input{flex:1;width:100%;height:34px;padding:4px 10px}.global-toolbar .global-find .search-results{left:0;right:auto;width:100%;box-sizing:border-box}.global-find>.search-hint{position:absolute;left:10px;pointer-events:none;color:var(--muted)}.global-find input:not(:placeholder-shown)+.search-hint{display:none}.global-toolbar .global-find input:placeholder-shown{padding-left:35px}.global-toolbar svg{width:18px;height:18px}#app>.crumbs{grid-area:2/2;padding:3px 12px;background:var(--surface);border-bottom:1px solid var(--line);overflow:auto}#app>.workspace,#app>.overview,#app>.tools{grid-area:3/2}#app>footer{grid-area:4/2}
 
 .home-tools .tool-tree{max-width:none;margin:10px 0 0;gap:10px}
@@ -118,6 +118,12 @@ header{background:#262c36;align-items:center;gap:6px;padding:14px 5px;overflow-y
 .workspace .task-row>.task{display:grid;grid-template-columns:16px minmax(0,1fr);gap:2px 5px;align-items:start;text-align:left}
 .task-row .task-state-icon{grid-column:1;grid-row:1;margin:2px 0 0;display:flex;width:16px;height:16px}
 .task-row .list-name,.task-row .task small{grid-column:2}
+.task-row .task:has(>.state-0){--task-ink:#475569}
+.task-row .task:has(>.state-1){--task-ink:#164f99}
+.task-row .task:has(>.state-2){--task-ink:#884000}
+.task-row .task:has(>.state-3){--task-ink:#11613e}
+.task-row .task:has(>.state-4){--task-ink:#67409a}
+.task-row .task>.task-state-icon,.task-row .task>.list-name{color:var(--task-ink,inherit)}
 
 .parent-picker[open]{display:grid;gap:8px;width:min(550px,90vw)}.parent-picker h2,.parent-picker p{margin:0}.parent-picker select{width:100%;min-width:0}.parent-picker .actions{justify-content:flex-end}
 
@@ -136,6 +142,7 @@ button[data-ai]{position:relative}
 header>button .ai-badge{position:absolute;top:4px;right:10px}
 .ai-notice{margin:0 0 10px;border-color:#b3261e;font-weight:700}
 .ai-news{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+.ai-badge-help{margin:4px 0 8px;padding:6px 10px;border-left:3px solid #b3261e;background:#fdf3f2}.ai-badge-help p{margin:2px 0}
 .ai-note{border:1px solid var(--line);border-radius:5px;padding:8px 10px;margin:8px 0}.ai-note p{margin:2px 0 6px}
 .ai-error{color:#8c1d18;font-weight:700}
 /* 引継ぎのメモ：@ai の写しと読みの対 */
@@ -150,7 +157,7 @@ header>button .ai-badge{position:absolute;top:4px;right:10px}
 .ai-link{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}.ai-link button{text-align:left}
 .ai-tie h4{margin:12px 0 0}.ai-tie-note{margin:4px 0 8px;font-size:12px}.ai-asked .ai-note button{margin-right:6px}
 .ai-write{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}.ai-write h4{margin:0}.ai-write textarea{width:100%;box-sizing:border-box;font-family:Consolas,monospace;margin-bottom:6px}
-.ai-draft{margin-top:8px}.ai-draft .ai-reading{font-weight:700;margin:2px 0 6px}.ai-draft pre.ai-copy{margin:0 0 6px;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}.ai-effect{border-left:3px solid #c98a00;padding-left:8px}
+.ai-draft{margin-top:8px}.ai-draft .ai-reading{font-weight:700;margin:2px 0 6px}.ai-draft pre.ai-copy{margin:0 0 6px;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}.ai-effect{border-left:3px solid #c98a00;padding-left:8px}.ai-advice{border-left:3px solid #4a78b8;padding-left:8px;overflow-wrap:anywhere}.ai-hint p{margin:2px 0;overflow-wrap:anywhere}
 
 /* 改善提案（記録からの提案 → 下書きのタスク） */
 .proposals .proposal-group{margin:14px 0 0;display:grid;gap:8px}
@@ -233,12 +240,66 @@ footer .undo{margin-left:12px;min-height:26px;padding:2px 8px}
 .due-tag.over{background:#fde8e6;color:#a12a1f}.due-tag.today{background:#fff0d6;color:#8a5200}.due-tag.soon{background:#e6eef7;color:#1d4f91}
 .task .row-marks{display:flex;gap:5px;align-items:center;margin-top:2px}.pin-mark{font-size:12px;line-height:1}
 .quick-facts input:not([type=checkbox]){width:auto;flex:1 1 130px;min-width:0}.quick-facts input[type=date]{flex:0 0 auto}.quick-pin{display:inline-flex;gap:4px;align-items:center;font-size:12px;white-space:nowrap}.quick-pin input{width:auto}
-.composer .keep-draft{font:inherit;font-size:13px;min-height:28px;padding:2px 10px}
+/* 画像は左端、依頼先〜送信〜再送〜下書きは右にまとめて詰める。幅が足りなければ選択欄を縮めて1行に収め、それでも狭いときだけ折り返す */
+.composer .bar{flex-wrap:nowrap;align-items:flex-start}.composer .bar>label{flex:none}
+.composer{container-type:inline-size}.composer .send-row{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:4px}.composer .send-row select{flex:0 1 auto;min-width:64px}.composer .send-row button{flex:none}
+@container (max-width:570px){.composer .send-row{flex-wrap:wrap}}
+.composer :is(.keep-draft,.resend){font:inherit;font-size:13px;min-height:28px;padding:2px 10px}
 /* プロジェクトの登録（L18）：見出しの横の＋ */
 .projects-head{display:flex;align-items:center;justify-content:space-between;gap:4px}.projects-head h3{min-width:0}.projects-head .project-add{flex:none;width:auto;min-height:26px;min-width:26px;padding:2px 5px;justify-content:center}.projects-head .project-add svg{width:14px}
 .projects .projects-head{margin:0 6px 12px}.projects .projects-head h3{margin:0}.projects .projects-head .project-add{margin:0;border-color:var(--line);background:#fff}
+/* 左の欄の幅（pane-size.js）：初めの幅を広げ、境界の区切りのドラッグ・左右キーで変えられる。画面が狭いときは欄のほうが縮み、詳細に幅を残す */
+.workspace .projects{width:clamp(120px,13vw,190px);min-width:100px;flex:0 1 auto}
+.workspace .tasklist{width:clamp(240px,26vw,340px);min-width:180px;flex:0 1 auto}
+.workspace .detail{min-width:min(320px,45%)}
+.pane-sizer{flex:none;width:8px;margin:0 -4px;position:relative;z-index:3;cursor:col-resize;touch-action:none;user-select:none}
+.pane-sizer:hover,.pane-sizer:focus-visible,.pane-sizer.dragging{background:#9db7d6}
+.pane-sizer:focus-visible{outline:2px solid #5486b0;outline-offset:-2px}
+body.pane-sizing{cursor:col-resize;user-select:none}
+/* 一覧の中身は欄の幅で折り返す（長い親タスク名の選択肢に引っぱられて、欄の中身がはみ出さないように） */
+.tasklist .bar{flex-wrap:wrap}
+.quick-add{grid-template-columns:minmax(0,1fr)}.quick-facts .quick-pin{max-width:100%;min-width:0}.quick-facts input[type=date]{flex:0 1 auto;min-width:0}
 .execution-brief .brief-hint{margin:6px 0 0;font-size:13px;color:#4a5568}
-/* 次にすること：途中経過の結果のすぐ下に、案内の1行・回答から抜き出した文・押すボタン */
+/* 次にすること：途中経過の結果のすぐ下に、案内の1行・優先度の高い順の候補（行ごと押せる）・候補にない操作のボタン */
 .next-step{margin:12px 0;padding:14px 18px;border:1px solid #c9d6e8;border-radius:5px;background:#fff}.next-step h3{margin:0 0 4px;border:0;font-size:14px;color:#365376}.next-lead{margin:0 0 8px;font-weight:650;overflow-wrap:anywhere}
-.next-step h4{margin:10px 0 2px;font-size:13px;color:#4a5c70}.next-lines{margin:0 0 6px;padding-left:20px}.next-lines li{margin:3px 0;overflow-wrap:anywhere}.next-step .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.next-choices{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:4px}.next-choices .next-choice{display:grid;grid-template-columns:52px minmax(0,1fr);align-items:center;gap:8px;width:100%;min-height:0;padding:4px 10px;line-height:1.4;text-align:left;white-space:normal;border:1px solid #c9d6e8;border-radius:5px;background:#fff;color:var(--text)}
+.next-choices li:first-child .next-choice{border:2px solid var(--blue);background:#f1f6fd}.next-choices .next-choice:hover{background:var(--selected)}.next-choices .next-choice[aria-current=true]{background:var(--selected);box-shadow:inset 4px 0 var(--blue)}
+.choice-rank{justify-self:start;margin-top:1px;padding:0 6px;border:1px solid #9aa9bd;border-radius:9px;font-size:12px;line-height:19px;white-space:nowrap;color:#33475f;background:#fff}.choice-rank[data-rank=最優先]{border-color:var(--blue);background:var(--blue);color:#fff;font-weight:700}.choice-rank[data-rank=高]{border-color:var(--blue);color:var(--blue);font-weight:700}
+.choice-body{display:flex;align-items:baseline;gap:10px;min-width:0;white-space:nowrap}.choice-body strong{flex:0 1 auto;min-width:0;font-weight:650;overflow:hidden;text-overflow:ellipsis}.choice-detail{flex:1 1 0;min-width:0;font-size:13px;color:#40536b;overflow:hidden;text-overflow:ellipsis}.choice-body small{flex:0 100 auto;min-width:0;margin-left:auto;font-size:12px;overflow:hidden;text-overflow:ellipsis}
+/* 狭い欄（左右分割など）：題を折り返して全部見せ、説明は隠す（全文はツールチップ）。担当は題の下 */
+.next-choices{container-type:inline-size}@container (max-width:460px){.choice-body{flex-wrap:wrap;gap:0 10px}.choice-body strong{flex:1 1 100%;white-space:normal;overflow-wrap:anywhere}.choice-detail{display:none}.choice-body small{margin-left:0}}
+.next-step .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+/* 候補の中身（2026-12-17）：左右に分けず、見せている候補の行のすぐ下に開く（ほかの行の下には出さない）。説明の全文・押すと何が起きるか・送る文と「送る」ボタン */
+.next-body{margin-bottom:8px}.next-body .next-choices{margin:0}
+.choice-card{min-width:0;margin:4px 0 6px 18px;padding:8px 12px;border:1px solid #c9d6e8;border-left:4px solid var(--blue);border-radius:5px;background:#f7faff}
+/* 開いている行：題は折り返して全部見せ、行の中の説明は中身の欄に任せる */
+.next-choices li.open .choice-body strong{white-space:normal;overflow-wrap:anywhere}.next-choices li.open .choice-detail{display:none}
+.choice-card .card-detail{margin:0 0 4px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+/* 送る文は2行まで（続きはスクロール。全文は返信の欄にも入る） */
+.choice-card .card-text{margin:0;max-height:3em;overflow:auto;padding:2px 8px;border:1px solid #d5dfec;border-radius:4px;background:#fff;font-family:inherit;font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.choice-card .card-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:6px}.choice-card .card-who{flex:1 1 200px;margin:0;font-size:12px;color:#40536b}
+.choice-card .card-actions button{min-height:0;padding-top:4px;padding-bottom:4px}
+/* 狭い欄（左右分割など）：字下げを減らし、ボタンの文字を折り返さない */
+@container (max-width:460px){.choice-card{margin-left:6px;padding:6px 8px}.choice-card .card-actions button{white-space:nowrap}}
 .full-reply{margin:12px 0}.full-reply summary{cursor:pointer;font-size:13px}
+/* いちばん新しい依頼の様子（L20）：一覧の行の札・見出しの数。色だけで区別しない（印と文字の両方） */
+.run-badge{grid-column:2;justify-self:start;padding:0 7px;border:1px solid #b9c4d3;border-radius:9px;font-size:11px;line-height:17px;white-space:nowrap;color:#33475f;background:#fff}
+.run-badge.run-running{border-color:#2f6fb5;color:#164f99;background:#eaf2fc}
+.run-badge.run-answered{border-color:#459673;color:#11613e;background:#e5f6ed}
+.run-badge.run-stopped{border-color:#bc792f;color:#884000;background:#fff3db}
+.run-badge.run-error{border-color:#c95252;color:#a02121;background:#ffeded}
+.run-badge.run-limit{border-color:#9269bd;color:#67409a;background:#f4ecff}
+.queue-task .run-badge{grid-column:1}
+.run-counts{display:flex;flex-wrap:wrap;gap:4px;margin:0 6px 8px}.run-counts[hidden]{display:none}.run-counts .run-count{width:auto;min-height:24px;padding:1px 8px;font-size:12px}.run-counts .run-count[aria-pressed=true]{background:#374559;color:#fff;border-color:#374559}
+.technical-log.live .live-log{max-height:30vh}
+/* 実行中の「最新の状況」：いつも1行。長い報告は切り、全文は重ねたときに出す */
+.run-latest{margin:0;font-size:13px;color:#33475f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.run-latest .latest-time{margin-right:8px;font-variant-numeric:tabular-nums}.run-latest .latest-move{margin-right:8px;font-weight:650}
+
+/* コマンドの承認（Issue #29）：承認待ちの札・詳細の承認の欄。色だけでなく「？」の印と文字でも分ける */
+.run-badge.run-approval,.run-count.run-approval{border-color:#a86b00;color:#6b4500;background:#fff4dc}
+.approval-request{margin:12px 0;padding:12px 16px;border:1px solid #d9a440;border-left:3px solid #a86b00;border-radius:5px;background:#fffaf0}
+.approval-request h4{margin:0 0 4px;font-size:14px;color:#6b4500}.approval-request>p{margin:0 0 8px;font-size:13px}
+.approval-item+.approval-item{margin-top:12px;padding-top:12px;border-top:1px solid #ecd9b0}
+.approval-summary{margin:0 0 8px;padding:8px 10px;max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#fff;border:1px solid #e3d3ad;border-radius:4px;font-size:12.5px}
+.approval-status{margin:6px 0 0;font-size:13px;color:#4a5568}.approval-status:empty{display:none}
+.queue-task.queue-approval .reason{color:#6b4500;font-weight:600}

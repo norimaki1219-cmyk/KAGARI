@@ -15,6 +15,7 @@ struct Task {
     title: String,
     parent: String,
     state: u32,
+    followup: bool,
     agent: String,
     model: String,
     effort: String,
@@ -101,6 +102,7 @@ fn parse(text: &str) -> Result<Space, String> {
                     title,
                     parent: val(21),
                     state: val(4).parse().map_err(|_| "作業状態が不明です")?,
+                    followup: false,
                     agent: if val(3) == "1" {
                         "Claude Code"
                     } else {
@@ -238,16 +240,74 @@ fn week_file(project:&str,monday:&str)->Result<PathBuf,String>{
 fn workspace() -> Result<Space, String> {
     match fs::read_to_string(home()?.join("workspace.tsv")) {
         Ok(v) => {
-            let space=parse(&v)?;
+            let mut space=parse(&v)?;
             if space.tasks.iter().any(|t|t.key.starts_with("old-")){
                 kagari_core::desktop_ops::migrate_task_ids()?;
-                return parse(&fs::read_to_string(home()?.join("workspace.tsv")).map_err(|e|e.to_string())?)
+                space=parse(&fs::read_to_string(home()?.join("workspace.tsv")).map_err(|e|e.to_string())?)?;
+            }
+            for task in &mut space.tasks {
+                task.followup = kagari_core::desktop_ops::awaiting_followup(task.state as usize, &task.folders);
             }
             Ok(space)
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Space::default()),
         Err(e) => Err(e.to_string()),
     }
+}
+// いちばん新しい依頼の様子（一覧の札・見出しの数・詳細の途中経過）。自動の読み直しが決まった間隔で呼ぶ。
+// 読むだけ：台帳は書き換えない（番号のない旧版の形の移し替えもしない）。完了のタスクは見ない。
+// stamp は台帳の更新時刻。変わっていたら、画面が台帳を読み直す。
+#[derive(Serialize)]
+struct Glance { key: String, run: String, kind: &'static str, started: u64, last: u64 }
+#[derive(Serialize)]
+struct Glances { stamp: u64, runs: Vec<Glance> }
+#[tauri::command]
+async fn run_glances() -> Result<Glances, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let path = home()?.join("workspace.tsv");
+        let text = match fs::read_to_string(&path) {
+            Ok(v) => v,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Glances { stamp: 0, runs: vec![] }),
+            Err(e) => return Err(e.to_string()),
+        };
+        let stamp = fs::metadata(&path).and_then(|m| m.modified()).ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let runs = parse(&text)?.tasks.into_iter().filter(|t| t.state != 3).filter_map(|t| {
+            let keys: Vec<String> = t.folders.into_iter().filter(|s| segment(s)).collect();
+            kagari_core::desktop_ops::run_glance(&keys).map(|g| Glance { key: t.key, run: g.run, kind: g.kind, started: g.started, last: g.last })
+        }).collect();
+        Ok(Glances { stamp, runs })
+    }).await.map_err(|e| e.to_string())?
+}
+// コマンドの承認（Issue #29）。タスクに付いた履歴のフォルダーのうち、実行中の回が待っている承認を返す。読むだけ。
+#[derive(Serialize)]
+struct PendingApproval { key: String, summary: String }
+fn task_folders(key: &str) -> Result<Vec<String>, String> {
+    let text = match fs::read_to_string(home()?.join("workspace.tsv")) {
+        Ok(v) => v,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("タスクが見つかりません".into()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let task = parse(&text)?.tasks.into_iter().find(|t| t.key == key).ok_or("タスクが見つかりません。一覧を更新してください")?;
+    Ok(task.folders.into_iter().filter(|s| segment(s)).collect())
+}
+#[tauri::command]
+async fn approvals(key: String) -> Result<Vec<PendingApproval>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let keys = task_folders(&key)?;
+        Ok(kagari_core::desktop_ops::approvals(&keys).into_iter().map(|p| PendingApproval { key: p.key, summary: p.summary }).collect())
+    }).await.map_err(|e| e.to_string())?
+}
+// 答えは「今回だけ許可」（allow=true）か「拒否」だけ。approval・summary は画面が見せていた承認と文で、ちがえば送らない。
+#[tauri::command]
+async fn answer_approval(window: tauri::WebviewWindow, key: String, approval: String, summary: String, allow: bool) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let keys = task_folders(&key)?;
+        kagari_core::desktop_ops::answer_approval(&keys, &approval, &summary, allow)
+    }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 fn move_task(child:String,parent:Option<String>,expected:String)->Result<(),String>{
@@ -665,6 +725,21 @@ fn main() {
     }
     tools_view::put_activation(args.iter().filter_map(|v|v.to_str()).collect());
     use tauri::Manager;
+    // Keep an isolated UI test from activating the user's running instance.
+    // Only opt in for a synthetic workspace and a separate WebView profile.
+    let mut context = tauri::generate_context!();
+    let isolated = ["KAGARI_OPEN_FIXTURE", "KAGARI_AI_FIXTURE", "KAGARI_REPLY_FIXTURE"]
+        .iter().all(|key| std::env::var(*key).as_deref() == Ok("1"))
+        && std::env::var_os("LOCALAPPDATA").is_some_and(|dir| {
+            let local = PathBuf::from(dir);
+            local.is_absolute() && local.ends_with("local")
+                && local.join("RustAIWorkspace/.isolated-ui-test").is_file()
+        })
+        && std::env::var_os("WEBVIEW2_USER_DATA_FOLDER")
+            .is_some_and(|dir| Path::new(&dir).is_absolute());
+    if isolated {
+        context.config_mut().identifier.push_str(".fixture");
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
             tools_view::put_activation(argv.iter().skip(1).map(String::as_str).collect());
@@ -677,7 +752,7 @@ fn main() {
         }))
         .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release()}})
         .invoke_handler(tauri::generate_handler![
-            workspace,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
+            workspace,run_glances,approvals,answer_approval,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
             week_plan,
             kpi_records,
             submit_reply,
@@ -692,12 +767,12 @@ fn main() {
             run_review::move_conversation,
             model_pane::model_bounds,tools_view::feed_action,tools_view::take_activation,tools_view::tool_records,tools_view::guard_task,tools_view::create_task,tools_view::attach_task,
             usage::usage_limits,
-            proposals::proposal_facts,proposals::propose_task,materials::task_materials,materials::material_text,materials::material_open,materials::open_cad,
+            proposals::proposal_facts,proposals::propose_task,materials::task_materials,materials::material_candidates,materials::material_text,materials::material_open,materials::open_cad,
             ai_place::open_ai,ai_place::ai_counts,ai_place::ai_threads,ai_place::ai_messages,ai_place::ai_links,ai_place::ai_link,ai_place::ai_unlink,ai_place::ai_check,ai_place::ai_post,ai_place::ai_template,ai_place::ai_note_rest,ai_place::ai_ask,
             document_map::document_map,tools_view::save_period,tools_view::task_files,tools_view::start_shell,tools_view::project_graph,tools_view::project_document,tools_view::save_graph,
             attachment
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("KAGARI startup");
 }
 
@@ -709,3 +784,55 @@ mod materials;
 mod global_files;
 mod document_map;
 mod model_pane;
+
+#[test]
+#[ignore = "Run in an isolated LOCALAPPDATA with KAGARI_FOLLOWUP_TEST set to that directory"]
+fn followup_workspace_matches_counts() {
+    let root = home().unwrap();
+    assert_eq!(root.parent().unwrap(), Path::new(&std::env::var_os("KAGARI_FOLLOWUP_TEST").unwrap()));
+    fs::create_dir(&root).unwrap(); // never reuse an existing workspace
+    let mut data = String::from("P\tkagari\n");
+    for (i, (title, state)) in [
+        ("未着手", "0"), ("回答受領", "0"), ("別セッション", "0"),
+        ("最新がエラー", "0"), ("作業中", "1"), ("確認待ち", "2"), ("完了", "3"),
+    ].iter().enumerate() {
+        let key = format!("{:032x}", i+1);
+        let folder = (i+1).to_string();
+        let mut row = vec![""; 22];
+        row[..5].copy_from_slice(&["T","kagari",title,"0",state]);
+        row[12] = &folder;
+        row[20] = &key;
+        data.push_str(&format!("{}\n",row.join("\t")));
+        if i == 2 { data.push_str(&format!("S\t0\tother\tbranch\t\t88\t\t\t{key}\n")); }
+    }
+    let ledger = root.join("workspace.tsv");
+    fs::write(&ledger, &data).unwrap();
+    let run = |folder: &str, id: &str, error: bool| {
+        let dir = root.join("history").join(folder).join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("meta.txt"), "test").unwrap();
+        fs::write(dir.join("reply.md"), "ok").unwrap();
+        if error { fs::write(dir.join("error.txt"), "failed").unwrap(); }
+    };
+    for key in ["2","88","4","5","6","7"] { run(key,"10",false); }
+    run("4","20",true);
+    let check = |expected: [usize;5]| {
+        let before = fs::read(&ledger).unwrap();
+        let space = workspace().unwrap();
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+        let mut counts = [0usize;5];
+        for t in &space.tasks { counts[if t.followup {4} else {t.state as usize}] += 1; }
+        assert_eq!(counts, expected);
+        assert_eq!(counts, kagari_core::desktop_ops::proposal_facts("kagari").unwrap().counts);
+        // proposal_facts can append progress history. The stored states must stay unchanged.
+        assert_eq!(space.tasks.iter().map(|t| t.state).collect::<Vec<_>>(), [0,0,0,0,1,2,3]);
+        space
+    };
+    let space = check([2,1,1,1,2]);
+    assert_eq!(space.tasks.iter().map(|t|t.followup).collect::<Vec<_>>(),[false,true,true,false,false,false,false]);
+    fs::write(root.join("display.json"),serde_json::to_vec_pretty(&space).unwrap()).unwrap();
+    run("3","30",true);
+    check([3,1,1,1,1]);
+    run("3","40",false);
+    check([2,1,1,1,2]);
+}
