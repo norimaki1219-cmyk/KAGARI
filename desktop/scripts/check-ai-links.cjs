@@ -8,7 +8,7 @@ const reading='オーナーへの依頼：提案を許す。',copy='req @Owner (
 const duet={thread:'57',place:'duet',placeLabel:'# Duet',title:'Duet の参加'};
 writeSpace(rootDir,project,[taskRow({project,title:'見積もりを出す',state:1,id:A}),taskRow({project,title:'在庫を数える',state:0,id:B})]);
 const link=(n)=>({task:'t-261211-001',thread:57,n,place:'duet',placeLabel:'# Duet',title:'Duet の参加'});
-fs.writeFileSync(path.join(store,'ai-summary.json'),JSON.stringify({toMe:0,openProposals:0,toMeLatest:[],taskLinks:[link(2),link(1),{task:'t x',thread:57,place:'duet'}]}));
+fs.writeFileSync(path.join(store,'ai-summary.json'),JSON.stringify({toMe:0,unread:0,openProposals:0,toMeLatest:[],taskLinks:[link(2),link(1),{task:'t x',thread:57,place:'duet'}]}));
 fs.writeFileSync(path.join(store,'ai-threads.json'),JSON.stringify({places:[{code:'duet',label:'# Duet',threads:1,level:'rw',readerLabels:['オーナー','Duet']}],
  threads:[{id:57,place:'duet',placeLabel:'# Duet',title:'Duet の参加',createdByLabel:'Duet',updatedAt:'2026-12-11T12:00:00Z',count:1}]}));
 fs.writeFileSync(path.join(store,'ai-messages-57.json'),JSON.stringify({thread:{id:57,place:'duet',placeLabel:'# Duet',title:'Duet の参加'},messages:[
