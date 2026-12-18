@@ -151,8 +151,9 @@ function ranked(list,optional){
 const low=(list,rank='低')=>list.map(v=>({...v,rank}));
 
 const WAITS='AI が返事を待っています。答えを選んでください（上ほど優先）。';
-// 回答があなたの返事を待っているか（決めることの表・問いがある）。一覧の札「あなたの回答待ち」に使う。詳細の案内と食い違わないよう、同じ見分けを通す
-export const awaitsAnswer=reply=>nextStep({reply}).lead===WAITS;
+// 回答のあと、次に動くのは誰か。一覧の札に使う。詳細の案内と食い違わないよう、同じ見分けを通す
+// 'waiting'：決めることの表・問いがあり、あなたの返事を待っている。'yours'：「次にすること」に、あなたが担当の項目がある。''：報告だけ（続きを頼むか、完了にするか）
+export const replyTurn=reply=>nextStep({reply}).turn;
 
 // 状態と回答から、案内の1行（lead）と候補（choices）を返す。go：候補がないときに、いちばんに押すボタン（'latest'・'refresh'・''）
 // more：5つに入りきらなかった「次にすること」の数
@@ -197,5 +198,6 @@ export function nextStep({reply='',request='',waiting=false,running=false,approv
   :steps.length||pending.length?'まだ残っている作業があります。次にすることを選んでください（上ほど優先）。'
   :settled?'合格と判定済みです。次にすることを選んでください（上ほど優先）。'
   :'作業の報告が届いています。次にすることを選んでください（上ほど優先）。';
- return {lead,choices,more:own.filter(v=>!shown.has(v.text)).length,go:''};
+ const turn=answers.length?'waiting':steps.some(s=>s.who==='you'&&!/^(?:特に)?(?:なし|ありません)/.test(s.topic||s.text))?'yours':'';
+ return {lead,turn,choices,more:own.filter(v=>!shown.has(v.text)).length,go:''};
 }
