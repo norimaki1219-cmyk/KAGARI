@@ -59,6 +59,11 @@ assert.equal(decisions('```\n'+table(['| Q1 | 例 | 例 | A |'])+'\n```').length
 s=nextStep({reply:'書き出しました。\n\n印刷用の余白は確かめていません。\n\nこのまま進めてよいですか？'});
 assert.deepEqual(titles(s).slice(0,3),['「はい」と答える','「いいえ」と答えて、理由を伝える','残りの作業を進めてもらう']);
 assert.equal(titles(nextStep({reply:'どの色にしますか？'}))[0],'AI の問いに答える');
+// かっこの中の「？」（札の名前・画面の文言の引用）は問いではない
+s=nextStep({reply:'ふだんの画面に「？ 承認待ち」の札が出るかを確かめる手順です。画面に「保存しますか？」と出たら閉じます。\n\n## 次にすること\n- 利用者｜札を見る — タスク一覧を開き、「？ 承認待ち」の札を見る。'});
+assert.equal(s.choices[0].title,'札を見る');assert(!titles(s).some(t=>t.includes('「はい」')),titles(s).join(' / '));
+s=nextStep({reply:'札は「？ 承認待ち」です。このまま進めてよいですか？'});
+assert.equal(titles(s)[0],'「はい」と答える');assert.equal(s.choices[0].text,'「このまま進めてよいですか？」への返事：はい、お願いします。');
 
 // 6. 回答から読めないとき・判定のあと・完了のあとも、5つの候補が出る
 for(const [name,input,first] of [['報告だけ',{reply:'終わりました。'},'成果をチェックする'],['合格',{reply:'終わりました。',verdict:'合格'},'完了にする'],['要修正',{reply:'終わりました。',verdict:'要修正',note:'余白を直す'},'修正点を伝えて、直してもらう'],['完了',{reply:'終わりました。',done:true},'次に進める案を出してもらう'],

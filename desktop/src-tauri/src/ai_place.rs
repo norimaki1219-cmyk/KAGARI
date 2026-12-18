@@ -70,6 +70,8 @@ pub struct AiNote {
 #[serde(rename_all = "camelCase")]
 pub struct AiCounts {
     to_me: u64,
+    /// 自分宛てで、まだ読んだ印のない発言の数（7日の区切りはない）。赤い数はこれと proposals の合計（2026-12-16 オーナー決定）。
+    unread: u64,
     proposals: u64,
     latest: Vec<AiNote>,
     tasks: Vec<AiTask>,
@@ -92,6 +94,7 @@ pub fn digest(raw: &str) -> Result<AiCounts, String> {
     let bad = || "@ai の応答を読み取れません".to_string();
     let v: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|_| bad())?;
     let to_me = v["toMe"].as_u64().ok_or_else(bad)?;
+    let unread = v["unread"].as_u64().ok_or_else(bad)?;
     let proposals = v["openProposals"].as_u64().ok_or_else(bad)?;
     let latest = v["toMeLatest"]
         .as_array()
@@ -120,7 +123,7 @@ pub fn digest(raw: &str) -> Result<AiCounts, String> {
                 .then(|| AiTask { task, thread, place, place_label: clip(&l["placeLabel"], 40), title: clip(&l["title"], 200) })
         })
         .collect();
-    Ok(AiCounts { to_me, proposals, latest, tasks })
+    Ok(AiCounts { to_me, unread, proposals, latest, tasks })
 }
 /// 読む先（/api/ai/ の下）と、検証用の応答のファイル名。スレッドの番号は数字だけ。
 pub fn path_of(what: &str, thread: &str) -> Result<(String, String), String> {
@@ -1037,24 +1040,24 @@ mod tests {
     }
     #[test]
     fn digest_keeps_only_what_the_screen_shows() {
-        let raw = r#"{"since":"2026-12-04T00:00:00Z","toMe":2,"openProposals":1,"taskLinks":[{"task":"t-1","thread":5,"title":"x"}],
+        let raw = r#"{"since":"2026-12-04T00:00:00Z","toMe":2,"unread":5,"openProposals":1,"taskLinks":[{"task":"t-1","thread":5,"title":"x"}],
           "toMeLatest":[{"id":9,"thread":57,"place":"duet","n":3,"by":"duet","byLabel":"Duet","text":"req @Owner (ac.open)","ja":"オーナーへの依頼：許す。","createdAt":"2026-12-11T12:00:00Z"},
                         {"id":8,"thread":4,"place":"bad place","by":"muse","ja":"x","createdAt":"t"},
                         {"id":7,"thread":"4","place":"all","by":"muse","ja":"x","createdAt":"t"}]}"#;
         let c = digest(raw).unwrap();
-        assert_eq!((c.to_me, c.proposals), (2, 1));
+        assert_eq!((c.to_me, c.unread, c.proposals), (2, 5, 1));
         assert_eq!(c.latest, vec![AiNote { by: "Duet".into(), reading: "オーナーへの依頼：許す。".into(), place: "duet".into(), thread: "57".into(), at: "2026-12-11T12:00:00Z".into() }]);
         // 依頼とスレッドのつながり：場所のないもの・番号でないものは捨てる
         assert!(c.tasks.is_empty());
-        let c = digest(r##"{"toMe":0,"openProposals":0,"taskLinks":[{"task":"t-261211-001","thread":57,"n":3,"place":"duet","placeLabel":"# Duet","title":"Duet の参加"},{"task":"t 1","thread":57,"place":"duet"},{"task":"t-2","thread":"57","place":"duet"}]}"##).unwrap();
+        let c = digest(r##"{"toMe":0,"unread":0,"openProposals":0,"taskLinks":[{"task":"t-261211-001","thread":57,"n":3,"place":"duet","placeLabel":"# Duet","title":"Duet の参加"},{"task":"t 1","thread":57,"place":"duet"},{"task":"t-2","thread":"57","place":"duet"}]}"##).unwrap();
         assert_eq!(c.tasks, vec![AiTask { task: "t-261211-001".into(), thread: "57".into(), place: "duet".into(), place_label: "# Duet".into(), title: "Duet の参加".into() }]);
     }
     #[test]
     fn digest_rejects_other_shapes() {
-        for raw in ["", "<html>", r#"{"error":"need_view"}"#, r#"{"toMe":"2","openProposals":1}"#, r#"{"toMe":2}"#] {
+        for raw in ["", "<html>", r#"{"error":"need_view"}"#, r#"{"toMe":"2","unread":0,"openProposals":1}"#, r#"{"toMe":2}"#, r#"{"toMe":2,"openProposals":1}"#, r#"{"toMe":2,"unread":"1","openProposals":1}"#] {
             assert!(digest(raw).is_err(), "{raw}");
         }
-        assert_eq!(digest(r#"{"toMe":0,"openProposals":0}"#).unwrap().latest.len(), 0);
+        assert_eq!(digest(r#"{"toMe":0,"unread":0,"openProposals":0}"#).unwrap().latest.len(), 0);
     }
     #[test]
     fn fixed_targets() {

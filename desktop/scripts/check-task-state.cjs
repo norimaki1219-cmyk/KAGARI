@@ -77,6 +77,18 @@ await ev("document.querySelector('#detail h2').dispatchEvent(new PointerEvent('p
 assert.equal(await ev("!!document.querySelector('#status .undo')"),false);
 assert.equal(stateOf(C),'3');
 
+// 完了したタスクは、親の変更先にも検索結果にも出さない。古い候補からの変更も拒否する。
+await menu('画面の直し');
+await pickMenu('親タスクを変更…');
+const destinations=()=>texts('.parent-picker option');
+assert.ok((await destinations()).includes('ログの整理'));
+assert.ok(!(await destinations()).includes('資料の見直し'));
+await ev("(()=>{const s=document.querySelector('.parent-picker input');s.value='資料の見直し';s.dispatchEvent(new Event('input'))})()");
+assert.deepEqual(await destinations(),['最上位（親なし）']);
+await ev("document.querySelector('.parent-picker').close()");
+assert.match(await call('move_task',{child:B,parent:C,expected:''}),/完了したタスク/);
+assert.equal(rows().find(r=>r[20]===B)[21],'');
+
 // 3. 絞った一覧（確認待ちだけ）で状態を変えると、その行は外れ、次の行を選ぶ。元に戻すと戻る
 await ev("(()=>{const d=document.querySelector('.task-filters');d.open=true;const s=d.querySelector('select[aria-label=\"状態\"]');s.value='2';s.dispatchEvent(new Event('change'))})()");
 await until("document.querySelectorAll('.tasklist .task').length===2",'確認待ちの一覧');

@@ -1,6 +1,6 @@
 import {modulePage} from './modules.js';
 import {toolDialog} from './tool-dialog.js';
-import {aiLabel,askFold,askFor} from './ai-view.js';
+import {aiLabel,aiTotal,askFold,askFor} from './ai-view.js';
 import {materialsFold} from './materials-view.js';
 import {projectTree,projectLabel,savedLayout,saveLayout} from './project-tree.js';
 import {paneSizer,savedWidth} from './pane-size.js';
@@ -96,7 +96,7 @@ function loadAi(force){
  return aiBusy;
 }
 function paintAi(){
- const label=aiLabel(aiState.counts),total=aiState.counts?aiState.counts.toMe+aiState.counts.proposals:0;
+ const label=aiLabel(aiState.counts),total=aiTotal(aiState.counts);
  for(const b of document.querySelectorAll('button[data-ai]')){
   const name=label?'@ai　'+label:'@ai';b.title=label?name:(b.dataset.ai||name);b.setAttribute('aria-label',name);
   let badge=b.querySelector('.ai-badge');if(!badge){badge=doc('small','ai-badge');b.append(badge)}
@@ -825,7 +825,7 @@ function chooseParent(task){
  const byKey=new Map(space.tasks.map(t=>[t.key,t])),excluded=new Set([task.key]),descendants=new Map();
  for(const t of space.tasks){if(!descendants.has(t.parent))descendants.set(t.parent,[]);descendants.get(t.parent).push(t.key)}
  const queue=[task.key];for(const id of queue)for(const child of descendants.get(id)||[])if(!excluded.has(child)){excluded.add(child);queue.push(child)}
- const candidates=space.tasks.filter(t=>t.project.toLowerCase()===task.project.toLowerCase()&&!excluded.has(t.key));
+ const candidates=space.tasks.filter(t=>t.state!==3&&t.project.toLowerCase()===task.project.toLowerCase()&&!excluded.has(t.key));
  const path=t=>{const names=[],seen=new Set();while(t&&!seen.has(t.key)){seen.add(t.key);names.unshift(taskName(t));t=byKey.get(t.parent)}return names.join(' › ')};
  const search=doc('input'),list=doc('select');search.type='search';search.placeholder='親タスクを検索';search.setAttribute('aria-label',search.placeholder);list.size=8;list.setAttribute('aria-label','移動先');
  const save=btn('変更する',async()=>{
@@ -834,7 +834,13 @@ function chooseParent(task){
   catch(e){status.textContent=String(e);save.disabled=false}
  },null,'primary');
  const status=doc('p','muted');
- function filter(){const q=search.value.trim().toLowerCase(),prior=list.value;list.replaceChildren(new Option('最上位（親なし）',''));for(const t of candidates){const label=path(t);if(label.toLowerCase().includes(q))list.add(new Option(label,t.key))}list.value=prior;save.disabled=list.selectedIndex<0||list.value===task.parent}
+ function filter(){
+  const q=search.value.trim().toLowerCase(),prior=list.selectedIndex<0?null:list.value;
+  list.replaceChildren(new Option('最上位（親なし）',''));
+  for(const t of candidates){const label=path(t);if(label.toLowerCase().includes(q))list.add(new Option(label,t.key))}
+  if(prior===null)list.selectedIndex=-1;else list.value=prior;
+  save.disabled=list.selectedIndex<0||list.value===task.parent;
+ }
  search.oninput=filter;list.onchange=()=>{save.disabled=list.selectedIndex<0||list.value===task.parent};
  filter();list.value=task.parent;save.disabled=true;
  const actions=doc('div','actions');actions.append(btn('キャンセル',()=>dialog.close()),save);
@@ -1047,9 +1053,11 @@ async function loadGlance(){
 // 一覧の行の札・ホームの確認待ちの行の札・見出しの数を、今ある画面の上で差し替える（描き直さない）
 function paintGlance(){
  document.querySelector('#detail .composer')?.paintResend?.();
- const now=Date.now();
+ const now=Date.now(),states=new Map(space.tasks.map(t=>[t.key,t.state]));
  for(const row of document.querySelectorAll('.task[data-key],.queue-task[data-key]')){
-  const g=glances.get(row.dataset.key);let badge=row.querySelector(':scope>.run-badge');
+  // 「回答あり」の札は、確認待ちのタスクだけに出す（作業中・未着手の行にまで付くと多すぎる）
+  let g=glances.get(row.dataset.key);if(g?.kind==='answered'&&states.get(row.dataset.key)!==2)g=null;
+  let badge=row.querySelector(':scope>.run-badge');
   if(!g){badge?.remove();continue}
   if(!badge){badge=doc('span','run-badge');(row.querySelector(':scope>.list-name,:scope>strong')||row.lastChild).after(badge)}
   const cls='run-badge run-'+g.kind,text=badgeText(g,now),title=badgeTitle(g,now);
