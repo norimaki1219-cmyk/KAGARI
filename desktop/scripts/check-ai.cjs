@@ -143,6 +143,19 @@ await until("document.querySelector('.ai-write textarea')?.value===''",'送っ�
 assert.equal(await ev("window.__TAURI__.core.invoke('ai_post',{thread:'57&place=all',text:'say (ac.eye)',reading:'x'}).then(()=>'sent',e=>String(e))"),'スレッドの番号を確認してください');
 assert.equal(await ev("window.__TAURI__.core.invoke('ai_post',{thread:'57',text:"+JSON.stringify(draft)+",reading:''}).then(()=>'sent',e=>String(e))"),'検査の結果が、確かめたときと違います。もう一度「読みを確かめる」を押してください');
 assert.equal(sent().filter(s=>s.path==='messages').length,3,'送る本文が出たのは、断られた・分からない・送れたの3回だけ');
+// 送り方（Q33）：既定は鍵なし。「鍵つき・開始してよい」を選ぶと、頼むための鍵を付け、本文に grant だけを足す（写しは変えない。鍵の値は控えに書かない）
+await type(draft);await click("読みを確かめる");
+await until("document.querySelector('.ai-draft .ai-reading')?.textContent==="+JSON.stringify(draftReading),'送り方の前の読み');
+const way='.ai-write select[aria-label="送り方（許可の段）"]';
+assert.equal(await ev("document.querySelector('"+way+"').value"),'','既定は鍵なし');
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('"+way+" option'),o=>o.value)"),['','start','publish','ask']);
+await ev("(()=>{const s=document.querySelector('"+way+"');s.value='start';s.dispatchEvent(new Event('change'))})()");
+fs.writeFileSync(postFile,JSON.stringify({ok:true,message:{n:4,ja:draftReading},thread:{id:57},task:{id:'t-261211-010',title:'x'},proposal:null}));
+await click("この読みで送る");
+await status('送りました（#4）　依頼 t-261211-010 ができました');
+assert.deepEqual(sent().at(-1),{path:'messages',body:{text:'#1 '+draft,thread:57,grant:'start'},keyed:true});
+assert.equal(await ev("window.__TAURI__.core.invoke('ai_post',{thread:'57',text:"+JSON.stringify(draft)+",reading:"+JSON.stringify(draftReading)+",grant:'all'}).then(()=>'sent',e=>String(e))"),'送り方（許可の段）を確かめてください');
+assert.equal(sent().filter(s=>s.path==='messages').length,4,'許可の段が合わないときは送らない');
 
 await choose('all');
 await until("document.querySelector('.ai-read .ai-place')?.textContent.includes('（この場所は読むだけです）')",'読むだけの場所');

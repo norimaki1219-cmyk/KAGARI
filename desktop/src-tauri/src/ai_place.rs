@@ -240,6 +240,14 @@ try{
  $secret=ConvertTo-SecureString ([IO.File]::ReadAllText($keyfile).Trim())
  $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)
  try{$auth=@{Authorization='Bearer '+[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)}}finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)}
+ if($env:KAGARI_AI_KEYED -eq '1'){
+  if($env:KAGARI_AI_PATH -ne 'messages'){exit 2}
+  $rkfile=Join-Path $env:LOCALAPPDATA 'progress/secrets/request.dpapi'
+  if(!(Test-Path -LiteralPath $rkfile)){exit 6}
+  $rk=ConvertTo-SecureString ([IO.File]::ReadAllText($rkfile).Trim())
+  $rptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($rk)
+  try{$auth['x-ai-request-key']=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($rptr)}finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($rptr)}
+ }
  $body=[Text.Encoding]::UTF8.GetBytes($env:KAGARI_AI_BODY)
  $r=Invoke-WebRequest ('https://progress.eda-edamap.workers.dev/api/ai/'+$env:KAGARI_AI_PATH) -Method Post -Body $body -ContentType 'application/json; charset=utf-8' -Headers $auth -MaximumRedirection 0 -TimeoutSec 20 -UseBasicParsing
  [Console]::Out.Write([Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()))
@@ -256,6 +264,26 @@ try{
  exit 5
 }
 "#;
+/// 送り方（2026-12-18〜。@ai の N10 回D・オーナーの答え Q33）：頼むための鍵を付けるか、付けるなら許可の段。
+/// ""＝鍵なし（今までどおり）・"ask"＝鍵つき・頼むだけ・"start"＝鍵つき・開始してよい・"publish"＝鍵つき・公開してよい。
+/// 返すのは（鍵を付けるか, 本文の grant）。鍵の値は送る処理（SEND）の中で保管場所から読むだけで、画面にも本文にも出さない。
+pub fn permit_of(v: Option<&str>) -> Result<(bool, Option<&'static str>), String> {
+    match v.unwrap_or("") {
+        "" => Ok((false, None)),
+        "ask" => Ok((true, None)),
+        "start" => Ok((true, Some("start"))),
+        "publish" => Ok((true, Some("publish"))),
+        _ => Err("送り方（許可の段）を確かめてください".into()),
+    }
+}
+/// 送る本文に許可の段を足す（付けないときは本文そのまま＝今までと同じ）。
+pub fn with_grant(body: String, grant: Option<&str>) -> Result<String, String> {
+    let Some(g) = grant else { return Ok(body) };
+    let mut v: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    v["grant"] = g.into();
+    Ok(v.to_string())
+}
+const NO_REQUEST_KEY: &str = "頼むための鍵の控え（request.dpapi）がこのPCにありません。progress の scripts で控えを作るか、送り方を「鍵なし」にしてください";
 /// 写しは 1〜2000文字。頭の「#番号」を省いた写しには #1 を付ける（番号は @ai の側が付け直す）。
 fn copy_of(text: &str) -> Result<String, String> {
     let text = text.trim();
@@ -543,15 +571,20 @@ pub fn refusal(raw: &str) -> String {
     if said.is_empty() { "@ai に断られました。写しと場所を確かめてください".into() } else { said }
 }
 fn send(what: &str, body: String) -> Result<String, String> {
-    send_raw(what, body).map_err(Fail::text)
+    send_raw(what, body, false).map_err(Fail::text)
 }
-fn send_raw(what: &str, body: String) -> Result<String, Fail> {
+/// keyed：頼むための鍵を付けて送る（発言だけ。オーナーが送り方で選んだとき）
+fn send_raw(what: &str, body: String, keyed: bool) -> Result<String, Fail> {
     let other = |e: String| Fail::Other(e);
     let unsure = || Fail::Other(if what == "messages" { "送れたか分かりません。「スレッドを更新」で確かめてから、送り直してください".to_string() } else { "@ai で確かめられませんでした。通信を確かめて、もう一度押してください".to_string() });
     // 検証用：通信の代わりに、保存フォルダーの応答のファイルを読む。送る本文は ai-sent.jsonl に書き足す。error のある応答は「断られた」として扱う。
     if std::env::var_os("KAGARI_AI_FIXTURE").is_some() {
         let dir = home().map_err(other)?;
-        fixture_log(&serde_json::json!({ "path": what, "body": serde_json::from_str::<serde_json::Value>(&body).map_err(|e| other(e.to_string()))? })).map_err(other)?;
+        let mut line = serde_json::json!({ "path": what, "body": serde_json::from_str::<serde_json::Value>(&body).map_err(|e| other(e.to_string()))? });
+        if keyed {
+            line["keyed"] = true.into(); // 鍵の値は書かない
+        }
+        fixture_log(&line).map_err(other)?;
         let raw = fs::read_to_string(dir.join(if what == "check" { "ai-check.json" } else { "ai-post.json" })).map_err(|_| unsure())?;
         return if parsed(&raw).map(|v| v.get("error").is_some()).unwrap_or(false) { Err(Fail::Refused(refusal(&raw))) } else { Ok(raw) };
     }
@@ -561,6 +594,7 @@ fn send_raw(what: &str, body: String) -> Result<String, Fail> {
         .creation_flags(0x08000000)
         .env("KAGARI_AI_PATH", what)
         .env("KAGARI_AI_BODY", body)
+        .env("KAGARI_AI_KEYED", if keyed { "1" } else { "0" })
         .args(["-NoProfile", "-NonInteractive", "-Command", SEND])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -571,6 +605,7 @@ fn send_raw(what: &str, body: String) -> Result<String, Fail> {
         Some(4) => Err(other(NO_KEY.into())),
         Some(3) => Err(other("合言葉が合いません。進捗ダッシュボードの鍵の保管を確かめてください".into())),
         Some(5) => Err(Fail::Refused(refusal(&String::from_utf8_lossy(&out.stdout)))),
+        Some(6) => Err(other(NO_REQUEST_KEY.into())),
         _ => Err(unsure()),
     }
 }
@@ -669,17 +704,18 @@ pub async fn ai_check(window: tauri::WebviewWindow, text: String) -> Result<AiDr
     tauri::async_runtime::spawn_blocking(move || send("check", body_of("check", "", &text)?).and_then(|raw| digest_check(&raw))).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub async fn ai_post(window: tauri::WebviewWindow, thread: String, text: String, reading: String) -> Result<serde_json::Value, String> {
+pub async fn ai_post(window: tauri::WebviewWindow, thread: String, text: String, reading: String, grant: Option<String>) -> Result<serde_json::Value, String> {
     if window.label() != "main" {
         return Err("メイン画面から操作してください".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let body = body_of("messages", &thread, &text)?;
+        let (keyed, grant) = permit_of(grant.as_deref())?;
+        let body = with_grant(body_of("messages", &thread, &text)?, grant)?;
         let now = digest_check(&send("check", body_of("check", "", &text)?)?)?;
         if !now.ok || reading.is_empty() || now.reading != reading {
             return Err("検査の結果が、確かめたときと違います。もう一度「読みを確かめる」を押してください".to_string());
         }
-        digest_posted(&send("messages", body)?)
+        digest_posted(&send_raw("messages", body, keyed).map_err(Fail::text)?)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -696,11 +732,12 @@ pub fn ai_note_rest(note: String) -> usize {
 /// タスクから新しいスレッドで依頼する。守りは ai_post と同じ（送る直前に検査をやり直し、見せた読みと同じときだけ送る）。
 /// 結べないタスク（番号なし・結びが20・記録が読めない）なら送らない。送れたら、できたスレッドをそのタスクに結ぶ（番号・場所・題だけ）。
 #[tauri::command]
-pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, title: String, text: String, reading: String, pictures: Option<Vec<AskPicture>>) -> Result<serde_json::Value, String> {
+pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, title: String, text: String, reading: String, pictures: Option<Vec<AskPicture>>, grant: Option<String>) -> Result<serde_json::Value, String> {
     if window.label() != "main" {
         return Err("メイン画面から操作してください".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let (keyed, grant) = permit_of(grant.as_deref())?;
         // 画像は、ほかの確かめ（題・場所・結び・読み）がすべて通ってから上げる。合わない画像が1枚でもあれば、何も送らない。
         let pictures = pictures_of(&pictures.unwrap_or_default())?;
         new_thread_body(&place, &title, &text, &[])?;
@@ -723,7 +760,7 @@ pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, t
                 }
             }
         }
-        let raw = match send_raw("messages", new_thread_body(&place, &title, &text, &ids)?) {
+        let raw = match send_raw("messages", with_grant(new_thread_body(&place, &title, &text, &ids)?, grant)?, keyed) {
             Ok(raw) => raw,
             // 断られた＝発言は保存されていないので、上げた画像を消す。送れたか分からないときは消さない（付いているかもしれない）。
             Err(Fail::Refused(e)) => {
@@ -845,7 +882,27 @@ pub fn ai_unlink(window: tauri::WebviewWindow, task: String, thread: String) -> 
 }
 #[cfg(test)]
 mod tests {
-    use super::{picture_type, pictures_of, uploaded_id, AskPicture, MAX_PICTURE_BYTES, address, ask_template, note_parts, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, forget, linked, new_thread_body, path_of, points_back, posted_thread, quoted, refusal, thread_title, unlinked, AiLink, AiLinks, AiNote, AiTask};
+    use super::{picture_type, pictures_of, uploaded_id, AskPicture, MAX_PICTURE_BYTES, address, ask_template, note_parts, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, forget, linked, new_thread_body, path_of, points_back, posted_thread, quoted, refusal, thread_title, unlinked, AiLink, AiLinks, AiNote, AiTask, permit_of, with_grant};
+    #[test]
+    fn send_way_picks_the_request_key_and_grant_only_from_the_four_choices() {
+        // Q33：鍵なし（今までどおり）・頼むだけ・開始してよい・公開してよい。ほかの値は送らない
+        assert_eq!(permit_of(None).unwrap(), (false, None));
+        assert_eq!(permit_of(Some("")).unwrap(), (false, None));
+        assert_eq!(permit_of(Some("ask")).unwrap(), (true, None));
+        assert_eq!(permit_of(Some("start")).unwrap(), (true, Some("start")));
+        assert_eq!(permit_of(Some("publish")).unwrap(), (true, Some("publish")));
+        for bad in ["START", "all", " start", "start&x=1"] {
+            assert_eq!(permit_of(Some(bad)).unwrap_err(), "送り方（許可の段）を確かめてください", "{bad}");
+        }
+        // 許可の段は本文の grant だけに足す（写しは変えない）。付けないときは本文そのまま
+        let body = new_thread_body("os", "題", "req @Claude (ac.eye)", &[]).unwrap();
+        assert_eq!(with_grant(body.clone(), None).unwrap(), body);
+        let v: serde_json::Value = serde_json::from_str(&with_grant(body, Some("start")).unwrap()).unwrap();
+        assert_eq!(v, serde_json::json!({"place":"os","title":"題","text":"#1 req @Claude (ac.eye)","grant":"start"}));
+        let m: serde_json::Value = serde_json::from_str(&with_grant(body_of("messages", "185", "re:^1 say (ac.eye)").unwrap(), Some("publish")).unwrap()).unwrap();
+        assert_eq!(m["grant"], "publish");
+        assert_eq!(m["text"], serde_json::from_str::<serde_json::Value>(&body_of("messages", "185", "re:^1 say (ac.eye)").unwrap()).unwrap()["text"]);
+    }
     #[test]
     fn check_passes_advice_hints_and_a_suggested_fix() {
         // 読めた写し：勧めと、引用ごとの手がかり（中身のない手がかり・文字でない値は捨てる）
