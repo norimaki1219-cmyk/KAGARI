@@ -12,6 +12,7 @@ WPF の非同期 UI を検証する場合は STA の Dispatcher 上で初期化�
 - 着手の前と PR を出す前に、直下の `show-overlap.ps1` で、ほかの worktree・開いている PR と同じファイルを触っていないかを見る（着手の前は `-Path` で触る予定のファイルを渡す）。重なっていたら、相手が先に入るのを待つか、触る場所を分ける
 - 画面の検証を足すときは、`desktop/scripts/` に `check-<名前>.ps1`（BOM 付きの UTF-8）と台本を置くだけにする。`check-all.ps1` が自分で拾うので、名前や本数を書き足さない
 - PR を出す前に `desktop/scripts/verify-scripts.ps1` を回す（数秒。KAGARI を開いたままでよい。GitHub の上でも同じ物が回る）
+- `check-all.ps1` は、回ごとの一時フォルダー（`%TEMP%\kgrun-*`）の中で検証を回し、後片付けではその中の物だけを止めて消す。通知の起動先（`kagari-task`）も元に戻す。ほかのセッションが同じ時に回していても、互いの物には触れない（確かめは `desktop/scripts/verify-check-all.ps1`）。検証を1本だけ回すときも、`check-all.ps1 -Name <名前>` を通す（`check-<名前>.ps1` を直接回すと、通知の起動先は戻らない）
 - main を取り込んだあとは、触った所の検証を回し直してからマージする（`check-all.ps1 -Name scroll,home` で選んで回せる）
 - オーナーが決めた見た目・動きを変える PR は、その決定を確かめる検証を同じ PR に入れる。ほかの PR の検証の期待を書き換えるときは、PR の説明に「どの検証の、どの期待を、なぜ変えたか」を書く
 - デグレを見つけたら、Issue を `regression` の札で立てる（型あり）。直す PR には、その動きを確かめる検証を1本足す
