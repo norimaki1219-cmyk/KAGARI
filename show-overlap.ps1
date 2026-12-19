@@ -56,7 +56,9 @@ try{
    if(!(Get-Command gh -ErrorAction SilentlyContinue)){throw 'gh がありません'}
    $json=& gh pr list --state open --limit 100 --json number,headRefName,files
    if($LASTEXITCODE){throw 'gh pr list に失敗'}
-   foreach($pr in @($json | ConvertFrom-Json)){
+   # PowerShell 5.1 では、@(… | ConvertFrom-Json) が「配列を1つ持つ配列」になり、PR が2本以上あると1件にまとまる。変数に受けてから回す
+   $prs=$json | ConvertFrom-Json
+   foreach($pr in $prs){
     if($pr.headRefName -eq $here){ continue }
     [void]$seen.Add($pr.headRefName)
     $files=@($pr.files | ForEach-Object { $_.path })

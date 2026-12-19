@@ -25,3 +25,6 @@ jobs:
       - name: Verify check scripts
         shell: powershell
         run: .\desktop\scripts\verify-scripts.ps1
+      - name: Verify check-all cleanup
+        shell: powershell
+        run: .\desktop\scripts\verify-check-all.ps1
