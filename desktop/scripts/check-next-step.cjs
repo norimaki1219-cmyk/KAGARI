@@ -36,6 +36,10 @@ assert.equal(replyTurn(report),'yours');
 assert.equal(replyTurn('直しました。\n\n## 次にすること\n- AI｜検証 — 残りを回す。\n- 利用者：なし\n\n## 次の候補\n1. 【高】利用者｜見直し — 一覧を見る。'),'');
 assert.equal(replyTurn('直しました。「？ 承認待ち」の札も確かめました。'),'');
 assert.equal(replyTurn(''),'');
+// 返事を求めていない文は数えない：記号だけの「??」・起きたときだけの案内・止める注意
+for(const v of ['`git status` で `docs/` が `??` でなくなれば完了です。','残っていることはありません。直す場合は別の作業として依頼してください。','失敗したら、手順4からやり直してください。','鍵はメモに貼らないでください。'])assert.equal(replyTurn(v),'',v);
+// 同じ形でも、返信・共有・許可を頼む文と、ふつうの問いは残す
+for(const v of ['進める場合は番号で返信してください。','別名で管理されている場合は、その名前を共有してください。','本番も確かめる場合は、コマンドの実行を許可してください。','架空の資料を送ってください。','失敗した場合は、やり直しますか？','本当に進めますか??'])assert.equal(replyTurn(v),'waiting',v);
 
 // 2. 担当の書き方の違いを読む
 const owner=line=>{const c=nextStep({reply:'## 次にすること\n'+line}).choices[0];return [c.who,c.title]};
