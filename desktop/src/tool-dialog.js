@@ -87,28 +87,50 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
    const api=(action,extra={})=>invoke('feed_action',{request:{action,...extra}});
    const newsState=news?await api('news-state'):null,seen=new Set(newsState?.readNewsUrls||[]),readKey=v=>v.sharedSource?v.url+'\n'+v.title:v.url;
    const unread=doc('input');unread.type='checkbox';unread.onchange=()=>paint();
+   const pins=new Set(newsState?.pinned||[]),pinnedOnly=doc('input'),unreadText=doc('span'),pinnedText=doc('span');pinnedOnly.type='checkbox';pinnedOnly.onchange=()=>paint();
+   const isNew=v=>!seen.has(readKey(v)),isPinned=v=>pins.has(readKey(v));
+   let shown=null,buttons=[],marks=[];
    const search=doc('input');search.type='search';search.placeholder=news?'記事を検索':'アラートを検索';search.setAttribute('aria-label',search.placeholder);
    const severity={critical:'緊急',high:'高',medium:'注意',low:'低'};
    const kind=v=>news?(v.category||'未分類'):(severity[v.severity]||'未分類');
    const name=v=>news?v.title:(v.image?.split(/[\\/]/).pop()||v.rule||'検知項目');
    const stamp=t=>{const d=new Date(t);return t&&!isNaN(d)?d.toLocaleString('ja-JP'):''};
    const count=doc('span','muted'),layout=doc('div','feed-layout'),list=doc('div','feed-list'),reader=doc('section','feed-reader');
-   const filter=selector(news?'記事の分類':'重要度',[['','すべて'],...[...new Set(rows.map(kind))].map(k=>[k,k])],'',paint);
+   const filter=selector(news?'記事の分類':'重要度',[['','すべて'],...[...new Set(rows.map(kind))].map(k=>[k,k])],'',()=>paint());
    const filters=doc('div','feed-filters');filters.append(filter,search,count);body.append(filters);
    if(news){
-    const controls=doc('div','map-controls'),check=doc('label');check.append(unread,document.createTextNode('未読のみ'));
-    controls.append(check,activity('この分類を既読にする',async()=>{const keys=rows.filter(v=>!filter.value||kind(v)===filter.value).map(readKey);await api('news-read',{sources:keys});keys.forEach(k=>seen.add(k));paint()},'check'));
+    const controls=doc('div','map-controls'),check=doc('label'),pinCheck=doc('label');check.append(unread,unreadText);pinCheck.append(pinnedOnly,pinnedText);
+    controls.append(check,pinCheck,activity('この分類を既読にする',async()=>{const keys=rows.filter(v=>!filter.value||kind(v)===filter.value).map(readKey);await api('news-read',{sources:keys});keys.forEach(k=>seen.add(k));paint()},'check'));
     const settings=doc('details','tool-record'),sources=doc('textarea'),paste=doc('textarea'),agent=selector('収集担当',[['dots','Dots'],['muse','Muse']],'dots',()=>{});sources.value=newsState.sources.join('\n');
     const config=doc('div','plan-editor');config.append(field('収集担当',agent),field('登録ソース（1行1件）',sources),activity('ソースを保存',async()=>{await api('news-sources',{sources:sources.value.split(/\r?\n/)});status.textContent='保存しました'},'plan'),activity('収集依頼をコピー',async()=>{await navigator.clipboard.writeText(await api('news-request',{key:agent.value}));status.textContent='コピーしました'},'document'),field('収集結果JSON',paste),activity('取り込む',async()=>{status.textContent=await api('news-import',{key:agent.value,text:paste.value});rows.splice(0,rows.length,...await invoke('tool_records',{kind:'news'}));paint()},'news'));settings.append(doc('summary','','収集設定・手動取り込み'),config);
     const history=doc('details','tool-record');history.append(doc('summary','','巡回履歴'));for(const h of newsState.history)history.append(doc('p','',[h.Key,h.status,h.count+'件',h.error].filter(Boolean).join('　')));
     body.append(controls,settings,history)
    }else{const services=await api('guard-services');body.append(doc('small','muted',[...services,records.source,stamp(records.time)].filter(Boolean).join('　')))}
    layout.append(list,reader);body.append(layout);
+   // 新着（まだ開いていない記事）とピンの数・印を、一覧を作り直さずに直す
+   function refreshMarks(){
+    const fresh=rows.filter(isNew),label=(text,n)=>n?text+'（新着 '+n+'）':text;
+    unreadText.textContent=label('未読のみ',fresh.length);pinnedText.textContent='ピン留めのみ（'+rows.filter(isPinned).length+'）';
+    for(const k of new Set(rows.map(kind)))if(![...filter.options].some(o=>o.value===k))filter.add(new Option(k,k));
+    for(const o of filter.options)o.textContent=label(o.value||'すべて',fresh.filter(v=>!o.value||kind(v)===o.value).length);
+    for(const {v,row,open,badge,star} of marks){
+     const unseen=isNew(v),pinned=isPinned(v),hint=pinned?'ピンを外す':'ピン留め';row.classList.toggle('new',unseen);badge.hidden=!unseen;
+     open.setAttribute('aria-label',(unseen?'新着　':'')+name(v));star.textContent=pinned?'★':'☆';star.setAttribute('aria-pressed',String(pinned));star.title=hint;star.setAttribute('aria-label',hint+'　'+name(v));
+    }
+   }
+   async function togglePin(v){
+    const key=readKey(v),value=!pins.has(key);await api('news-pin',{key,value});if(value)pins.add(key);else pins.delete(key);
+    const top=list.scrollTop;paint(shown);list.scrollTop=top;
+   }
+   function newsRow(v){
+    const row=doc('div','news-row'),open=btn(name(v),()=>show(v,open,true),'news','news-open'),badge=doc('span','news-badge','新着'),star=activity('ピン留め',()=>togglePin(v),undefined,'news-pin');
+    open.append(badge);row.append(star,open);marks.push({v,row,open,badge,star});buttons.push(open);return row;
+   }
    function show(v,button,manual=false){
-    for(const b of list.children)b.setAttribute('aria-pressed',String(b===button));reader.replaceChildren();
+    shown=v;for(const b of buttons)b.setAttribute('aria-pressed',String(b===button));reader.replaceChildren();
     reader.append(doc('small','muted',kind(v)),doc('h3','',name(v)));
     if(news){
-     if(manual&&!seen.has(readKey(v)))api('news-read',{sources:[readKey(v)]}).then(()=>seen.add(readKey(v))).catch(e=>status.textContent=String(e));
+     if(manual&&!seen.has(readKey(v)))api('news-read',{sources:[readKey(v)]}).then(()=>{seen.add(readKey(v));refreshMarks()}).catch(e=>status.textContent=String(e));
      reader.append(doc('small','muted',[v.Byline||v.source,v.collected].filter(Boolean).join(' · ')));
      for(const [title,value] of [['要点',v.summary],['注目する理由',v.significance]])if(value)reader.append(doc('h4','',title),doc('p','prose',value));
      if(v.url){const u=doc('input');u.readOnly=true;u.value=v.url;u.setAttribute('aria-label','出典URL');u.onclick=()=>u.select();reader.append(field('出典URL',u))}
@@ -137,13 +159,16 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
      }
     }
    }
-   function paint(){
-    list.replaceChildren();reader.replaceChildren();
-    const q=search.value.trim().toLowerCase(),items=rows.filter(v=>(!news||!unread.checked||!seen.has(readKey(v)))&&(!filter.value||kind(v)===filter.value)&&[name(v),v.summary,v.significance,v.reason,v.rule,v.image,v.Byline].some(s=>s&&s.toLowerCase().includes(q)));
-    count.textContent=items.length+'件';for(const v of items){const b=btn(name(v),()=>show(v,b,true),news?'news':'guard');list.append(b)}
-    if(items.length)show(items[0],list.firstChild);else reader.append(doc('p','','該当する記録はありません'));
+   // keep：ピンを付け外ししたときに、読んでいた記事を開いたままにする
+   function paint(keep=null){
+    list.replaceChildren();reader.replaceChildren();shown=null;buttons=[];marks=[];
+    const q=search.value.trim().toLowerCase(),items=rows.filter(v=>(!news||((!unread.checked||isNew(v)||v===keep)&&(!pinnedOnly.checked||isPinned(v))))&&(!filter.value||kind(v)===filter.value)&&[name(v),v.summary,v.significance,v.reason,v.rule,v.image,v.Byline].some(s=>s&&s.toLowerCase().includes(q)));
+    if(news)items.sort((a,b)=>Number(isPinned(b))-Number(isPinned(a)));
+    count.textContent=items.length+'件';for(const v of items){if(news){list.append(newsRow(v));continue}const b=btn(name(v),()=>show(v,b,true),'guard');buttons.push(b);list.append(b)}
+    if(news)refreshMarks();
+    const at=Math.max(0,items.indexOf(keep));if(items.length)show(items[at],buttons[at]);else reader.append(doc('p','','該当する記録はありません'));
    }
-   search.oninput=paint;paint();return;
+   search.oninput=()=>paint();paint();return;
   }
   const input=doc('input');input.type='search';input.placeholder='記録を検索';const list=doc('div','record-list');
   if(['news','jobs'].includes(route))body.append(field('タスクの登録先',scope));body.append(input,list);

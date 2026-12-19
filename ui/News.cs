@@ -306,7 +306,8 @@ internal sealed partial class Desktop {
   MarkSharedSources(batch.items);
   return batch;
  }
- static readonly string newsFile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RustAIWorkspace","news.json");
+ // 画面（Rust）と同じく LOCALAPPDATA を先に見る。検証の隔離した保存フォルダーで、実際の記事に触れないため。
+ static readonly string newsFile=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA")??Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RustAIWorkspace","news.json");
  static NewsState LoadNews(){return LoadFeed(newsFile);}
  static NewsState LoadFeed(string path){
   if(File.Exists(path)){

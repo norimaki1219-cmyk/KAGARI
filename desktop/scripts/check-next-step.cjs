@@ -1,7 +1,7 @@
 // 「次にすること」の候補づくりの検証（画面は使わない。回答は架空の物）。
 const assert=require('node:assert/strict'),path=require('node:path'),{pathToFileURL}=require('node:url');
 (async()=>{
-const {nextStep,decisions,awaitsAnswer}=await import(pathToFileURL(path.join(__dirname,'../src/next-step.js')).href);
+const {nextStep,decisions,replyTurn}=await import(pathToFileURL(path.join(__dirname,'../src/next-step.js')).href);
 const titles=s=>s.choices.map(c=>c.title),ranks=s=>s.choices.map(c=>c.rank);
 
 // 1. 「次にすること」の節があれば、その項目を候補にする。わざとしなかった説明（流用していません・追加していません）は拾わない
@@ -29,12 +29,17 @@ assert.equal(s.choices[1].text,'次の作業を進めてください。\n・実�
 assert.equal(s.choices[2].detail,'4つの班の往復を測る。結果を表にする。');
 assert(!JSON.stringify(s).includes('流用')&&!JSON.stringify(s).includes('追加していません'));
 
-// 一覧の札「あなたの回答待ち」：決めることの表・問いがあるときだけ。報告だけ・残りの作業だけ・空は待っていない
-assert.equal(awaitsAnswer('| ID | 決めること | 選択肢 |\n|---|---|---|\n| Q1 | 色 | 青<br>赤 |'),true);
-assert.equal(awaitsAnswer('終えました。このまま進めてよいですか？'),true);
-assert.equal(awaitsAnswer(report),false);
-assert.equal(awaitsAnswer('直しました。「？ 承認待ち」の札も確かめました。'),false);
-assert.equal(awaitsAnswer(''),false);
+// 一覧の札：決めることの表・問いがあれば waiting、「次にすること」にあなたの項目があれば yours、報告だけ・AI の残りだけ・空なら ''
+assert.equal(replyTurn('| ID | 決めること | 選択肢 |\n|---|---|---|\n| Q1 | 色 | 青<br>赤 |\n\n## 次にすること\n- 利用者：色を決める。'),'waiting');
+assert.equal(replyTurn('終えました。このまま進めてよいですか？'),'waiting');
+assert.equal(replyTurn(report),'yours');
+assert.equal(replyTurn('直しました。\n\n## 次にすること\n- AI｜検証 — 残りを回す。\n- 利用者：なし\n\n## 次の候補\n1. 【高】利用者｜見直し — 一覧を見る。'),'');
+assert.equal(replyTurn('直しました。「？ 承認待ち」の札も確かめました。'),'');
+assert.equal(replyTurn(''),'');
+// 返事を求めていない文は数えない：記号だけの「??」・起きたときだけの案内・止める注意
+for(const v of ['`git status` で `docs/` が `??` でなくなれば完了です。','残っていることはありません。直す場合は別の作業として依頼してください。','失敗したら、手順4からやり直してください。','鍵はメモに貼らないでください。'])assert.equal(replyTurn(v),'',v);
+// 同じ形でも、返信・共有・許可を頼む文と、ふつうの問いは残す
+for(const v of ['進める場合は番号で返信してください。','別名で管理されている場合は、その名前を共有してください。','本番も確かめる場合は、コマンドの実行を許可してください。','架空の資料を送ってください。','失敗した場合は、やり直しますか？','本当に進めますか??'])assert.equal(replyTurn(v),'waiting',v);
 
 // 2. 担当の書き方の違いを読む
 const owner=line=>{const c=nextStep({reply:'## 次にすること\n'+line}).choices[0];return [c.who,c.title]};

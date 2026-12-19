@@ -8,7 +8,7 @@ import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
 import {KINDS,COUNTED,FAST,SLOW,LIVE,badgeText,badgeTitle,signature,viewKind} from './run-glance.js';
-import {awaitsAnswer} from './next-step.js';
+import {replyTurn} from './next-step.js';
 import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
 import {quick,openQuick,quickBox} from './quick-add.js';
@@ -38,7 +38,7 @@ let expandedTurns=null;
 let runTab='request', conversation=false, inspectorOpen=false;
 let stateFilter=-1,sessionFilter='*',detailFocus=false;
 // いちばん新しい依頼の様子（run-glance.js）。runFilter は見出しの「実行中 n件」などで絞っている様子
-let runFilter='',glanceSig='',glanceDue=false;const glances=new Map();
+let runFilter='',glanceSig='',glanceDue=false,glanceRead=false;const glances=new Map();
 let mode = 'work', phase = 0, query = '', project = '', orientation = 'stack', projectPane = true, listPane = true;
 // 左の欄の幅（px。null は初めの幅）。境界の区切りで変え、次の起動にも残す（pane-size.js）
 let projectWidth = null, listWidth = null;
@@ -1049,14 +1049,15 @@ async function quickAdded(key,open){
 }
 // ── いちばん新しい依頼の様子と、自動の読み直し（改善の依頼 L20） ──
 // 様子（実行中・止まった・回答あり・エラー・上限で中断）は本体から読むだけ。台帳は書き換えない。
-// 回答のある回が、あなたの返事を待っているか。回ごとに1回だけ本文を読んで覚える（回答は届いたあと変わらない）
-const asks=new Map();
+// 回答のある回のあと、次に動くのは誰か（replyTurn）。回ごとに1回だけ本文を読んで覚える（回答は届いたあと変わらない）
+const replyTurns=new Map();
 async function loadGlance(){
  const got=await invoke('run_glances');
- const fresh=got.runs.filter(g=>g.kind==='answered'&&!asks.has(g.run)).map(g=>g.run);
- // 読めなかったときは覚えず、次の読み直しでもう一度読む（札は「回答あり」の決まりのまま）
- if(fresh.length)try{for(const {run,text} of await invoke('run_replies',{runs:fresh}))asks.set(run,awaitsAnswer(text))}catch{}
- glances.clear();for(const g of got.runs)glances.set(g.key,g.kind==='answered'&&asks.get(g.run)?{...g,ask:true}:g);
+ const fresh=got.runs.filter(g=>g.kind==='answered'&&!replyTurns.has(g.run)).map(g=>g.run);
+ // 読めなかったときは覚えず、次の読み直しでもう一度読む（それまでの札は「回答あり」）
+ if(fresh.length)try{for(const {run,text} of await invoke('run_replies',{runs:fresh}))replyTurns.set(run,replyTurn(text))}catch{}
+ glances.clear();for(const g of got.runs)glances.set(g.key,g.kind==='answered'?{...g,turn:replyTurns.get(g.run)||''}:g);
+ glanceRead=true;
  glanceSig=signature(got.stamp,glances);
 }
 // 一覧の行の札・ホームの確認待ちの行の札・見出しの数を、今ある画面の上で差し替える（描き直さない）
@@ -1064,8 +1065,8 @@ function paintGlance(){
  document.querySelector('#detail .composer')?.paintResend?.();
  const now=Date.now(),states=new Map(space.tasks.map(t=>[t.key,t.state]));
  for(const row of document.querySelectorAll('.task[data-key],.queue-task[data-key]')){
-  // 「回答あり」の札は、確認待ちのタスクだけに出す（作業中・未着手の行にまで付くと多すぎる）。「あなたの回答待ち」は状態によらず出す
-  let g=glances.get(row.dataset.key);if(viewKind(g)==='answered'&&states.get(row.dataset.key)!==2)g=null;
+  // 作業中・確認待ちの行には、必ずどれかの札を出す（空だと、誰の番なのか・読めていないのかが分からない）。依頼をまだ送っていなければ「AI 未依頼」
+  const g=glances.get(row.dataset.key)||(glanceRead&&[1,2].includes(states.get(row.dataset.key))?{kind:'unsent'}:null);
   let badge=row.querySelector(':scope>.run-badge');
   if(!g){badge?.remove();continue}
   if(!badge){badge=doc('span','run-badge');(row.querySelector(':scope>.list-name,:scope>strong')||row.lastChild).after(badge)}
