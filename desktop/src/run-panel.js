@@ -3,11 +3,11 @@ import {nextStep,sentences} from './next-step.js';
 import {KINDS,DETAIL,elapsed,clock,latestLine,quietFor} from './run-glance.js';
 
 // 「次にすること」の候補に添える、だれがするか
-const CHOICE={ai:'AI に頼む',you:'あなたがする（済んだら選ぶ）',answer:'AI に答える',app:'KAGARI の操作'};
+const CHOICE={ai:'AI に頼む',you:'あなたがする',answer:'AI に答える',app:'KAGARI の操作'};
 // 候補の中身の欄（2026-12-17）：押すと何が起きるか・押すボタンの名前。候補の行を押さなくても、いちばん上の候補の中身は初めから見せる
-const OUTCOME={ai:'AI に頼む作業です。送ると、AI がこの文のとおりに進めます。',you:'あなたがする作業です。済ませてから送ると、AI に知らせて続きを進めてもらいます。',
+const OUTCOME={ai:'AI に頼む作業です。送ると、AI がこの文のとおりに進めます。',you:'あなたがする作業です。もう済んだか、まだかを選んでください（「済んだ」「まだ」は、押すと AI に送ります）。',
  answer:'AI があなたの答えを待っています。送ると、この答えで AI が続けます。',app:'KAGARI の操作です。押すとすぐに行います（AI には送りません）。'};
-const SEND={ai:'この文で AI に頼む',you:'済んだので AI に知らせる',answer:'この答えを送る'};
+const SEND={ai:'この文で AI に頼む',you:'済んだ（AI に知らせる）',answer:'この答えを送る'};
 // 回答全文を人が閉じたか（閉じたら、ほかのタスク・会話でも閉じたまま出す。KAGARI を開き直すと開いた状態に戻る）
 let replyFolded=false;
 // この画面で答えた承認（描き直しても、もう一度押せるようにしない。本体も同じ承認への2回目は断る）
@@ -143,7 +143,14 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
      if(c.detail)card.append(doc('p','card-detail',c.detail));
      // 押すと何が起きるかの1行は、ボタンと同じ段に置く（行の間に開くので、高さを詰める）
      const actions=doc('div','card-actions');actions.append(doc('p','card-who',OUTCOME[c.who]||OUTCOME.ai));
-     if(c.kind==='reply'){
+     if(c.notYet){
+      // あなたがする作業：済んだ・まだを、同じ見た目のボタンで並べる（どちらかを初めから選んだ形にしない）。文はツールチップで読める
+      const put=async text=>{if(!await onChoose(text))return false;mark(c);paintCard(c,true);return true};
+      const pickText=(label,text,glyph,then,tip)=>{const b=btn(label,async()=>{b.disabled=true;try{if(await put(text))await then?.()}finally{if(b.isConnected)b.disabled=false}},glyph);b.title=(tip||'送る文')+'：\n'+text;actions.append(b)};
+      pickText(SEND.you,c.text,'done',onSend);
+      pickText('まだ（やり方を聞く）',c.notYet,'reply',onSend);
+      pickText('結果・答えを書く',c.result,'improve',onWrite,'返信の欄に入る文（続きを書いてから「送信」）');
+     }else if(c.kind==='reply'){
       const use=async()=>{if(!await onChoose(c.text))return false;mark(c);paintCard(c,true);return true};
       const text=doc('pre','card-text',c.text);text.title='送る文（返信の欄に入ります）';text.setAttribute('aria-label','送る文');card.append(text);
       if(onSend)actions.append(btn(SEND[c.who]||SEND.ai,async e=>{const b=e.currentTarget;b.disabled=true;try{if(await use())await onSend()}finally{if(b.isConnected)b.disabled=false}},'reply','primary'));
@@ -153,8 +160,9 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
      if(picked&&card.isConnected)card.scrollIntoView({block:'nearest'});
     };
     for(const c of choices){
+     // あなたがする作業は、行を押しただけでは文を入れない（前に入れた候補の文も外す）。済んだ・まだを選んだときに入れる
      const pick=btn(c.title,c.kind!=='reply'?screen[c.kind]:async()=>{
-      if(!await onChoose(c.text))return;
+      if(!await onChoose(c.notYet?'':c.text))return;
       mark(c);paintCard(c,true);
      },null,'next-choice',true);
      pick.setAttribute('aria-controls','next-card');
@@ -171,7 +179,7 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
     card.id='next-card';
     body.append(list);next.append(body);
     paintCard(choices[0],false);
-    if(choices.some(c=>c.kind==='reply'))next.append(doc('small','muted','候補を押すと、中身と送る文が出て、返信の欄に文が入ります。'+(onSend?'中身の欄のボタン（「'+(SEND[choices.find(c=>c.kind==='reply')?.who]||SEND.ai)+'」など）か「送信」':'「送信」')+'を押すまで AI には届きません。'+(step.more?'ここに出ていない「次にすること」がほか '+step.more+'件あります（下の「回答全文」）。':'')));
+    if(choices.some(c=>c.kind==='reply'))next.append(doc('small','muted','候補を押すと、中身と送る文が出て、返信の欄に文が入ります。'+(choices.some(c=>c.notYet)?'「あなたがする」候補は、「済んだ」か「まだ」を選ぶまで文を入れません。':'')+(onSend?'中身の欄のボタン（「'+(SEND[choices.find(c=>c.kind==='reply')?.who]||SEND.ai)+'」など）か「送信」':'「送信」')+'を押すまで AI には届きません。'+(step.more?'ここに出ていない「次にすること」がほか '+step.more+'件あります（下の「回答全文」）。':'')));
    }
    const steps=doc('div','actions'),listed=new Set(choices.map(c=>c.kind));
    const add=(id,label,action,glyph)=>{if(action&&!listed.has(id))steps.append(btn(label,action,glyph,step.go===id?'primary':''))};
