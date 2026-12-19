@@ -32,7 +32,7 @@ const hidden=()=>ev(`(()=>{const out=[];const seen=e=>{const r=e.getBoundingClie
  for(let p=e.parentElement;p&&ok;p=p.parentElement){const s=getComputedStyle(p);if(!/auto|scroll|hidden|clip/.test(s.overflowY))continue;const b=p.getBoundingClientRect(),top=b.top+p.clientTop,bottom=top+p.clientHeight;if(r.top<top-.5||r.bottom>bottom+.5)ok=false}
  return ok};
  [...document.querySelectorAll('.next-choice')].forEach((b,i)=>{if(!seen(b))out.push(i+1)});
- const send=document.querySelector('.choice-card .card-actions button');if(!send||!seen(send))out.push('送る');return out})()`);
+ const sends=[...document.querySelectorAll('.choice-card .card-actions button')];if(!sends.length||!sends.every(seen))out.push('送る');return out})()`);
 const measure=()=>ev(`(()=>{const d=document.querySelector('#task-diagram').getBoundingClientRect(),r=document.querySelector('#task-inspector'),b=document.querySelector('.pane-divider').getBoundingClientRect();return {diagram:d.height,reader:r.getBoundingClientRect().height,bar:b.height,scroll:r.scrollTop,body:document.querySelector('.details').getBoundingClientRect().height,card:document.querySelector('.choice-card')?.getBoundingClientRect().height}})()`);
 const choices=async what=>{await until("document.querySelectorAll('.next-choice').length===5",what+'：候補が5つ');await wait(400)};
 const allShown=async what=>{
@@ -55,7 +55,7 @@ const big=await allShown('1280×800');
 const rows=await ev("[...document.querySelectorAll('.next-choice')].map(b=>Math.round(b.getBoundingClientRect().height))");
 assert(rows.slice(1).every(h=>h<=36),'候補の行が高すぎる '+JSON.stringify(rows));
 assert(await ev("[...document.querySelectorAll('.next-choice')].every(b=>b.title.includes('\\n'))"),'候補の説明の全文はツールチップで読める');
-assert.deepEqual(await cardAt(),[0,1,1,'再起動して、上下に分けた表示で候補が5つとも見えるかを見ます。いちばん確かな確認です。','済んだので AI に知らせる'],'1280×800：中身はいちばん上の行の下');
+assert.deepEqual(await cardAt(),[0,1,1,'再起動して、上下に分けた表示で候補が5つとも見えるかを見ます。いちばん確かな確認です。','済んだ（AI に知らせる）'],'1280×800：中身はいちばん上の行の下');
 assert(await ev("(()=>{const c=document.querySelector('.choice-card').getBoundingClientRect(),l=document.querySelector('.next-choices').getBoundingClientRect();return c.right<=l.right+1&&c.left>l.left})()"),'左右に分けない（中身は候補の欄の中）');
 assert(await ev("document.querySelector('.full-reply').open"),'回答全文は初めから開く');
 // 重ねただけでは替えない。ほかの案を選ぶと、その行の下に移り、前の行の下からは消える。送るボタンまで見える
@@ -66,6 +66,19 @@ for(let i=0;i<30&&(await cardAt())[0]!==2;i++)await wait(100);
 assert.deepEqual(await cardAt(),[2,1,1,'変更を main に入れて、ふだんの EXE と揃えます。','この文で AI に頼む'],'選んだ案の下に移る');
 await wait(300);await shot('next-1280x800-picked');
 assert.deepEqual((await hidden()).filter(v=>v==='送る'),[],'選んだ案でも送るボタンが見える');
+// あなたがする作業（2026-12-19）：行を押しただけでは文を入れず、前に入れた候補の文も外す。「済んだ」「まだ」を選んで初めて、その文を送る（送る所だけ差し替えて確かめる）
+const box=()=>ev("document.querySelector('.composer textarea').value"),untilBox=async(test,what)=>{for(let i=0;i<30&&!test(await box());i++)await wait(100);assert(test(await box()),what+' '+await box())};
+await untilBox(v=>v.startsWith('次の作業を進めてください。'),'AI に頼む候補の文');
+await ev("document.querySelectorAll('.next-choice')[0].click()");for(let i=0;i<30&&(await cardAt())[0]!==0;i++)await wait(100);
+assert.equal(await box(),'','行を押しただけでは文を入れない');
+assert.deepEqual(await ev("[...document.querySelectorAll('.choice-card .card-actions button')].map(b=>[b.getAttribute('aria-label'),b.classList.contains('primary')])"),[['済んだ（AI に知らせる）',false],['まだ（やり方を聞く）',false],['結果・答えを書く',false]],'どちらも初めから選んだ形にしない');
+await wait(300);await shot('next-1280x800-you');
+await ev("(()=>{const f=document.querySelector('.composer');window.__sent=[];f.send=async()=>{window.__sent.push(f.querySelector('textarea').value);return true}})()");
+const sent=async n=>{for(let i=0;i<30&&await ev('window.__sent.length')<n;i++)await wait(100);return ev('window.__sent')};
+await click('まだ（やり方を聞く）');let out=await sent(1);assert.equal(out.length,1);assert(out[0].startsWith('次のことは、まだ済んでいません。')&&!out[0].includes('済ませました'),out[0]);
+await click('結果・答えを書く');await untilBox(v=>v.endsWith('結果・答え：'),'結果・答えの文');assert.equal((await ev('window.__sent')).length,1,'結果・答えは、書いてから送る');
+await click('済んだ（AI に知らせる）');out=await sent(2);assert.equal(out.length,2);assert(out[1].startsWith('次のことを済ませました。')&&!out[1].includes('まだ済んでいません')&&!out[1].includes('結果・答え：'),out[1]);
+await ev("document.querySelectorAll('.next-choice')[0].click()");await untilBox(v=>v==='','選び直すと外れる');
 
 // 2. 窓 1280×640：関連図を縮める（25% まで）。詳細の欄が 216px しかなく、5行と中身の欄は同時に収まらないので、
 //    いちばん上の行と、その下に開いた中身の「送る」ボタンが見えることを確かめる（残りの行は欄をスクロールすると見える）

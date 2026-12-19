@@ -206,6 +206,16 @@ fn candidates(line: &str) -> Vec<(usize, usize)> {
     result
 }
 
+// Headings the desktop puts above a task that the user does themselves: done,
+// not yet (asking how), or reporting its result. The bullets right below quote
+// that task and do not ask the agent to write. Kept in step with
+// desktop/src/next-step.js by check-next-step.cjs.
+const USER_STEPS: &[&str] = &[
+    "次のことを済ませました。続きを進めてください。",
+    "次のことは、まだ済んでいません。やり方を教えてください。",
+    "次のことについて、結果・答えを知らせます。",
+];
+
 pub(super) fn check(task: &Task, agent: usize, projects: &[String], request: &str) -> Result<()> {
     let scope = Scope {
         project: normal(Path::new(&task.project)),
@@ -222,16 +232,16 @@ pub(super) fn check(task: &Task, agent: usize, projects: &[String], request: &st
     if !root.is_absolute() {
         return Ok(());
     }
-    let mut completed = false;
+    let mut user_step = false;
     for line in request.lines().map(str::trim) {
-        if line == "次のことを済ませました。続きを進めてください。" {
-            completed = true;
+        if USER_STEPS.contains(&line) {
+            user_step = true;
             continue;
         }
-        if completed && line.starts_with('・') {
+        if user_step && line.starts_with('・') {
             continue;
         }
-        completed = false;
+        user_step = false;
         for clause in line.split(['。', '！', '？', ';', '；']) {
             let spans = candidates(clause);
             // Walk back over a list such as "X と Y に追記" without treating
@@ -301,6 +311,8 @@ mod tests {
             r"\\server\share\report.mdを削除",
             "os/kagari/src/ask.rs を修正",
             "次の作業を進めてください。\n・secretary/todos/2000-02-03.md に追加",
+            "次のことは、まだ済んでいません。やり方を教えてください。\n・画面を開く\nsecretary/notes/a.mdに追記",
+            "次のことについて、結果・答えを知らせます。\n・画面を開く\n結果・答え：secretary/notes/a.mdに追記してください",
         ] {
             for agent in [0, 1] {
                 let err = check(&task(), agent, &projects, body).expect_err(body);
@@ -327,6 +339,8 @@ mod tests {
             "secretary/notes/a.md に書き込まないでください",
             "secretary/notes/a.md は更新せず、内容を確認",
             "次のことを済ませました。続きを進めてください。\n・secretary/notes/a.mdに追記",
+            "次のことは、まだ済んでいません。やり方を教えてください。\n・secretary/notes/a.mdに追記\nどの画面を開き、何を押す（入力する）かを、順番に、専門用語を使わずに書いてください。",
+            "次のことについて、結果・答えを知らせます。\n・secretary/notes/a.mdに追記\n結果・答え：青にします",
             "https://example.org/secretary/notes/ に追加",
             "この依頼の続きを進めてください",
             "",

@@ -25,6 +25,13 @@ assert.deepEqual(titles(s),['架空ツールの利用権を有効にし、認識
 assert.deepEqual(ranks(s),['最優先','高','高','中','中']);
 assert.deepEqual(s.choices.map(c=>c.who),['you','ai','ai','ai','app']);
 assert.equal(s.choices[0].text,'次のことを済ませました。続きを進めてください。\n・架空ツールの利用権を有効にし、認識を確認する。');
+// あなたがする作業には「まだ」「結果・答え」の文も付ける。「まだ」の文に「済ませました」は入れない。AI に頼む物には付けない
+assert.equal(s.choices[0].notYet.split('\n').slice(0,2).join('\n'),'次のことは、まだ済んでいません。やり方を教えてください。\n・架空ツールの利用権を有効にし、認識を確認する。');
+assert(!s.choices[0].notYet.includes('済ませました')&&!s.choices[0].result.includes('済ませました')&&s.choices[0].result.endsWith('\n結果・答え：'));
+assert(s.choices.slice(1).every(c=>!c.notYet&&!c.result));
+// 先頭の行は、本体の「作業範囲外への書き込み」の確認（src/write_scope.rs）が知っている文と同じ（違うと、やり方を聞くだけで送信が止まる）
+const scope=require('node:fs').readFileSync(path.join(__dirname,'../../src/write_scope.rs'),'utf8').split('#[cfg(test)]')[0];
+for(const text of [s.choices[0].text,s.choices[0].notYet,s.choices[0].result])assert(scope.includes('"'+text.split('\n')[0]+'"'),text);
 assert.equal(s.choices[1].text,'次の作業を進めてください。\n・実通行：検証用の場面を開き、12方向の通行結果を保存する。');
 assert.equal(s.choices[2].detail,'4つの班の往復を測る。結果を表にする。');
 assert(!JSON.stringify(s).includes('流用')&&!JSON.stringify(s).includes('追加していません'));

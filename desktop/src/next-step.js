@@ -143,7 +143,11 @@ function fromStep(s){
  // 前に文を付けると本体が合図と見なさないので、決まった1行だけを入れる（Issue #63）
  if(closes(s))return say('継続か完了かを AI に確かめてもらう',CLOSE_DETAIL,CONTINUE_OR_COMPLETE,'ai',s.rank);
  const first=firstSentence(s.text),title=s.topic||cut(first,60),detail=title===s.text.replace(/。$/,'')?'':s.text,line='・'+(s.topic?s.topic+'：':'')+s.text;
- return s.who==='you'?say(title,detail,'次のことを済ませました。続きを進めてください。\n'+line,'you',s.rank):say(title,detail,'次の作業を進めてください。\n'+line,'ai',s.rank);
+ // あなたがする作業は、済んだか・まだかを選んでから送る（2026-12-19 オーナー決定）。選んだだけで「済ませました」と送ると、済んでいない作業が済んだと AI に伝わっていた
+ if(s.who==='you')return {...say(title,detail,'次のことを済ませました。続きを進めてください。\n'+line,'you',s.rank),
+  notYet:'次のことは、まだ済んでいません。やり方を教えてください。\n'+line+'\nどの画面を開き、何を押す（入力する）かを、順番に、専門用語を使わずに書いてください。あなたが代わりにできる所があれば、始める前に教えてください。',
+  result:'次のことについて、結果・答えを知らせます。\n'+line+'\n結果・答え：'};
+ return say(title,detail,'次の作業を進めてください。\n'+line,'ai',s.rank);
 }
 // 優先度の札を付けて、高い順に5つまで。いちばん上だけが「最優先」。optional：完了したタスク（急ぐものはない）
 function ranked(list,optional){
