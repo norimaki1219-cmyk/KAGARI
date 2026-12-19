@@ -3,6 +3,10 @@
 const ASK=/(?:[？?]|(?:ください|下さい|お願いします|お願いいたします|でしょうか|ますか|ですか)[。]?)$/;
 const QUESTION=/(?:[？?]|(?:でしょうか|ますか|ですか)[。]?)$/;
 const OPEN_QUESTION=/(?:どれ|どちら|どの|どう|どこ|何|なに|いつ|誰|だれ|いくつ|いくら|なぜ|それとも)/;
+// 問い・お願いの形でも、返事を求めていない文（一覧の「あなたの回答待ち」に数えない）：記号だけの「??」（git status の印など）、起きたときだけの案内（〜の場合は〜してください）、止める注意（〜しないでください）。
+// 「その場合は番号で返信してください」のように答え方を頼む文は、問いのまま残す
+const MARK=/(?:^|\s)[？?]+$/,ADVICE=/(?:場合(?:は|には)|(?:たら|だら|なら|ときは|時は)、).*(?:ください|下さい)。?$|(?:ないで|無いで)(?:ください|下さい)。?$/,REPLY=/(?:返信|返事|回答|答え|教えて|知らせ|選ん|選択|決め|指定|指示|ご判断|共有|許可|承認|送っ|貼っ|添付|見せ)/;
+const asksReply=v=>!MARK.test(v)&&(QUESTION.test(v)||!ADVICE.test(v)||REPLY.test(v));
 // 「していません」だけでは拾わない：「流用していません」「追加していません」は、わざとしなかった説明のことが多い
 const PENDING=/(?:(?:反映|実装|実行|実施|確認|検証|テスト|マージ|コミット|push|公開|修正|対応|完了)(?:は|を|も)?(?:まだ)?(?:していません|していない|しておりません|できていません|できていない)|未実施|未確認|未検証|未マージ|未対応|未着手|未完了|確かめていません|確かめていない|まだです|残っています|残っている|これからです)/;
 const STEPS=/^(?:次にすること|次のアクション|次のステップ|残作業|Next steps)$/i,IDEAS=/^次の候補$/;
@@ -177,7 +181,7 @@ export function nextStep({reply='',request='',waiting=false,running=false,approv
  // 「Q1 を決める」という項目は、決めることの表から作る候補と重なるので外す
  const steps=listUnder(reply,STEPS).filter(s=>!(s.who==='you'&&rows.length&&/決め(?:る|て|ます)/.test(s.topic+s.text)&&(!ids.length||ids.some(id=>(s.topic+s.text).includes(id)))));
  const ideas=listUnder(reply,IDEAS),all=sentences(reply),listed=steps.length+ideas.length;
- const asks=rows.length?[]:all.filter(v=>(listed?QUESTION:ASK).test(v)).slice(-2);
+ const asks=rows.length?[]:all.filter(v=>(listed?QUESTION:ASK).test(v)&&asksReply(v)).slice(-2);
  const pending=listed||rows.length?[]:all.filter(v=>!ASK.test(v)&&PENDING.test(v)).slice(0,2);
  const answers=[...fromDecisions(rows),...fromAsks(asks)],own=steps.map(fromStep);
  const fix=verdict==='要修正'?[say('修正点を伝えて、直してもらう',note.trim()?cut(note.trim(),80):'直す所を書き足して送ります。','次の所を直してください。\n・'+note.trim())]:[];
