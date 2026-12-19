@@ -13,8 +13,17 @@ internal sealed partial class Desktop {
   if(req.action=="guard-services")return new[]{GuardService("LocalGuardAI"),GuardService("Sysmon64")};
   if(req.action.StartsWith("news-")){
    string who=req.key=="muse"?"muse":"dots";var feed=LoadNews();
-   if(req.action=="news-state")return new{feed.sources,feed.lastPatrol,feed.readNewsUrls,history=feed.patrolHistory.OrderByDescending(k=>k.Key).Select(k=>new{k.Key,k.Value.status,k.Value.count,k.Value.error}).ToArray()};
+   if(req.action=="news-state")return new{feed.sources,feed.lastPatrol,feed.readNewsUrls,pinned=(feed.pinnedJobs??new Dictionary<string,NewsItem>()).Keys.ToArray(),history=feed.patrolHistory.OrderByDescending(k=>k.Key).Select(k=>new{k.Key,k.Value.status,k.Value.count,k.Value.error}).ToArray()};
    if(req.action=="news-read"){UpdateNews(s=>{var keys=new HashSet<string>(s.readNewsUrls);foreach(var article in req.sources??new string[0])if(keys.Add(article))s.readNewsUrls.Add(article);});return true;}
+   // 記事のピン。news.json の pinnedJobs を使う：前からある欄なので、旧版の画面や巡回が書き直しても消えない。
+   if(req.action=="news-pin"){
+    UpdateNews(s=>{
+     if(s.pinnedJobs==null)s.pinnedJobs=new Dictionary<string,NewsItem>();
+     if(!req.value){s.pinnedJobs.Remove(req.key??"");return;}
+     var item=s.articles.FirstOrDefault(a=>a.ReadKey==req.key);if(item==null)throw new InvalidDataException("記事が見つかりません");
+     s.pinnedJobs[req.key]=item;
+    });return true;
+   }
    if(req.action=="news-request")return NewsRequest(who,feed.sources);
    if(req.action=="news-schedule")return NewsScript<PatrolSettings>("news_schedule.ps1","get news",new{}).GetAwaiter().GetResult();
    if(req.action=="news-sources"){
