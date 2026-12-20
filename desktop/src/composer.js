@@ -35,11 +35,11 @@ const formats={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/g
 // last は「再送」の元：{run,request,reason}（いちばん新しい依頼。reason は今は再送できない理由で、空なら再送できる）を返す。
 export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った依頼がありません'})){
  const form=document.createElement('section');form.className='composer';
- form.innerHTML='<h3>この依頼に返信</h3><textarea aria-label="返信本文" placeholder="返信を入力" rows="2"></textarea><div class="thumbnails"></div><div class="bar"><label>画像<input type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp"></label><div class="send-row"><select aria-label="依頼先の AI" title="依頼先の AI"></select><select aria-label="モデル" title="モデル"></select><select aria-label="エフォート" title="エフォート（推論の強さ）"></select><button type="button" aria-label="返信を送信" class="primary">送信</button><button type="button" aria-label="直前の依頼を再送" class="resend">再送</button></div></div><p class="recommend" hidden><span></span><button type="button">推奨に合わせる</button></p><small role="status"></small>';
- const input=form.querySelector('textarea'),files=form.querySelector('input'),send=form.querySelector('button'),status=form.querySelector('small'),thumbs=form.querySelector('.thumbnails'),[who,which,level]=form.querySelectorAll('select'),hint=form.querySelector('.recommend'),again=form.querySelector('.resend');
+ form.innerHTML='<h3>この依頼に返信</h3><textarea aria-label="返信本文" placeholder="返信を入力" rows="2"></textarea><div class="thumbnails"></div><div class="bar"><label>画像<input type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp"></label><div class="send-row"><select aria-label="依頼先の AI" title="依頼先の AI"></select><select aria-label="モデル" title="モデル"></select><select aria-label="エフォート" title="エフォート（推論の強さ）"></select><button type="button" aria-label="返信を送信" class="primary">送信</button><button type="button" aria-label="直前の依頼を再送" class="resend">再送</button></div></div><p class="recommend" hidden><span></span><button type="button">推奨に合わせる</button></p><small role="status"></small><button type="button" class="drop-line" hidden>この部分を外して送る</button>';
+ const input=form.querySelector('textarea'),files=form.querySelector('input'),send=form.querySelector('button'),status=form.querySelector('small'),thumbs=form.querySelector('.thumbnails'),[who,which,level]=form.querySelectorAll('select'),hint=form.querySelector('.recommend'),again=form.querySelector('.resend'),drop=form.querySelector('.drop-line');
  let draft,adding=false,submitting=false,polls=0,choices=[],advice=null,adviceSeq=0,adviceTimer=0;
  const cloud=()=>!!choices[draft?.agent]?.ai;let aiNote=false;
- const say=(s,error)=>tell(status,s,error);
+ const say=(s,error)=>{drop.hidden=true;tell(status,s,error)};
  const save=()=>storage(task.key,draft);
  // 再送：止まった・失敗した直前の依頼を、同じ文・同じ画像で、いま選んでいる AI・モデル・エフォートに送り直す。書きかけの返信は残す。
  function paintResend(){
@@ -88,7 +88,7 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
   try{const {body,pictures}=await load();
    draft.token=crypto.randomUUID().replaceAll('-','');draft.resend=again;await save();
    await invoke('submit_reply',{token:draft.token,key:task.key,expected:task.submitted,body,draft:task.submitted?'':(task.note||''),agent:choices.length?draft.agent:null,model:choices.length?draft.model:null,effort:choices.length?draft.effort:null,pictures});
-  }catch(e){draft.token='';draft.resend=false;await save();say(String(e),true);return}
+  }catch(e){draft.token='';draft.resend=false;await save();say(String(e),true);if(!again)offerDrop(String(e));return}
   finally{submitting=false;paint()}
   receipt();
  }
@@ -98,10 +98,25 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
   try{for(const file of items){if(!formats[file.type])throw Error('PNG・JPEG・GIF・WebPを選択してください');draft.images.push({name:file.name||'貼り付け画像',ext:formats[file.type],url:await readFile(file)})}await save()}
   catch(e){say(String(e),true)}finally{adding=false;paint()}
  }
+ // 作業範囲外への書き込みで止めたとき（src/write_scope.rs）、理由の「止まった行：」の行を返信の欄から1つだけ外して、残りを送る（2026-12-21）。
+ // 文を手で直さなくてよいように。外す行は理由の文とボタンのツールチップで見える。欄を書き換えたらボタンは消える（その行が残っているとは限らないため）
+ const blockedLine=message=>/^止まった行：(.*)$/m.exec(message)?.[1]||'';
+ const withoutLine=(text,line)=>{const lines=text.split('\n'),i=lines.findIndex(l=>l.trim()===line);return i<0?null:lines.filter((_,n)=>n!==i).join('\n')};
+ function offerDrop(message){
+  const line=blockedLine(message);if(!line||withoutLine(input.value,line)===null)return;
+  drop.hidden=false;drop.title='「'+line+'」の行を返信の欄から外して、残りを送ります';
+ }
+ drop.onclick=async()=>{
+  const line=blockedLine(status.textContent),rest=line&&withoutLine(input.value,line);
+  if(rest===null||!line){drop.hidden=true;return}
+  input.value=rest.replace(/^\n+|\n+$/g,'');input.dispatchEvent(new Event('input'));
+  if(!input.value.trim()&&!draft.images.length){say('その行を外すと返信が空になるので、送っていません',true);return}
+  await submit();
+ };
  files.onchange=()=>{attach(Array.from(files.files));files.value=''};
  input.onpaste=e=>{const list=Array.from(e.clipboardData.files);if(list.length){e.preventDefault();attach(list)}};
  form.ondragover=e=>e.preventDefault();form.ondrop=e=>{e.preventDefault();attach(Array.from(e.dataTransfer.files))};
- input.oninput=()=>{draft.text=input.value;send.disabled=adding||(!cloud()&&!input.value.trim()&&!draft.images.length);save().catch(e=>say(String(e),true));clearTimeout(adviceTimer);adviceTimer=setTimeout(advise,500)};
+ input.oninput=()=>{drop.hidden=true;draft.text=input.value;send.disabled=adding||(!cloud()&&!input.value.trim()&&!draft.images.length);save().catch(e=>say(String(e),true));clearTimeout(adviceTimer);adviceTimer=setTimeout(advise,500)};
  input.onkeydown=e=>{if(!e.isComposing&&e.ctrlKey&&e.key==='Enter'){e.preventDefault();submit()}};
  // 依頼先の AI・モデル・エフォート。初めは、まだ送っていないタスクなら推奨、送ったことのあるタスクならタスクに記録された物。
  // AI を替えたらモデルは既定に戻す（モデルの名前は AI ごとに違う）。モデルを替えて、そのモデルにないエフォートになったら既定に戻す。
