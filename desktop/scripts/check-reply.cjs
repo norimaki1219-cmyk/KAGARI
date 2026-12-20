@@ -155,14 +155,28 @@ const pick=(i,value)=>ev("(()=>{const s=document.querySelectorAll('.composer sel
 await pick(1,'gpt-6.2-sol');await pick(0,'Claude Code');
 assert.deepEqual(await picks(),[['Claude Code',['Codex','Claude Code','Dots','Duet','Muse']],['',['既定のモデル','fable','opus','sonnet','haiku']],['',['既定のエフォート','low','medium','high','xhigh','max']]]);
 await pick(0,'Codex');await pick(1,'gpt-6.2-sol');await pick(2,'ultra');await wait(200);
-await ev("document.querySelector('.composer textarea').dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'Enter',bubbles:true,cancelable:true}))");
+const sendKey=()=>ev("document.querySelector('.composer textarea').dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'Enter',bubbles:true,cancelable:true}))");
+const write=v=>ev("(()=>{const t=document.querySelector('.composer textarea');t.value="+JSON.stringify(v)+";t.dispatchEvent(new Event('input'))})()");
+// 送信を止めた理由・エラーは、薄い字でなく赤字で出す（2026-12-21 オーナーの依頼）
+const said=()=>ev("(()=>{const s=document.querySelector('.composer small');return [s.textContent,s.classList.contains('alert'),getComputedStyle(s).color,getComputedStyle(s).fontWeight]})()");
+await write('D:\\outside\\new.md に保存してください\nfixture reply');await sendKey();
+for(let i=0;i<50&&!(await said())[1];i++)await wait(100);
+const blocked=await said();
+assert(blocked[0].startsWith('作業範囲外への書き込みを検知したため、送信を止めました。'),blocked[0]);
+assert.deepEqual(blocked.slice(1),[true,'rgb(180, 35, 24)','700'],'止めた理由は赤字・太字');
+// 環境変数 KAGARI_SHOT にフォルダーを入れると、止めた場面の画面の写しを保存する
+if(process.env.KAGARI_SHOT){const m=await new Promise(r=>{pending.set(++id,r);ws.send(JSON.stringify({id,method:'Page.captureScreenshot',params:{format:'png'}}))});require('node:fs').writeFileSync(path.join(process.env.KAGARI_SHOT,'reply-blocked.png'),Buffer.from(m.result.data,'base64'))}
+assert(!require('node:fs').existsSync(path.join(rootDir,'local/calls')),'止めた依頼は AI に送らない');
+// AI の問いの写し（「D8（…）：」の括弧の中）は、書き込みの依頼に数えない。答えの部分だけを確かめる
+await write('D8（D:\\outside\\new.md に保存してよいか）：許可する\nfixture reply');await wait(200);
+await sendKey();
 const fs=require('node:fs'),root=path.join(rootDir,'local/RustAIWorkspace/desktop-replies');
 let result;for(let i=0;i<100;i++){await wait(200);if(fs.existsSync(root))for(const d of fs.readdirSync(root)){const f=path.join(root,d,'result');if(fs.existsSync(f))result=fs.readFileSync(f,'utf8')}if(result)break}
 assert.equal(result,'ok',String(await ev("document.querySelector('.composer small')?.textContent")));for(let i=0;i<50&&(!fs.existsSync(path.join(rootDir,'local/calls'))||!fs.statSync(path.join(rootDir,'local/calls')).size);i++)await wait(100);
 assert.equal(fs.readFileSync(path.join(rootDir,'local/calls'),'utf8').trim(),'fixture');
 const task=fs.readFileSync(path.join(rootDir,'local/RustAIWorkspace/workspace.tsv'),'utf8').split(/\r?\n/).find(l=>l.startsWith('T\t')).split('\t');
 assert.deepEqual([task[3],task[13],task[15]],['0','gpt-6.2-sol','ultra']); // 選んだ AI・モデル・エフォートで送られ、タスクに残る
-const run=path.join(rootDir,'local/RustAIWorkspace/history',task[19]);assert.match(fs.readFileSync(path.join(run,'request.md'),'utf8'),/fixture reply/);assert.equal(fs.readFileSync(path.join(run,'images/0001.png')).toString('base64'),imageData);
+const run=path.join(rootDir,'local/RustAIWorkspace/history',task[19]);assert.match(fs.readFileSync(path.join(run,'request.md'),'utf8'),/fixture reply/);assert.match(fs.readFileSync(path.join(run,'request.md'),'utf8'),/D8（D:\\outside\\new\.md に保存してよいか）：許可する/);assert.equal(fs.readFileSync(path.join(run,'images/0001.png')).toString('base64'),imageData);
 console.log('PASS inbox, restored draft, image drop, AI, model and effort choice, Ctrl+Enter, receipt');}finally{ws?.close();child.kill()}
 })().catch(e=>{console.error(e);process.exitCode=1});
 

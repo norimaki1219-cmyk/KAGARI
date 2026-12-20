@@ -1,4 +1,5 @@
 import {moduleGraph} from './file-graph.js';
+import {tell} from './alert-text.js';
 export function modulePage({space,view,doc,btn,icon,selector,invoke,projName,taskName,markdown,openTask}){
  const page=doc('main','tools module-page'),bar=doc('div','bar'),body=doc('section','module-body');
  page.append(bar,body);let seq=0;
@@ -50,7 +51,7 @@ export function modulePage({space,view,doc,btn,icon,selector,invoke,projName,tas
      item.querySelectorAll('taskLink').forEach(x=>x.remove());for(const k of manual){const l=copy.createElement('taskLink');l.setAttribute('key',k);item.append(l)}
      copy.documentElement.setAttribute('revision',String(Number(get(copy.documentElement,'revision'))+1));
      await invoke('save_graph',{project,original,xml:new XMLSerializer().serializeToString(copy)});view.id=id;await load();
-    }catch(err){status.textContent=String(err);save.disabled=false}};
+    }catch(err){tell(status,String(err),true);save.disabled=false}};
     reader.replaceChildren(form);name.focus();
    }
    toolbar.append(doc('strong','',projName(project)),btn('モジュールを追加',()=>edit(null),'tasks'));
@@ -72,8 +73,8 @@ export function modulePage({space,view,doc,btn,icon,selector,invoke,projName,tas
      heading.append(btn('子を追加',()=>edit(null,get(n,'id')),'tasks'));
      const archive=doc('details','module-file');archive.append(doc('summary','','アーカイブ'));
      const result=doc('p','muted');archive.append(btn('この項目をアーカイブ',async()=>{
-      if(nodes.some(x=>get(x,'parent')===get(n,'id'))){result.textContent='先に子を移動またはアーカイブしてください';return}
-      try{const copy=xml.cloneNode(true);[...copy.querySelectorAll('node')].find(x=>get(x,'id')===get(n,'id')).setAttribute('archived',new Date().toISOString());copy.documentElement.setAttribute('revision',String(Number(get(copy.documentElement,'revision'))+1));await invoke('save_graph',{project,original,xml:new XMLSerializer().serializeToString(copy)});view.id='';await load()}catch(e){result.textContent=String(e)}
+      if(nodes.some(x=>get(x,'parent')===get(n,'id'))){tell(result,'先に子を移動またはアーカイブしてください',true);return}
+      try{const copy=xml.cloneNode(true);[...copy.querySelectorAll('node')].find(x=>get(x,'id')===get(n,'id')).setAttribute('archived',new Date().toISOString());copy.documentElement.setAttribute('revision',String(Number(get(copy.documentElement,'revision'))+1));await invoke('save_graph',{project,original,xml:new XMLSerializer().serializeToString(copy)});view.id='';await load()}catch(e){tell(result,String(e),true)}
      }),result);reader.append(archive)
     }
     if(n.querySelector('summary'))reader.append(doc('p','',n.querySelector('summary').textContent));

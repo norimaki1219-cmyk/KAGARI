@@ -1,4 +1,5 @@
 import {markdown} from './markdown.js';
+import {tell} from './alert-text.js';
 import {nextStep,sentences} from './next-step.js';
 import {KINDS,DETAIL,elapsed,clock,latestLine,quietFor} from './run-glance.js';
 
@@ -27,19 +28,19 @@ function approvalBox({task,invoke,doc,btn}){
    const actions=doc('div','actions');
    const answer=async allow=>{
     for(const b of actions.querySelectorAll('button'))b.disabled=true;
-    status.textContent=allow?'許可を送っています…':'拒否を送っています…';
+    tell(status,allow?'許可を送っています…':'拒否を送っています…');
     try{
      await invoke('answer_approval',{key:task.key,approval:p.key,summary:p.summary,allow});
      const done=allow?'許可しました。AI が続きを進めます。':'拒否しました。AI はこのコマンドを実行しません。';
-     answered.set(p.key,done);status.textContent=done;
+     answered.set(p.key,done);tell(status,done);
     }catch(e){
-     const text=String(e);status.textContent=text;
+     const text=String(e);tell(status,text,true);
      // もう答えた・承認が終わった・内容が変わったときは押し直せない。それ以外（つながらなかった等）は押し直せる
      if(!/もう答え|終了|変わりました/.test(text))for(const b of actions.querySelectorAll('button'))b.disabled=false;
     }
    };
    actions.append(btn('今回だけ許可',()=>answer(true),'done','primary'),btn('拒否',()=>answer(false),'close'));
-   if(answered.has(p.key)){for(const b of actions.querySelectorAll('button'))b.disabled=true;status.textContent=answered.get(p.key)}
+   if(answered.has(p.key)){for(const b of actions.querySelectorAll('button'))b.disabled=true;tell(status,answered.get(p.key))}
    row.append(summary,actions,status);list.append(row);
   }
  },e=>{list.textContent=String(e)});
@@ -242,10 +243,10 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
   const draft=btn('修正点を返信の下書きに追加',()=>onReply(savedNote),'reply','primary');
   draft.hidden=review?.verdict!=='要修正';
   async function save(verdict){
-   if(verdict==='要修正'&&!field.value.trim()){status.textContent='修正点を入力してください';field.focus();return}
+   if(verdict==='要修正'&&!field.value.trim()){tell(status,'修正点を入力してください',true);field.focus();return}
    for(const b of actions.children)b.disabled=true;
-   try{await invoke('save_review',{key:task.key,run,expected:data.revision,verdict,note:field.value});status.textContent='保存済み：'+verdict;savedNote=field.value;draft.hidden=verdict!=='要修正'}
-   catch(e){status.textContent=String(e)}finally{for(const b of actions.children)b.disabled=false}
+   try{await invoke('save_review',{key:task.key,run,expected:data.revision,verdict,note:field.value});tell(status,'保存済み：'+verdict);savedNote=field.value;draft.hidden=verdict!=='要修正'}
+   catch(e){tell(status,String(e),true)}finally{for(const b of actions.children)b.disabled=false}
   }
   actions.append(btn('合格を記録',()=>save('合格'),'done'),btn('要修正を記録',()=>save('要修正'),'improve'));
   content.append(doc('h3','','利用者の品質判定'),status,field,actions,draft);

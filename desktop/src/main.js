@@ -7,6 +7,7 @@ import {paneSizer,savedWidth} from './pane-size.js';
 import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
+import {tell} from './alert-text.js';
 import {KINDS,COUNTED,FAST,SLOW,LIVE,badgeText,badgeTitle,signature,viewKind} from './run-glance.js';
 import {replyTurn} from './next-step.js';
 import {composer,clearReplyText} from './composer.js';
@@ -54,12 +55,12 @@ function btn(label, action, glyph, cls='', short=false){
   if(!short)b.append(document.createTextNode(label));b.title=label;b.setAttribute('aria-label',label);
   b.onclick=action;return b;
 }
-function msg(text){undo=null;const e=document.querySelector('#status');if(e)e.textContent=text;}
+function msg(text,error){undo=null;tell(document.querySelector('#status'),text,error)}
 // 画面の下の知らせに「元に戻す」を添える。次の操作（画面のほかの所を押す・キーを打つ）をするまで出しておく。
 let undo=null;
 function notice(text,label,action){
  const e=document.querySelector('#status');if(!e)return;
- e.replaceChildren(doc('span','status-text',text));
+ e.classList.remove('alert');e.replaceChildren(doc('span','status-text',text));
  const run=async()=>{if(undo!==run)return;undo=null;b.remove();await action()};
  const b=btn(label,run,'back','undo');undo=run;e.append(b);
 }
@@ -488,8 +489,8 @@ function drawDetail(){
   for(const l of bound){
    const row=doc('div','ai-link');
    row.append(btn((!l.placeLabel?'# '+l.place:l.placeLabel.startsWith('#')?l.placeLabel:'# '+l.placeLabel)+'　'+(l.title||'（題なし）'),()=>openAiThread(l.thread),'ai'),
-    btn('ブラウザで開く',()=>invoke('open_ai',{target:'thread',place:l.place,thread:l.thread}).then(()=>msg('ブラウザでスレッドを開きました'),e=>msg(String(e))),'external'),
-    btn('結びを外す',async()=>{try{aiLinks=await invoke('ai_unlink',{task:t.key,thread:l.thread});aiLinksError='';drawDetail()}catch(e){msg(String(e))}},'close'));
+    btn('ブラウザで開く',()=>invoke('open_ai',{target:'thread',place:l.place,thread:l.thread}).then(()=>msg('ブラウザでスレッドを開きました'),e=>msg(String(e),true)),'external'),
+    btn('結びを外す',async()=>{try{aiLinks=await invoke('ai_unlink',{task:t.key,thread:l.thread});aiLinksError='';drawDetail()}catch(e){msg(String(e),true)}},'close'));
    fold.append(row);
   }
   diagram.append(fold);
@@ -577,7 +578,7 @@ function selector(label,entries,selected,change){
 let sharedScope='';
 // ホームに出した仕事を開く前に保存データを読み直す。表示のあとで状態が変わっていたら、古い対象を開かずにホームを新しくする。
 async function homeTask(task,tab){
- try{space=await invoke('workspace')}catch(e){msg(String(e));return}
+ try{space=await invoke('workspace')}catch(e){msg(String(e),true);return}
  const now=space.tasks.find(t=>t.key===task.key);
  if(!now||now.state!==task.state){reasons.delete(task.key);render();msg('タスクが更新されていたので、ホームを新しくしました');return}
  remember();mode='work';stateFilter=now.state===2?2:-1;runFilter='';phase=-1;query='';choose(now,{runTab:tab});
@@ -764,14 +765,14 @@ async function changeState(t,next){
  if(t.key.startsWith('old-')){msg(oldTaskNote);return}
  const before=t.state;if(next===before)return;
  const order=visibleTasks().map(v=>v.key),category=shownCategory(),name='「'+taskName(t)+'」';
- try{await invoke('set_task_state',{key:t.key,state:next,expected:before})}catch(e){await refresh();msg(String(e));return}
+ try{await invoke('set_task_state',{key:t.key,state:next,expected:before})}catch(e){await refresh();msg(String(e),true);return}
  // 絞った一覧（例：確認待ちだけ）で外れる行を選んでいたら、次の行を選ぶ
  const gone=!inView({...t,state:next});
  if(gone&&current?.key===t.key)current=nextRow(order,t.key);
  await refresh();
  if(document.activeElement===document.body)document.querySelector('.tasklist .task.active')?.focus({preventScroll:true});
  notice(name+'を'+states[next]+'にしました'+(gone?'。'+(category||'表示中')+'の一覧から外れました':''),'元に戻す',async()=>{
-  try{await invoke('set_task_state',{key:t.key,state:before,expected:next})}catch(e){await refresh();msg(String(e));return}
+  try{await invoke('set_task_state',{key:t.key,state:before,expected:next})}catch(e){await refresh();msg(String(e),true);return}
   current=t;await refresh();msg(name+'を'+states[before]+'に戻しました');
  });
 }
@@ -783,14 +784,14 @@ function confirmDelete(t){
  if(bound.length)notes.append(doc('li','','@ai のスレッドとの結び（'+bound.length+'件）が外れます。'));
  const status=doc('p','muted');status.setAttribute('role','status');
  const remove=btn('削除する',async()=>{
-  remove.disabled=true;status.textContent='削除しています…';
+  remove.disabled=true;tell(status,'削除しています…');
   const order=visibleTasks().map(v=>v.key);
   try{await invoke('delete_task',{key:t.key,expected:t.title})}
-  catch(e){if(!String(e).startsWith('タスクは削除しました')){status.textContent=String(e);remove.disabled=false;return}dialog.close();await refresh();msg(String(e));return}
+  catch(e){if(!String(e).startsWith('タスクは削除しました')){tell(status,String(e),true);remove.disabled=false;return}dialog.close();await refresh();msg(String(e),true);return}
   dialog.close();if(current?.key===t.key)current=nextRow(order,t.key);await refresh();
   msg('「'+taskName(t)+'」を削除しました（会話の履歴のフォルダーは残しています）');
  },'close','danger');
- if(children.length){status.textContent='子タスクが'+children.length+'件あるので削除できません。先に子タスクを移すか消してください';remove.disabled=true}
+ if(children.length){tell(status,'子タスクが'+children.length+'件あるので削除できません。先に子タスクを移すか消してください',true);remove.disabled=true}
  const cancel=btn('キャンセル',()=>dialog.close()),actions=doc('div','actions');actions.append(cancel,remove);
  dialog.append(title,doc('strong','',taskName(t)),notes,status,actions);
  app.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();cancel.focus();
@@ -835,7 +836,7 @@ function chooseParent(task){
  const save=btn('変更する',async()=>{
   const target=list.value;save.disabled=true;
   try{await invoke('move_task',{child:task.key,parent:target||null,expected:task.parent});closedTasks.delete(target);closedMatches.delete(target);dialog.close();await refresh()}
-  catch(e){status.textContent=String(e);save.disabled=false}
+  catch(e){tell(status,String(e),true);save.disabled=false}
  },null,'primary');
  const status=doc('p','muted');
  function filter(){
@@ -897,7 +898,7 @@ function globalSearch(){
      if(hit.source){
       const record=doc('details','file-hit'),label=doc('summary');
       label.append(doc('small','muted',hit.kind),doc('strong','',hit.source.split(/[\\/]/).pop()),doc('span','',hit.snippet));
-      record.append(label,doc('small','source-path',hit.source),btn('保存場所を開く',async()=>{try{await invoke('locate_source',{source:hit.source})}catch(e){msg(String(e))}},'folder'));branch('file/'+hit.source.slice(0,-hit.source.split(/[\\/]/).pop().length),hit.source.slice(0,-hit.source.split(/[\\/]/).pop().length)||'資料','folder').append(record);
+      record.append(label,doc('small','source-path',hit.source),btn('保存場所を開く',async()=>{try{await invoke('locate_source',{source:hit.source})}catch(e){msg(String(e),true)}},'folder'));branch('file/'+hit.source.slice(0,-hit.source.split(/[\\/]/).pop().length),hit.source.slice(0,-hit.source.split(/[\\/]/).pop().length)||'資料','folder').append(record);
      }else if(task){
       const row=btn(hit.snippet,()=>openRecord(task,hit.run,hit.kind==='結果'?'quality':hit.kind==='セッション'?'progress':'request'),null,'hit');
       row.prepend(icon(hit.kind==='結果'?'document':hit.kind==='セッション'?'agent':'person'),doc('small','muted',hit.kind));branch(task.key,projName(task.project)+' › '+taskName(task),'tasks').append(row);
@@ -914,7 +915,7 @@ function globalSearch(){
    const index=focused?[...result.querySelectorAll('.hit')].indexOf(focused):-1;
    display(hits);
    if(index>=0){const row=[...result.querySelectorAll('.hit')].find(el=>el.textContent===focused.textContent);if(row){row.closest('details').open=true;row.focus()}else input.focus()}
-  }catch(error){if(n===seq)pending.textContent='資料・履歴の検索に失敗しました。'+String(error)}
+  }catch(error){if(n===seq)tell(pending,'資料・履歴の検索に失敗しました。'+String(error),true)}
 
  };
  function dismiss(){seq++;result.hidden=true}
@@ -958,7 +959,7 @@ function render(){
  
  for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan','ai'].includes(item[0]))){
   // 同梱の 3D CAD「KATACHI」のショートカット（@ai の上）。画面を切り替えず、KATACHI を別の窓で起動する。
-  if(route==='ai')header.append(btn('KATACHI（3D CAD）を開く',()=>invoke('open_cad').then(()=>msg('KATACHI（3D CAD）を開きました'),e=>msg(String(e))),'cad','',true));
+  if(route==='ai')header.append(btn('KATACHI（3D CAD）を開く',()=>invoke('open_cad').then(()=>msg('KATACHI（3D CAD）を開きました'),e=>msg(String(e),true)),'cad','',true));
   const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');if(route==='ai')b.dataset.ai='';header.append(b)}
  const reload=btn('更新',()=>refresh(),'retry','',true);reload.classList.add('reload');header.append(reload);app.append(header);
  if(mode.startsWith('tool/')){const host=doc('main','tools feature-page');app.append(host);mountTool(mode.slice(5),host)}
@@ -1027,7 +1028,7 @@ async function addProject(){
   if(space.projects.includes(path)){project=path;stateFilter=-1;runFilter='';query='';if(mode==='work')await reconcile();else render()}
   msg('「'+projName(path)+'」'+(added?'を登録しました。タスクは「タスクを登録」から足せます':'はすでに登録してあります'));
   app.querySelector('.projects button.active')?.focus();
- }catch(e){msg(String(e))}finally{addingProject=false}
+ }catch(e){msg(String(e),true)}finally{addingProject=false}
 }
 function startQuick(opts={}){
  if(!space.projects.length){msg('プロジェクトがないので、タスクを登録できません');return}

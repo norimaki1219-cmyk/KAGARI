@@ -1,4 +1,5 @@
 import {jobsView} from './jobs-view.js';
+import {tell} from './alert-text.js';
 import {aiView} from './ai-view.js';
 import {proposalsView} from './proposals.js';
 export async function toolDialog(route,{host,space,project,current,doc,btn,selector,invoke,projName,taskName,overview,refresh,openTask,phaseId,phases,tools,ai,kpi}){
@@ -8,7 +9,7 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
  top.append(doc('h2','',name));if(!host)top.append(btn('閉じる',()=>dialog.close(),'back'));
  dialog.append(top,body,status);if(!host){document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal()}
  function activity(label,action,glyph,cls=''){
-  const b=btn(label,async()=>{b.disabled=true;status.textContent='';try{await action()}catch(e){status.textContent=String(e)}finally{b.disabled=false}},glyph,cls);
+  const b=btn(label,async()=>{b.disabled=true;tell(status,'');try{await action()}catch(e){tell(status,String(e),true)}finally{b.disabled=false}},glyph,cls);
   return b;
  }
  const scope=selector('対象プロジェクト',space.projects.map(p=>[p,projName(p)]),project||current?.project||space.projects[0],()=>{});
@@ -52,10 +53,10 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
      for(const [k,v] of Object.entries({unit:'1',start:monday,end:localDate(end),review:review.value}))plan.setAttribute(k,v);
      for(const [k,v] of [['goal',goal.value],['criterion',criterion.value]]){let el=plan.querySelector(k);if(!el){el=xml.createElement(k);plan.append(el)}el.textContent=v}
      plan.querySelectorAll('step').forEach(v=>v.remove());for(const [key,title] of steps){const el=xml.createElement('step');el.setAttribute('key',key);el.textContent=title;plan.append(el)}
-     await invoke('save_period',{project:scope,monday,original,xml:new XMLSerializer().serializeToString(xml)});await load();status.textContent='保存しました';
+     await invoke('save_period',{project:scope,monday,original,xml:new XMLSerializer().serializeToString(xml)});await load();tell(status,'保存しました');
     },'plan','primary');
     edit.append(doc('h3','',monday+' ～ '+localDate(end)),field('目標',goal),field('達成条件',criterion),field('確認日',review),queue,pick,btn('工程に追加',()=>{if(pick.value&&!steps.some(v=>v[0]===pick.value)){steps.push([pick.value,pick.selectedOptions[0].textContent]);draw()}},'tasks'),save);draw();
-    }catch(e){if(n===generation)status.textContent=String(e)}
+    }catch(e){if(n===generation)tell(status,String(e),true)}
    }await load();return
   }
   if(route==='ai'){await aiView({body,status,doc,btn,selector,activity,invoke,ai,space,projName,taskName,refresh,openTask});return}
@@ -65,7 +66,7 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
    const records=await invoke('tool_records',{kind:'culture'});
    dialog.classList.add('culture-dialog');const tabs=doc('div','map-controls'),info=doc('p','muted'),area=doc('div','model-surface');body.append(tabs,info,area);
    let generation=0,connected=false,chosen=0,queue=Promise.resolve();
-   function bounds(){if(!connected||!dialog.isConnected)return;const r=area.getBoundingClientRect(),d=devicePixelRatio;invoke('model_bounds',{rect:[r.x,r.y,r.width,r.height].map(n=>Math.round(n*d))}).catch(e=>status.textContent=String(e))}
+   function bounds(){if(!connected||!dialog.isConnected)return;const r=area.getBoundingClientRect(),d=devicePixelRatio;invoke('model_bounds',{rect:[r.x,r.y,r.width,r.height].map(n=>Math.round(n*d))}).catch(e=>tell(status,String(e),true))}
    const observer=new ResizeObserver(bounds);observer.observe(area);window.addEventListener('resize',bounds);dialog.addEventListener('scroll',bounds);
    async function select(i){chosen=i;const gen=++generation;connected=false;
     const rec=records[i],v=rec.record||{};info.textContent=i===0?(rec.summary||'—'):['復元検証 '+(v.restored_experiments_visible??'—')+' 実験','バックアップ '+(v.backup_integrity||'未記録')].join('　');
@@ -102,7 +103,7 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
     const controls=doc('div','map-controls'),check=doc('label'),pinCheck=doc('label');check.append(unread,unreadText);pinCheck.append(pinnedOnly,pinnedText);
     controls.append(check,pinCheck,activity('この分類を既読にする',async()=>{const keys=rows.filter(v=>!filter.value||kind(v)===filter.value).map(readKey);await api('news-read',{sources:keys});keys.forEach(k=>seen.add(k));paint()},'check'));
     const settings=doc('details','tool-record'),sources=doc('textarea'),paste=doc('textarea'),agent=selector('収集担当',[['dots','Dots'],['muse','Muse']],'dots',()=>{});sources.value=newsState.sources.join('\n');
-    const config=doc('div','plan-editor');config.append(field('収集担当',agent),field('登録ソース（1行1件）',sources),activity('ソースを保存',async()=>{await api('news-sources',{sources:sources.value.split(/\r?\n/)});status.textContent='保存しました'},'plan'),activity('収集依頼をコピー',async()=>{await navigator.clipboard.writeText(await api('news-request',{key:agent.value}));status.textContent='コピーしました'},'document'),field('収集結果JSON',paste),activity('取り込む',async()=>{status.textContent=await api('news-import',{key:agent.value,text:paste.value});rows.splice(0,rows.length,...await invoke('tool_records',{kind:'news'}));paint()},'news'));settings.append(doc('summary','','収集設定・手動取り込み'),config);
+    const config=doc('div','plan-editor');config.append(field('収集担当',agent),field('登録ソース（1行1件）',sources),activity('ソースを保存',async()=>{await api('news-sources',{sources:sources.value.split(/\r?\n/)});tell(status,'保存しました')},'plan'),activity('収集依頼をコピー',async()=>{await navigator.clipboard.writeText(await api('news-request',{key:agent.value}));tell(status,'コピーしました')},'document'),field('収集結果JSON',paste),activity('取り込む',async()=>{tell(status,await api('news-import',{key:agent.value,text:paste.value}));rows.splice(0,rows.length,...await invoke('tool_records',{kind:'news'}));paint()},'news'));settings.append(doc('summary','','収集設定・手動取り込み'),config);
     const history=doc('details','tool-record');history.append(doc('summary','','巡回履歴'));for(const h of newsState.history)history.append(doc('p','',[h.Key,h.status,h.count+'件',h.error].filter(Boolean).join('　')));
     body.append(controls,settings,history)
    }else{const services=await api('guard-services');body.append(doc('small','muted',[...services,records.source,stamp(records.time)].filter(Boolean).join('　')))}
@@ -130,7 +131,7 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
     shown=v;for(const b of buttons)b.setAttribute('aria-pressed',String(b===button));reader.replaceChildren();
     reader.append(doc('small','muted',kind(v)),doc('h3','',name(v)));
     if(news){
-     if(manual&&!seen.has(readKey(v)))api('news-read',{sources:[readKey(v)]}).then(()=>{seen.add(readKey(v));refreshMarks()}).catch(e=>status.textContent=String(e));
+     if(manual&&!seen.has(readKey(v)))api('news-read',{sources:[readKey(v)]}).then(()=>{seen.add(readKey(v));refreshMarks()}).catch(e=>tell(status,String(e),true));
      reader.append(doc('small','muted',[v.Byline||v.source,v.collected].filter(Boolean).join(' · ')));
      for(const [title,value] of [['要点',v.summary],['注目する理由',v.significance]])if(value)reader.append(doc('h4','',title),doc('p','prose',value));
      if(v.url){const u=doc('input');u.readOnly=true;u.value=v.url;u.setAttribute('aria-label','出典URL');u.onclick=()=>u.select();reader.append(field('出典URL',u))}
@@ -183,5 +184,5 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
     };
    }i+=40;if(i<rows.length){const b=btn('続きを表示',()=>{b.remove();next()});list.append(b)}}next();
   }input.oninput=paint;paint();
- }catch(error){status.textContent=String(error)}
+ }catch(error){tell(status,String(error),true)}
 }
