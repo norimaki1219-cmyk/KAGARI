@@ -216,6 +216,42 @@ const USER_STEPS: &[&str] = &[
     "次のことについて、結果・答えを知らせます。",
 ];
 
+// Answers the desktop builds for the AI's questions start with a copy of the
+// question: "D8（os/other を直してよいか）：許可する" or "「…」への返事：はい".
+// That copy is the agent's own wording, not a request from the user, so only
+// the answer after it is checked. Kept in step with desktop/src/next-step.js.
+fn answer_part(line: &str) -> &str {
+    const REPLY: &str = "」への返事：";
+    if let Some(p) = line.strip_prefix('「').and_then(|rest| rest.find(REPLY)) {
+        return &line['「'.len_utf8() + p + REPLY.len()..];
+    }
+    let Some(open) = line.find('（') else {
+        return line;
+    };
+    let id = &line[..open];
+    if !(2..=8).contains(&id.len())
+        || !id.starts_with(|c: char| c.is_ascii_uppercase())
+        || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    {
+        return line;
+    }
+    let mut depth = 0;
+    for (i, c) in line[open..].char_indices() {
+        match c {
+            '（' => depth += 1,
+            '）' => {
+                depth -= 1;
+                if depth == 0 {
+                    let rest = &line[open + i + c.len_utf8()..];
+                    return if rest.starts_with(['：', 'は']) { rest } else { line };
+                }
+            }
+            _ => {}
+        }
+    }
+    line
+}
+
 pub(super) fn check(task: &Task, agent: usize, projects: &[String], request: &str) -> Result<()> {
     let scope = Scope {
         project: normal(Path::new(&task.project)),
@@ -242,7 +278,7 @@ pub(super) fn check(task: &Task, agent: usize, projects: &[String], request: &st
             continue;
         }
         user_step = false;
-        for clause in line.split(['。', '！', '？', ';', '；']) {
+        for clause in answer_part(line).split(['。', '！', '？', ';', '；']) {
             let spans = candidates(clause);
             // Walk back over a list such as "X と Y に追記" without treating
             // "X を参照して Y に追記" as two writes.
@@ -346,6 +382,37 @@ mod tests {
             "",
         ] {
             assert_eq!(check(&task(), 0, &[], body), Ok(()), "{body}");
+        }
+    }
+
+    #[test]
+    fn checks_only_the_answer_after_a_quoted_question() {
+        let projects = [
+            r"\\?\C:\.company".into(),
+            r"\\?\C:\.company\os\kagari".into(),
+        ];
+        for body in [
+            "D1（マージしてよいか）：マージする（理由）\nD2（os/kagari を直してよいか）：許可する（理由）\nD3（この作業で直してよいか）：許可する",
+            "Q12（os/kagari/src/ask.rs を修正してよいか）は「許可する」でお願いします。",
+            "R3（secretary/notes/a.md に追記するか（任意））：しない",
+            "「secretary/notes/a.md に追記してよいですか」への返事：はい、お願いします。",
+        ] {
+            for agent in [0, 1] {
+                assert_eq!(check(&task(), agent, &projects, body), Ok(()), "{body}");
+            }
+        }
+        for body in [
+            // The answer itself still asks for an outside write.
+            "D8（直す場所）：os/kagari/src/ask.rs を修正",
+            "「どこに書くか」への返事：secretary/notes/a.md に追記",
+            // Not the desktop's answer form: no ID, or no answer after the copy.
+            "メモ（os/kagari を直して）：許可する",
+            "D8（os/kagari/src/ask.rs を修正）",
+            "os/kagari を直してよいか：許可する",
+        ] {
+            for agent in [0, 1] {
+                assert!(check(&task(), agent, &projects, body).is_err(), "{body}");
+            }
         }
     }
 

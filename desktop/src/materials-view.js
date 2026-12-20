@@ -1,3 +1,4 @@
+import {tell} from './alert-text.js';
 // タスクの資料（旧版の「タスク資料」の移し替え。改善点の整理 B2）。
 // そのタスクに記録されている資料を、プロジェクト › 種類 › 場所 で見分けて出す。読み取り専用のプレビュー、「原本を開く」、「保存場所を開く」。
 // 見つからない資料の移動先は、「移動先を探す」を押した資料だけ探す（一覧を出すときは探さない。プロジェクトの中をたどるので時間がかかる）。
@@ -25,13 +26,13 @@ export function materialsFold({task,doc,btn,invoke,markdown,projName,taskName}){
    const id=task.key+'\n'+m.kind+'\n'+m.label,stateLine=doc('span','material-state',''),box=doc('div','material-candidates');
    if(m.state!=='ok')head.append(stateLine);
    if(m.state!=='outside')head.append(doc('small','source-path',m.path));
-   const act=(label,action,glyph)=>{const b=btn(label,async()=>{b.disabled=true;note.textContent='';try{await action()}catch(e){note.textContent=String(e)}finally{b.disabled=false}},glyph);return b};
+   const act=(label,action,glyph)=>{const b=btn(label,async()=>{b.disabled=true;tell(note,'');try{await action()}catch(e){tell(note,String(e),true)}finally{b.disabled=false}},glyph);return b};
    async function preview(candidate){
     const r=await invoke('material_text',{key:task.key,kind:m.kind,label:m.label,candidate});
     view.replaceChildren(doc('small','muted',r.status==='loaded'?'読み取り専用のプレビューです。元の資料は変更しません。　'+r.path:previewText[r.status]||'プレビューを表示できません。'));
     if(r.status==='loaded')view.append(/\.(md|markdown)$/i.test(r.path)?markdown(r.body,'',null,invoke):doc('pre','material-text',r.body));
    }
-   const open=(how,candidate)=>invoke('material_open',{key:task.key,kind:m.kind,label:m.label,candidate,how}).then(()=>{note.textContent=how==='original'?'既定のアプリで開きました':how==='cad'?'CAD の画面（KATACHI）で開きました':'保存場所を開きました'});
+   const open=(how,candidate)=>invoke('material_open',{key:task.key,kind:m.kind,label:m.label,candidate,how}).then(()=>{tell(note,how==='original'?'既定のアプリで開きました':how==='cad'?'CAD の画面（KATACHI）で開きました':'保存場所を開きました')});
    if(m.state==='ok'){
     if(m.cad)actions.append(act('CAD の画面で開く',()=>open('cad',null),'external'));
     else actions.append(act('プレビュー',()=>preview(null),'document'));

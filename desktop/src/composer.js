@@ -1,3 +1,4 @@
+import {tell} from './alert-text.js';
 const opened=new Promise((resolve,reject)=>{
  const request=indexedDB.open('kagari-replies',1);
  request.onupgradeneeded=()=>request.result.createObjectStore('drafts');
@@ -38,7 +39,7 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
  const input=form.querySelector('textarea'),files=form.querySelector('input'),send=form.querySelector('button'),status=form.querySelector('small'),thumbs=form.querySelector('.thumbnails'),[who,which,level]=form.querySelectorAll('select'),hint=form.querySelector('.recommend'),again=form.querySelector('.resend');
  let draft,adding=false,submitting=false,polls=0,choices=[],advice=null,adviceSeq=0,adviceTimer=0;
  const cloud=()=>!!choices[draft?.agent]?.ai;let aiNote=false;
- const say=s=>{status.textContent=s};
+ const say=(s,error)=>tell(status,s,error);
  const save=()=>storage(task.key,draft);
  // 再送：止まった・失敗した直前の依頼を、同じ文・同じ画像で、いま選んでいる AI・モデル・エフォートに送り直す。書きかけの返信は残す。
  function paintResend(){
@@ -55,22 +56,22 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
   for(const [i,p] of (draft?.images||[]).entries()){
    const b=document.createElement('button'),img=document.createElement('img');img.src=p.url;img.alt=p.name;
    b.title=p.name+' を取り消す';b.setAttribute('aria-label',b.title);b.disabled=locked;b.append(img,'×');
-   b.onclick=async()=>{draft.images.splice(i,1);paint();try{await save()}catch(e){say(String(e))}};thumbs.append(b)
+   b.onclick=async()=>{draft.images.splice(i,1);paint();try{await save()}catch(e){say(String(e),true)}};thumbs.append(b)
   }
  }
  async function receipt(){
   if(!form.isConnected||!draft.token)return;
-  try{const result=await invoke('reply_receipt',{token:draft.token});if(!result){say(++polls>15?'受付の確認に時間がかかっています。タスクの会話履歴を確認してください。':'送信受付を確認中…');setTimeout(receipt,1000);return}
+  try{const result=await invoke('reply_receipt',{token:draft.token});if(!result){say(++polls>15?'受付の確認に時間がかかっています。タスクの会話履歴を確認してください。':'送信受付を確認中…',polls>15);setTimeout(receipt,1000);return}
    if(result==='ok'){
     if(draft.resend&&(draft.text||draft.images.length)){draft.token='';draft.resend=false;await save()}else await storage(task.key,null);
     onSent();return
    }
-   draft.token='';draft.resend=false;await save();paint();say(result)
-  }catch(e){say(String(e));setTimeout(receipt,2500)}
+   draft.token='';draft.resend=false;await save();paint();say(result,true)
+  }catch(e){say(String(e),true);setTimeout(receipt,2500)}
  }
  async function submit(){
   if(send.disabled||!draft)return;
-  if(cloud()){if(onAsk)onAsk(choices[draft.agent].name,draft.text,draft.images);else say('このタスクからは @ai に依頼できません');return}
+  if(cloud()){if(onAsk)onAsk(choices[draft.agent].name,draft.text,draft.images);else say('このタスクからは @ai に依頼できません',true);return}
   await post(async()=>({body:draft.text,pictures:draft.images.map(p=>({ext:p.ext,data:p.url.split(',')[1]}))}),false);
  }
  async function resend(){
@@ -87,7 +88,7 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
   try{const {body,pictures}=await load();
    draft.token=crypto.randomUUID().replaceAll('-','');draft.resend=again;await save();
    await invoke('submit_reply',{token:draft.token,key:task.key,expected:task.submitted,body,draft:task.submitted?'':(task.note||''),agent:choices.length?draft.agent:null,model:choices.length?draft.model:null,effort:choices.length?draft.effort:null,pictures});
-  }catch(e){draft.token='';draft.resend=false;await save();say(String(e));return}
+  }catch(e){draft.token='';draft.resend=false;await save();say(String(e),true);return}
   finally{submitting=false;paint()}
   receipt();
  }
@@ -95,12 +96,12 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
   if(!draft||draft.token||adding||submitting)return;
   adding=true;paint();
   try{for(const file of items){if(!formats[file.type])throw Error('PNG・JPEG・GIF・WebPを選択してください');draft.images.push({name:file.name||'貼り付け画像',ext:formats[file.type],url:await readFile(file)})}await save()}
-  catch(e){say(String(e))}finally{adding=false;paint()}
+  catch(e){say(String(e),true)}finally{adding=false;paint()}
  }
  files.onchange=()=>{attach(Array.from(files.files));files.value=''};
  input.onpaste=e=>{const list=Array.from(e.clipboardData.files);if(list.length){e.preventDefault();attach(list)}};
  form.ondragover=e=>e.preventDefault();form.ondrop=e=>{e.preventDefault();attach(Array.from(e.dataTransfer.files))};
- input.oninput=()=>{draft.text=input.value;send.disabled=adding||(!cloud()&&!input.value.trim()&&!draft.images.length);save().catch(e=>say(String(e)));clearTimeout(adviceTimer);adviceTimer=setTimeout(advise,500)};
+ input.oninput=()=>{draft.text=input.value;send.disabled=adding||(!cloud()&&!input.value.trim()&&!draft.images.length);save().catch(e=>say(String(e),true));clearTimeout(adviceTimer);adviceTimer=setTimeout(advise,500)};
  input.onkeydown=e=>{if(!e.isComposing&&e.ctrlKey&&e.key==='Enter'){e.preventDefault();submit()}};
  // 依頼先の AI・モデル・エフォート。初めは、まだ送っていないタスクなら推奨、送ったことのあるタスクならタスクに記録された物。
  // AI を替えたらモデルは既定に戻す（モデルの名前は AI ごとに違う）。モデルを替えて、そのモデルにないエフォートになったら既定に戻す。
@@ -143,13 +144,13 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
   try{next=await invoke('recommend_choice',{title:task.title,body:input.value})}catch{return}
   if(seq!==adviceSeq||!form.isConnected)return;
   advice=next;
-  if(fresh&&!draft.picked&&!draft.token&&advice&&choices[advice.agent]){adopt();save().catch(e=>say(String(e)))}else showAdvice();
+  if(fresh&&!draft.picked&&!draft.token&&advice&&choices[advice.agent]){adopt();save().catch(e=>say(String(e),true))}else showAdvice();
  }
- const picked=()=>{draft.picked=true;showAdvice();save().catch(e=>say(String(e)))};
+ const picked=()=>{draft.picked=true;showAdvice();save().catch(e=>say(String(e),true))};
  who.onchange=()=>{draft.agent=who.selectedIndex;draft.model='';draft.effort='';models();picked()};
  which.onchange=()=>{draft.model=which.value;levels();picked()};
  level.onchange=()=>{draft.effort=level.value;picked()};
- hint.querySelector('button').onclick=()=>{adopt();draft.picked=false;save().catch(e=>say(String(e)))};
+ hint.querySelector('button').onclick=()=>{adopt();draft.picked=false;save().catch(e=>say(String(e),true))};
  // まだ送っていないタスクは、依頼本文（下書き）の文を台帳に保存できる（AI には送らない。画像はこの欄に残るだけ）。
  // seen は画面が見ていた下書き：ほかの所で書き換わっていたら処理の側が断る。
  if(!task.submitted&&!task.key.startsWith('old-')){
@@ -158,7 +159,7 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
    if(!draft||draft.token||submitting||keep.disabled)return;
    keep.disabled=true;
    try{await invoke('save_draft',{key:task.key,body:input.value,seen:task.note||''});task.note=input.value;say('下書きを保存しました（文だけ。AI には送っていません）')}
-   catch(e){say(String(e))}finally{keep.disabled=false}
+   catch(e){say(String(e),true)}finally{keep.disabled=false}
   };
   again.after(keep);
  }
@@ -172,7 +173,7 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
    const own=Math.max(0,list.findIndex(c=>c.name===task.agent));
    if(!(draft.agent>=0&&draft.agent<list.length)){draft.agent=own;draft.model=task.model||'';draft.effort=task.effort||''}
    if(typeof draft.effort!=='string')draft.effort=draft.agent===own?task.effort||'':'';
-   who.selectedIndex=draft.agent;models();paint();return advise()})}).catch(e=>say(String(e)));
+   who.selectedIndex=draft.agent;models();paint();return advise()})}).catch(e=>say(String(e),true));
  form.appendReviewNote=async note=>{await ready;if(!draft||draft.token||!form.isConnected)return;
   const addition='修正依頼：'+note;if(!input.value.endsWith(addition)){input.value=[input.value,addition].filter(Boolean).join('\n\n');input.dispatchEvent(new Event('input'))}
   input.focus();input.scrollIntoView({block:'center'});
