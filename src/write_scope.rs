@@ -299,9 +299,13 @@ pub(super) fn check(task: &Task, agent: usize, projects: &[String], request: &st
                 if !inside(&target, root) {
                     return Err(format!(
                         "作業範囲外への書き込みを検知したため、送信を止めました。\n\
+                         止まった行：{}\n\
                          書き込み先：{}\n現在の作業範囲：{}\n\
                          対象のプロジェクトで依頼するか、書き込み先を作業範囲内に変更してください。\
                          読むだけの場合はパスの後に「を参照」と明記してください。",
+                        // The desktop offers to drop exactly this line and send the rest
+                        // (desktop/src/composer.js), so keep it whole and on one line.
+                        line,
                         target.display(),
                         root.display()
                     ));
@@ -356,8 +360,18 @@ mod tests {
                     err.contains("送信を止めました") && err.contains(r"C:\.company\demo"),
                     "{body}: {err}"
                 );
+                // The desktop drops this exact line, so it must be one whole line of the request.
+                let shown = err.lines().find_map(|l| l.strip_prefix("止まった行：")).expect(&err);
+                assert!(body.lines().any(|l| l.trim() == shown), "{body}: {shown}");
             }
         }
+        // Dropping the reported line leaves the rest sendable.
+        let body = "まず画面を確かめてください\nsecretary/notes/a.md に追記\ndocs/b.md に追記";
+        let err = check(&task(), 1, &projects, body).unwrap_err();
+        let shown = err.lines().find_map(|l| l.strip_prefix("止まった行：")).unwrap();
+        assert_eq!(shown, "secretary/notes/a.md に追記");
+        let rest: Vec<_> = body.lines().filter(|l| l.trim() != shown).collect();
+        assert_eq!(check(&task(), 1, &projects, &rest.join("\n")), Ok(()));
     }
 
     #[test]
