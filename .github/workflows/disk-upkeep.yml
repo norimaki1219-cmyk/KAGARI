@@ -39,7 +39,7 @@ jobs:
       - name: Test the cleanup rules
         shell: powershell
         working-directory: desktop/src-tauri
-        run: cargo test --locked --release disk::
+        run: 'cargo test --locked --release disk::'
       - name: Build KAGARI
         shell: powershell
         working-directory: desktop/src-tauri
