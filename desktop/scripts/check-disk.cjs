@@ -13,8 +13,10 @@ try{
 const {ev,text,texts,until,click}=k;
 const invoke=(name,args={})=>ev('window.__TAURI__.core.invoke('+JSON.stringify(name)+','+JSON.stringify(args)+')');
 const press=label=>ev("Array.from(document.querySelectorAll('.home-disk button')).find(b=>b.textContent==="+JSON.stringify(label)+").click()");
-const home=async()=>{await click('更新');await click('ホーム');await until("document.querySelector('.home-disk')?.dataset.level",'空きの表示')};
-await home();
+const ready="document.querySelector('.home-disk:not([data-old])')?.dataset.level";
+// 描き直しは後から来るので、前の表示に印を付けて、新しい表示が出るまで待つ
+const home=async()=>{await ev("document.querySelector('.home-disk')?.setAttribute('data-old','')");await click('更新');await until(ready,'空きの表示')};
+await click('ホーム');await until(ready,'空きの表示');
 
 // 1. 目標（既定 50 GB）以上：自動の片付けは何も消さない
 assert.equal(await text('.home-disk .disk-free'),'60.0 GB');
