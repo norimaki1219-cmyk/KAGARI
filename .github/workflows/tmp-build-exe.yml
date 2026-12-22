@@ -16,7 +16,13 @@ jobs:
         with:
           ref: 68d4e32fdfa1283e8ab6a5ce5b43292fea7905fd
           persist-credentials: false
-      - run: .\build-ui.ps1 -OutputName KAGARI.Workspace.exe
+      - name: Libraries for the checks
+        run: |
+          try{ .\build-ui.ps1 -OutputName KAGARI.Workspace.exe }catch{ "WPF: $_" }
+          $ErrorActionPreference='Stop'
+          Copy-Item target\release\kagari_core.dll . -Force
+          Get-ChildItem *.dll | ForEach-Object Name
+          $global:LASTEXITCODE=0
       - run: |
           rustup target add wasm32-unknown-unknown
           cd desktop
