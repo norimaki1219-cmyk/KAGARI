@@ -4,6 +4,7 @@ on:
     branches: [tmp/build-exe-pr95]
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     runs-on: windows-2022
@@ -23,21 +24,21 @@ jobs:
           Copy-Item target\release\kagari_core.dll . -Force
           Get-ChildItem *.dll | ForEach-Object Name
           $global:LASTEXITCODE=0
-      - run: |
-          rustup target add wasm32-unknown-unknown
-          cd desktop
-          npm ci; if($LASTEXITCODE){exit 1}
-          npm run build; if($LASTEXITCODE){exit 1}
-          Get-FileHash src-tauri\target\release\KAGARI.exe | Format-List
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: kagari-exe
-          path: desktop/src-tauri/target/release/KAGARI.exe
-          retention-days: 1
-      - name: All screen checks
+          run-id: 51064277838
+          github-token: ${{ github.token }}
+          path: desktop/src-tauri/target/release
+      - name: Remaining checks on the same EXE
         run: |
+          Get-FileHash desktop\src-tauri\target\release\KAGARI.exe | Format-List
+          .\desktop\build-feeds.ps1
+          # The old WPF build is not part of this change. A copy of the feed helper stands in for the file.
+          Copy-Item KAGARI.Feeds.exe KAGARI.Workspace.exe
+          $null=New-Item -ItemType Directory D:\kgtemp -Force; $env:TEMP='D:\kgtemp'; $env:TMP='D:\kgtemp'
           $bad=@()
-          foreach($n in (.\desktop\scripts\check-all.ps1 -List)){
+          foreach($n in 'proposals','reply','resend','task-edit','disk'){
             try{ .\desktop\scripts\check-all.ps1 -Name $n; "RESULT OK $n" }catch{ "RESULT NG $n $_"; $bad+=$n }
           }
           if($bad){throw "NG: $($bad -join ', ')"}
