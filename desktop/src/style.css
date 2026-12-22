@@ -310,3 +310,11 @@ body.pane-sizing{cursor:col-resize;user-select:none}
 .approval-summary{margin:0 0 8px;padding:8px 10px;max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#fff;border:1px solid #e3d3ad;border-radius:4px;font-size:12.5px}
 .approval-status{margin:6px 0 0;font-size:13px;color:#4a5568}.approval-status:empty{display:none}
 .queue-task.queue-approval .reason{color:#6b4500;font-weight:600}
+/* C ドライブの空き（disk-view.js） */
+.home-disk{max-width:1200px;margin:0 auto 18px}.home-disk>.bar{justify-content:flex-start;gap:14px;padding-bottom:6px;flex-wrap:wrap}.home-disk h3{margin:0}.home-disk .disk-free{font-size:20px}.home-disk .disk-note{color:var(--muted);font-size:13px}.home-disk .feature-status{margin:6px 0 0}.home-disk .feature-status:empty{display:none}
+.disk-bar{height:8px;border-radius:4px;background:#e3e8ef;overflow:hidden}.disk-bar span{display:block;height:100%;background:var(--accent)}
+.home-disk[data-level=low] .disk-bar span{background:#a56910}.home-disk[data-level=low] .disk-note{color:#7a4c06}
+.home-disk[data-level=critical] .disk-bar span{background:#ad422e}.home-disk[data-level=critical] :is(.disk-free,.disk-note){color:#8c1d18;font-weight:700}
+.disk-more{margin-top:8px}.disk-more summary{cursor:pointer;font-size:13px}.disk-body{display:grid;gap:14px;padding-top:10px}.disk-part{min-width:0}.disk-part h4{margin:0 0 4px}.disk-part p{margin:4px 0}
+.disk-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px}
+.disk-list{list-style:none;margin:0 0 8px;padding:0}.disk-list li{display:flex;align-items:center;gap:12px;padding:3px 0;border-bottom:1px solid var(--line);font-size:14px}.disk-list li>:first-child{flex:1;min-width:0;overflow-wrap:anywhere}.disk-list strong{min-width:72px;text-align:right}

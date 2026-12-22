@@ -15,6 +15,7 @@ import { markdown } from './markdown.js';
 import {quick,openQuick,quickBox} from './quick-add.js';
 import {editHead,focusEdit,rowMarks} from './task-edit.js';
 import {usageCard} from './usage-view.js';
+import {diskCard,diskWatch} from './disk-view.js';
 import glyphs from './icons.json';
 const invoke = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
 const phases = ['計画', '実行', 'チェック', '改善'];
@@ -661,7 +662,7 @@ function overview(){
  const notice=btn('@ai',()=>openTool('ai'),'ai','ai-notice');notice.replaceChildren(icon('ai'),doc('span',''));notice.hidden=true;view.append(notice);
  const tasks=space.tasks.filter(t=>!project||t.project===project);
  const dashboard=doc('div','cycle-dashboard');view.append(dashboard);
- const cycle=doc('section','home-cycle');const cycleHead=doc('div','bar');cycleHead.append(doc('h3','','PDCAサイクル'),toolButton('週の計画','plan','plan'));cycle.append(cycleHead,phaseBar(tasks));dashboard.append(cycle,nextWork(tasks));view.append(usageCard({doc,btn,invoke}),toolsWidget());
+ const cycle=doc('section','home-cycle');const cycleHead=doc('div','bar');cycleHead.append(doc('h3','','PDCAサイクル'),toolButton('週の計画','plan','plan'));cycle.append(cycleHead,phaseBar(tasks));dashboard.append(cycle,nextWork(tasks));view.append(usageCard({doc,btn,invoke}),diskCard({doc,btn,selector,invoke}),toolsWidget());
  // 確認待ちには、コマンドの承認待ち（状態は作業中のことが多い）も含めて先に出す。押すと、そのタスクの途中経過（承認に答える所）が開く
  const asking=tasks.filter(t=>glances.get(t.key)?.kind==='approval'),pending=tasks.filter(t=>t.state===2&&!asking.includes(t));
  const queue=doc('section','card home-queue'),queueHead=doc('div','bar');
@@ -1157,6 +1158,7 @@ async function start(){const result=await fetch(wasmUrl);if(!result.ok)throw Err
  }
  await window.__TAURI__.event.listen('activate-task',activate);await activate();
  setInterval(()=>loadAi(),5*60*1000);
+ diskWatch({invoke,say:text=>msg(text,true)});
  window.addEventListener('focus',wake);document.addEventListener('visibilitychange',wake);
  glanceTimer=setTimeout(tick,FAST);
 }
