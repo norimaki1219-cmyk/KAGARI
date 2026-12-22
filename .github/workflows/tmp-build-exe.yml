@@ -1,0 +1,37 @@
+name: Temporary EXE build
+on:
+  push:
+    branches: [tmp/build-exe-pr95]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 68d4e32fdfa1283e8ab6a5ce5b43292fea7905fd
+          persist-credentials: false
+      - run: .\build-ui.ps1 -OutputName KAGARI.Workspace.exe
+      - run: |
+          rustup target add wasm32-unknown-unknown
+          cd desktop
+          npm ci; if($LASTEXITCODE){exit 1}
+          npm run build; if($LASTEXITCODE){exit 1}
+          Get-FileHash src-tauri\target\release\KAGARI.exe | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kagari-exe
+          path: desktop/src-tauri/target/release/KAGARI.exe
+          retention-days: 1
+      - name: All screen checks
+        run: |
+          $bad=@()
+          foreach($n in (.\desktop\scripts\check-all.ps1 -List)){
+            try{ .\desktop\scripts\check-all.ps1 -Name $n; "RESULT OK $n" }catch{ "RESULT NG $n $_"; $bad+=$n }
+          }
+          if($bad){throw "NG: $($bad -join ', ')"}
