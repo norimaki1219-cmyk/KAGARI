@@ -1080,6 +1080,7 @@ mod tests {
     }
     #[test]
     fn read_mark_sends_one_message_id_only() {
+        use super::{digest_read, read_body, SEND};
         assert_eq!(read_body("9").unwrap(), r#"{"ids":[9]}"#);
         for id in ["", "x", "-1", "9,10", "9 ", "1234567890123"] {
             assert!(read_body(id).is_err(), "{id}");
