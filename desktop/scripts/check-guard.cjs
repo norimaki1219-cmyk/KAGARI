@@ -1,5 +1,6 @@
 // SHIRANUI の検知 → 調査タスク の検証（旧版の「作業キューで調査」の移し替え）。
 // 隔離した保存フォルダーと検証用の検知記録を使う。実際の SHIRANUI の記録・設定には触れない（ProgramData も検証用に向ける）。
+// 開いた直後は「確認する」だけなので、元の一覧（まとめない「すべて」）に切り替えて見る。まとめ方の検証は check-guard-focus。
 // 登録だけでは送らないこと、同じ検知は作り直さないこと、SHIRANUI のプロジェクトがなければ作らないこと。
 const {launch,taskRow,assert,fs,path}=require('./harness.cjs');
 (async()=>{
@@ -17,7 +18,7 @@ const {ev,text,texts,until,click,wait}=k;
 const tasks=()=>fs.readFileSync(tsv,'utf8').split(/\r?\n/).filter(l=>l.startsWith('T\t')).map(l=>l.split('\t'));
 const sent=()=>fs.existsSync(path.join(rootDir,'local/calls'))||fs.existsSync(path.join(store,'desktop-replies'));
 const key='53484952414e5549'+(41).toString(16).padStart(16,'0');
-async function openPage(){await click('ホーム');await until("!!document.querySelector('.home-tools')",'ホーム');await click('SHIRANUI');await until("document.querySelectorAll('.feed-list button').length===2",'検知の一覧')}
+async function openPage(){await click('ホーム');await until("!!document.querySelector('.home-tools')",'ホーム');await click('SHIRANUI');await until("!!document.querySelector('.guard-tab[data-view=all]')",'見せ方の切り替え');await ev("document.querySelector('.guard-tab[data-view=all]').click()");await until("document.querySelectorAll('.feed-list button').length===2",'検知の一覧')}
 const press=()=>ev("document.querySelector('.guard-task button').click()");
 
 // 1. SHIRANUI のプロジェクトが登録されていなければ、作らずに理由を出す

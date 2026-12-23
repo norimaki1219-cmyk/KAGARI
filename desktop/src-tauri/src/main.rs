@@ -328,6 +328,11 @@ async fn answer_approval(window: tauri::WebviewWindow, key: String, approval: St
 fn move_task(child:String,parent:Option<String>,expected:String)->Result<(),String>{
     kagari_core::desktop_ops::move_task(&child,parent.as_deref(),&expected)
 }
+// タスクのプロジェクトを変える（expected は画面が見ていたプロジェクト。ちがえば断る）。
+#[tauri::command]
+fn set_task_project(key:String,project:String,expected:String)->Result<(),String>{
+    kagari_core::desktop_ops::set_project(&key,&project,&expected)
+}
 // 状態を変える（expected は画面が見ていた状態。ちがえば断る）。
 #[tauri::command]
 fn set_task_state(key:String,state:usize,expected:usize)->Result<(),String>{
@@ -768,7 +773,7 @@ fn main() {
         }))
         .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release()}})
         .invoke_handler(tauri::generate_handler![
-            workspace,run_glances,run_replies,approvals,answer_approval,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
+            workspace,run_glances,run_replies,approvals,answer_approval,move_task,set_task_project,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
             week_plan,
             kpi_records,
             submit_reply,

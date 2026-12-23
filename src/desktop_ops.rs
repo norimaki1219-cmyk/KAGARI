@@ -356,6 +356,36 @@ pub fn move_task(child:&str,parent:Option<&str>,expected:&str)->Result<()>{
     })
 }
 
+// ── タスクのプロジェクトを変える（新版の一覧の行のメニューから） ──
+// 依頼の書き込み先（Claude の編集の許可）はタスクのプロジェクトで決まるので、登録先をまちがえたタスクは、ここで直す。
+// 会話は消さない。Claude Code・Codex とも、会話は別のフォルダーからでも続けられる（2026-12-23 に CLI 2.1.355 で確かめた）。
+// expected は画面が見ていたプロジェクト。ちがえば断る。
+fn project_in(app:&mut App,id:TaskId,project:&str,expected:&str,running:impl Fn(&Task)->bool)->Result<bool>{
+    let i=app.task_row(id).ok_or("タスクが見つかりません")?;
+    if app.tasks[i].project!=expected{return Err(CHANGED.into())}
+    let next=app.projects.iter().find(|p|p.eq_ignore_ascii_case(project)).cloned().ok_or("プロジェクトが見つかりません。一覧を更新してください")?;
+    if next==expected{return Ok(false)}
+    let children=app.tasks.iter().filter(|c|c.parent==Some(id)).count();
+    if children>0{return Err(format!("子タスクが{children}件あるので変えられません（親子は同じプロジェクトに置きます）。先に子タスクを移してください"))}
+    if running(&app.tasks[i]){return Err("AI が依頼を実行中なので変えられません。終わってから変えてください".into())}
+    // 資料はプロジェクトからの相対の場所で持つ。新しいプロジェクトの中にある物だけ書き直し、外になる物があれば変えない
+    let mut docs=app.tasks[i].docs.clone();
+    for doc in docs.iter_mut().filter(|d|!d.is_empty()){
+        let full=Path::new(expected).join(&*doc);
+        *doc=full.strip_prefix(&next).map_err(|_|format!("資料「{doc}」が新しいプロジェクトの外になるので変えられません。先に資料の登録を外してください"))?.to_string_lossy().into_owned();
+    }
+    let t=&mut app.tasks[i];
+    t.docs=docs;t.parent=None;
+    // 前のプロジェクトで開いた会話の作業フォルダーが残ると、次の依頼がそこで動く。新しいプロジェクトの中でなければ空（＝プロジェクト）にする
+    for cwd in std::iter::once(&mut t.cwd).chain(t.other_sessions.iter_mut().map(|s|&mut s.cwd)){
+        if !Path::new(cwd.as_str()).starts_with(&next){cwd.clear()}
+    }
+    t.project=next;Ok(true)
+}
+pub fn set_project(key:&str,project:&str,expected:&str)->Result<()>{
+    let id=own_task(key)?;
+    change(|app|{if project_in(app,id,project,expected,ask::request_running)?{app.save()?}Ok(())})
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,6 +401,35 @@ mod tests {
         assert!(claim(&mut list,"b~299").is_err());
         // 待っている承認がなければ、何も送らずに断る
         assert!(answer_approval(&["no-such-history-folder".into()],"no-such-history-folder~0123456789abcdef0123456789abcdef","x",true).unwrap_err().contains("変更または終了"));
+    }
+    #[test]
+    fn a_task_changes_project_only_when_nothing_is_left_behind() {
+        let (old,new,inner)=(r"D:\c\one",r"D:\c\two",r"D:\c\one\part");
+        let session=TaskSession{agent:1,cwd:old.into(),history_key:"2".into(),..Default::default()};
+        let t=Task{project:old.into(),title:"登録先ちがい".into(),cwd:old.into(),history_key:"1".into(),session:"s".into(),other_sessions:vec![session],next_action:"下書き".into(),..Default::default()};
+        let (id,parent)=(t.id,Task{project:old.into(),title:"親".into(),..Default::default()});
+        let pid=parent.id;
+        let mut app=App{projects:vec![old.into(),new.into(),inner.into()],tasks:vec![Task{parent:Some(pid),..t},parent],..Default::default()};
+        // 断る：実行中・ないプロジェクト・画面が古い・子タスクあり。どれも何も変えない
+        assert!(project_in(&mut app,id,new,old,|_|true).unwrap_err().contains("実行中"));
+        assert!(project_in(&mut app,id,r"D:\c\none",old,|_|false).unwrap_err().contains("見つかりません"));
+        assert_eq!(project_in(&mut app,id,new,new,|_|false).unwrap_err(),CHANGED);
+        assert!(project_in(&mut app,pid,new,old,|_|false).unwrap_err().contains("子タスクが1件"));
+        assert!(app.tasks.iter().all(|t|t.project==old)&&app.tasks[0].parent==Some(pid));
+        assert_eq!(project_in(&mut app,id,old,old,|_|false),Ok(false));
+        // 変える：会話・履歴・下書きは残り、親からは外れ、作業フォルダーは新しいプロジェクトになる
+        assert_eq!(project_in(&mut app,id,new,old,|_|false),Ok(true));
+        let t=&app.tasks[0];
+        assert_eq!((t.project.as_str(),t.working_dir(),t.parent),(new,new,None));
+        assert_eq!((t.session.as_str(),t.history_key.as_str(),t.next_action.as_str()),("s","1","下書き"));
+        assert_eq!((t.other_sessions[0].history_key.as_str(),t.other_sessions[0].cwd.as_str()),("2",""));
+        // 資料：新しいプロジェクトの外になるなら変えない。中にある物は場所を書き直す
+        app.tasks[0].project=old.into();app.tasks[0].docs[0]=r"docs\spec.md".into();
+        assert!(project_in(&mut app,id,inner,old,|_|false).unwrap_err().contains(r"docs\spec.md"));
+        assert_eq!(app.tasks[0].project,old);
+        app.tasks[0].docs[0]=r"part\docs\spec.md".into();
+        assert_eq!(project_in(&mut app,id,inner,old,|_|false),Ok(true));
+        assert_eq!(app.tasks[0].docs[0],r"docs\spec.md");
     }
     #[test]
     fn delete_refuses_children_running_and_old_rows() {
