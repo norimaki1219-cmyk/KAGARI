@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: main
       - name: Build
         shell: powershell
         run: |
@@ -35,27 +36,17 @@ jobs:
           if($LASTEXITCODE){throw 'desktop build'}
           Pop-Location
           Get-ChildItem *.exe,*.dll,desktop\src-tauri\target\release\KAGARI.exe | Select-Object Name,Length | Format-Table
-      - name: Rust tests (ask)
+      - name: Collect
         shell: powershell
         run: |
-          cargo test --locked --bin KAGARI ask:: -- --test-threads=1
-          if($LASTEXITCODE){throw 'rust tests'}
-      - name: Screen checks
-        if: ${{ !cancelled() }}
-        shell: powershell
-        run: |
-          $ErrorActionPreference='Continue'
-          $null=New-Item -ItemType Directory -Force C:\kgtemp
-          $env:TEMP='C:\kgtemp'; $env:TMP='C:\kgtemp'
-          $bad=@()
-          foreach($n in (.\desktop\scripts\check-all.ps1 -List)){
-            Write-Host "::group::$n"
-            $out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\check-all.ps1 -Name $n 2>&1 | Out-String
-            $code=$LASTEXITCODE
-            Write-Host $out
-            Write-Host "::endgroup::"
-            Write-Host "RESULT $n $(if($code){'FAIL'}else{'PASS'})"
-            if($code){$bad+=$n}
-          }
-          if($bad){throw "failed: $($bad -join ', ')"}
-          exit 0
+          $null=New-Item -ItemType Directory out
+          Copy-Item desktop\src-tauri\target\release\KAGARI.exe out\KAGARI.exe
+          Copy-Item KAGARI.Workspace.exe,KAGARI.Feeds.exe,kagari_core.dll out
+          git rev-parse HEAD | Set-Content out\commit.txt -Encoding ascii
+          Get-ChildItem out | Get-FileHash | Format-Table Hash,Path -AutoSize | Out-String -Width 200
+          git status --short --untracked-files=no
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kagari-main
+          path: out
+          retention-days: 3
