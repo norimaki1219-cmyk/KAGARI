@@ -17,6 +17,9 @@ function showRefused(doc,btn,result,d,use){
  result.append(doc('small','muted','直しの案（@ai が機械で直したもの。読みを確かめてください）'),doc('p','ai-reading',d.suggest.reading),doc('pre','ai-copy',d.suggest.text),
   btn('この直しを欄に入れる',()=>use(d.suggest.text),'check'));
 }
+// 送り方（2026-12-18 オーナーの答え Q33）：頼むための鍵を付けて送るかと、付けるなら許可の段。写しは変えず、送る本文の grant だけに入る。
+// 既定は「鍵なし」（今までどおり。印は付かない）。印のない依頼は、エージェントが引き受ける前に尋ねる（Q32）。鍵の値は画面に出さない。
+export const PERMITS=[['','鍵なし（今までどおり。許可の印は付かない）'],['start','鍵つき・開始してよい'],['publish','鍵つき・公開してよい'],['ask','鍵つき・頼むだけ（始める前に尋ねてもらう）']];
 // 赤い数＝自分宛ての未読（読んだ印のない発言）＋決めていない提案（2026-12-16 オーナー決定。それまでは直近7日の自分宛ての数で、読んでも減らなかった）。
 export function aiTotal(counts){return counts?counts.unread+counts.proposals:0}
 export function aiLabel(counts){
@@ -84,7 +87,7 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
  // ---- 読む：入れる場所とスレッド、スレッドの発言（日本語の読みと写し）。画面に出すだけで、AI への依頼文には入れない。
  const read=doc('section','ai-read');read.setAttribute('aria-label','@ai を読む');body.append(read);
  let shelf=null,shelfError='',place='',chosen=ai.takeFocus(),turn=0,tieProject='';
- const drafts=new Map();
+ const drafts=new Map(),permits=new Map(); // permits：スレッドごとに選んだ送り方（画面の中だけ。送ったら既定に戻す）
  const wanted=chosen;
  const stampOf=t=>{const d=new Date(t);return t&&!isNaN(d)?d.toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):''};
  async function loadShelf(){try{shelf=await invoke('ai_threads');shelfError=''}catch(e){shelfError=String(e)}if(read.isConnected)paintRead()}
@@ -143,9 +146,10 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
      for(const n of d.notes)result.append(doc('p','muted','知らせ：'+n));
      showTips(doc,result,d);
      if(d.effect)result.append(doc('p','ai-effect',d.effect));
-     result.append(activity('この読みで送る',async()=>{
-      const sent=await invoke('ai_post',{thread:t.id,text,reading:d.reading});
-      drafts.delete(t.id);await loadShelf();
+     const way=selector('送り方（許可の段）',PERMITS,permits.get(t.id)||'',v=>permits.set(t.id,v));
+     result.append(field('送り方',way),activity('この読みで送る',async()=>{
+      const sent=await invoke('ai_post',{thread:t.id,text,reading:d.reading,grant:way.value});
+      drafts.delete(t.id);permits.delete(t.id);await loadShelf();
       status.textContent='送りました（#'+sent.n+'）'+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.proposal?'　登録の提案に出ました':'');
      },'send','primary'));
     },'check'),result);
@@ -291,14 +295,16 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
   for(const w of d.warn)result.append(doc('p','ai-error','注意：'+w));
   for(const n of d.notes)result.append(doc('p','muted','知らせ：'+n));
   showTips(doc,result,d);
+  const way=selector('送り方（許可の段）',PERMITS,st.permit||'',v=>{st.permit=v});
   result.append(doc('p','ai-effect',['新しいスレッドができ、このタスクに結びます。',st.pics.length?'画像 '+st.pics.length+'枚を付けます。':'',d.effect].filter(Boolean).join('')),
+   field('送り方',way),
    run('この読みで送る',async()=>{
-    const {text,d}=st.checked,memo=st.memo,pics=st.pics.slice();
+    const {text,d}=st.checked,memo=st.memo,pics=st.pics.slice(),grant=way.value;
     if(pics.length>ASK_PICS)throw '付けられる画像は '+ASK_PICS+'枚までです。外してから送ってください';
     const pictures=[];
     for(const p of pics)pictures.push({data:(await shrink(p.url)).split(',')[1]});
-    const sent=await invoke('ai_ask',{task:task.key,place:st.place,title:st.title,text,reading:d.reading,pictures});
-    Object.assign(st,{open:false,text:'',auto:'',checked:null,note:'',memo:'',pics:[],rest:0,force:false,title:title.trim().slice(0,100)});
+    const sent=await invoke('ai_ask',{task:task.key,place:st.place,title:st.title,text,reading:d.reading,pictures,grant});
+    Object.assign(st,{open:false,text:'',auto:'',checked:null,note:'',memo:'',pics:[],rest:0,force:false,permit:'',title:title.trim().slice(0,100)});
     await onSent(sent,memo,pics); // 添えた文・付けた画像があれば、返信の欄から消してから描き直す
     msg('送りました（新しいスレッド '+(sent.thread?.thread||'？')+' の #'+sent.n+'）'+(sent.images?'　画像 '+sent.images+'枚を付けました':'')+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.linkError?'　'+sent.linkError:''));
    },'send','primary'));

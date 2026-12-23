@@ -86,9 +86,16 @@ assert(!tsv.includes('ac.halt')&&!tsv.includes('を終える')&&!fs.readFileSync
 posted(62);
 await until(ready,'依頼の欄');
 assert.equal(await area(),copy,'送ったあとは最初の型に戻る');
-await checkCopy();await press('この読みで送る');
+// 送り方（Q33）：既定は鍵なし（上の1回目の本文に grant・keyed がない）。「鍵つき・公開してよい」で、鍵を付けて本文に grant だけを足す
+await checkCopy();
+assert.equal(await ev("document.querySelector('"+box+" select[aria-label=\"送り方（許可の段）\"]').value"),'','既定は鍵なし');
+await choose('送り方（許可の段）','publish');
+await press('この読みで送る');
 await until("document.querySelector('#detail .ai-links summary')?.textContent==='@ai のスレッド　2件'",'2つ目の結び');
 assert.deepEqual(saved()[A].map(l=>l.thread),['61','62']);assert.equal(posts().length,2);
+assert.deepEqual(posts()[1],{path:'messages',body:{place:'os',title,text:'#1 '+copy,grant:'publish'},keyed:true},'写しは変えず、grant と鍵だけ');
+await until(ready,'依頼の欄');await checkCopy();
+assert.equal(await ev("document.querySelector('"+box+" select[aria-label=\"送り方（許可の段）\"]').value"),'','送ったあとは鍵なしに戻る');
 
 // 6. 断られたとき：@ai の説明をそのまま出し、写しを残す。結びは増えない
 fs.writeFileSync(path.join(store,'ai-post.json'),JSON.stringify({error:'not_reader',message:'Muse は「# Duet」を読めないので、ここでは依頼できません（読める相手：オーナー・Duet）'}));
