@@ -180,7 +180,16 @@ fn parse(text: &str) -> Result<Space, String> {
     }
     Ok(s)
 }
+// 版の行（ホーム）に出す値。組み立てのときに build.rs が埋める。空は「取れなかった」
 #[tauri::command]
+fn build_info() -> serde_json::Value {
+    serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "time": env!("KAGARI_BUILD_TIME").parse::<u64>().unwrap_or(0),
+        "commit": env!("KAGARI_BUILD_COMMIT"),
+        "dirty": env!("KAGARI_BUILD_DIRTY"),
+    })
+}#[tauri::command]
 fn kpi_records() -> Result<Vec<String>, String> {
     let mut records = Vec::new();
     let entries = match fs::read_dir(home()?.join("kpi-history")) {
@@ -768,7 +777,7 @@ fn main() {
         }))
         .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release()}})
         .invoke_handler(tauri::generate_handler![
-            workspace,run_glances,run_replies,approvals,answer_approval,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
+            workspace,build_info,run_glances,run_replies,approvals,answer_approval,move_task,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
             week_plan,
             kpi_records,
             submit_reply,
