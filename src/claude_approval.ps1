@@ -34,12 +34,13 @@ function Review-Plan($resultEvent){
   return $true
  }
  if(!$resultEvent.session_id -or $resultEvent.is_error){throw '事前計画のセッションを確認できません。'}
- $items=@(ConvertFrom-Json -InputObject $planMatch.Groups[1].Value -ErrorAction Stop)
- if(!$items.Count -or $items.Count -gt 32){throw '事前計画は1～32件で指定してください。'}
+ # Windows PowerShell 5.1 returns the JSON array as one pipeline object. @() would nest it.
+ $items=ConvertFrom-Json -InputObject $planMatch.Groups[1].Value -ErrorAction Stop
+ if($items -isnot [array] -or !$items.Count -or $items.Count -gt 32){throw '事前計画は1～32件で指定してください。'}
  $lines=@(("今回の依頼のコマンド計画　"+$items.Count+"件"),("実行先　"+$planCwd))
  $keys=@()
  foreach($item in $items){
-  if($item.tool -cnotin @('Bash','PowerShell') -or $item.command -isnot [string] -or $item.purpose -isnot [string] -or !$item.command.Trim() -or !$item.purpose.Trim() -or ($item.command+$item.purpose) -match '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]'){throw '事前計画に表示できない操作があります。'}
+  if($item -isnot [pscustomobject] -or $item.tool -cnotin @('Bash','PowerShell') -or $item.command -isnot [string] -or $item.purpose -isnot [string] -or !$item.command.Trim() -or !$item.purpose.Trim() -or ($item.command+$item.purpose) -match '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]'){throw '事前計画に表示できない操作があります。'}
   $timeout=$item.timeout
   if($null -ne $timeout -and (($timeout -isnot [int] -and $timeout -isnot [long]) -or $timeout -lt 1 -or $timeout -gt 600000)){throw '事前計画のタイムアウト値が不正です。'}
   $keys+=ConvertTo-Json -Compress -InputObject @($resultEvent.session_id,$planCwd,$item.tool,$item.command,$timeout)
