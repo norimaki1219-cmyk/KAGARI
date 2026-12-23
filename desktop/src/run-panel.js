@@ -1,10 +1,10 @@
 import {markdown} from './markdown.js';
 import {tell} from './alert-text.js';
-import {nextStep,sentences} from './next-step.js';
+import {nextStep,sentences,WHO} from './next-step.js';
 import {KINDS,DETAIL,elapsed,clock,latestLine,quietFor} from './run-glance.js';
 
 // 「次にすること」の候補に添える、だれがするか
-const CHOICE={ai:'AI に頼む',you:'あなたがする',answer:'AI に答える',app:'KAGARI の操作'};
+const CHOICE=WHO;
 // 候補の中身の欄（2026-12-17）：押すと何が起きるか・押すボタンの名前。候補の行を押さなくても、いちばん上の候補の中身は初めから見せる
 const OUTCOME={ai:'AI に頼む作業です。送ると、AI がこの文のとおりに進めます。',you:'あなたがする作業です。もう済んだか、まだかを選んでください（「済んだ」「まだ」は、押すと AI に送ります）。',
  answer:'AI があなたの答えを待っています。送ると、この答えで AI が続けます。',app:'KAGARI の操作です。押すとすぐに行います（AI には送りません）。'};
@@ -143,7 +143,8 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
      card.replaceChildren();
      if(c.detail)card.append(doc('p','card-detail',c.detail));
      // 押すと何が起きるかの1行は、ボタンと同じ段に置く（行の間に開くので、高さを詰める）
-     const actions=doc('div','card-actions');actions.append(doc('p','card-who',OUTCOME[c.who]||OUTCOME.ai));
+     // 回答の「次の候補」から作った物は、急がない案だと添える（残りの作業と取り違えないように）
+     const actions=doc('div','card-actions');actions.append(doc('p','card-who',(c.group==='追加の案'?'急ぎではない追加の案です。':'')+(OUTCOME[c.who]||OUTCOME.ai)));
      if(c.notYet){
       // あなたがする作業：済んだ・まだを、同じ見た目のボタンで並べる（どちらかを初めから選んだ形にしない）。文はツールチップで読める
       const put=async text=>{if(!await onChoose(text))return false;mark(c);paintCard(c,true);return true};
@@ -167,7 +168,8 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
       mark(c);paintCard(c,true);
      },null,'next-choice',true);
      pick.setAttribute('aria-controls','next-card');
-     const who=CHOICE[c.who];
+     // 担当の札の前に、出どころ（残りの作業・追加の案）を添える
+     const who=(c.group?c.group+'・':'')+CHOICE[c.who];
      pick.title=c.title+(c.detail?'\n'+c.detail:'');pick.setAttribute('aria-description','優先度 '+c.rank+'。'+who+'。'+(c.detail||''));
      // 1行に並べる：題・説明（欄の幅で切る）・担当。全文はツールチップで読む
      const face=doc('span','choice-body');face.append(doc('strong','',c.title));
@@ -185,7 +187,9 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    const steps=doc('div','actions'),listed=new Set(choices.map(c=>c.kind));
    const add=(id,label,action,glyph)=>{if(action&&!listed.has(id))steps.append(btn(label,action,glyph,step.go===id?'primary':''))};
    if(!latest)add('latest','最新の会話を開く',onLatest,'next');
-   else if(received){add('write','自分で返信を書く',onWrite,'reply');add('check','成果をチェックする',()=>onTab('quality'),'check');if(!done)add('done','完了にする',onDone,'done')}
+   else if(received){add('write','自分で返信を書く',onWrite,'reply');add('check','成果をチェックする',()=>onTab('quality'),'check');if(!done)add('done','完了にする',onDone,'done');
+    // 次に何をするか・どんな案があるかが分からないとき（2026-12-23）：説明を頼む文を返信の欄に入れて、欄へ移る（送るのは「送信」を押したとき）
+    if(step.help&&onChoose){const help=step.help;add('help','今の状態と次の案を聞く',async()=>{if(await onChoose(help.text))onWrite?.()},'improve');steps.lastChild.title=help.detail+'\n返信の欄に入る文：\n'+help.text}}
    else{if(interrupted||stopped)add('write','自分で返信を書く',onWrite,'reply');if(!interrupted)add('refresh','経過を読み直す',load,'retry')}
    if(steps.childElementCount)next.append(steps);
    content.append(next);
