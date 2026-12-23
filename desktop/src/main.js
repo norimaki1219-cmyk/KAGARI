@@ -143,9 +143,31 @@ function emptyResults(host){
  if(query&&count)actions.append(btn('検索を解除',()=>{remember();query='';reconcile()},'search'));
  if(rows.length&&(stateFilter>=0||phase>=0||runFilter))actions.append(btn(scope+'の全タスクを表示',()=>{remember();stateFilter=-1;runFilter='';setPhase(-1,false)},'tasks','primary'));
  if(project&&stateFilter===2&&space.tasks.some(t=>t.state===2&&t.project!==project))actions.append(btn('全プロジェクトの確認待ちを表示',()=>{remember();project='';phase=-1;query='';reconcile()},'review'));
- host.append(actions);
+ host.append(actions,elsewhere());
 }
-function visibleTasks(){
+// 選んでいるプロジェクトの外で検索に一致する物（タスクの題・プロジェクトの名前）を、行き先として出す。
+// プロジェクトを選んだままの検索は、そのプロジェクトの中しか見ない。「ここには無い」だけでなく「どこにあるか」を見せる。
+function elsewhereHits(){
+ const q=query.trim().toLowerCase();if(!project||!q)return [];
+ const counts=new Map();
+ for(const t of space.tasks)if(t.project!==project&&t.title.toLowerCase().includes(q))counts.set(t.project,(counts.get(t.project)||0)+1);
+ for(const p of space.projects)if(p!==project&&!counts.has(p)&&projName(p).toLowerCase().includes(q))counts.set(p,0);
+ return space.projects.filter(p=>counts.has(p)).map(p=>({project:p,count:counts.get(p)}));
+}
+function elsewhere(){
+ const hits=elsewhereHits();if(!hits.length)return '';
+ const total=hits.reduce((n,h)=>n+h.count,0),box=doc('section','elsewhere');box.setAttribute('aria-label','ほかのプロジェクトの検索結果');
+ box.append(doc('strong','elsewhere-title',total?'ほかのプロジェクトに '+total+'件あります':'名前が一致するプロジェクトがあります'));
+ const go=(target,keep)=>{remember();project=target;stateFilter=-1;runFilter='';phase=-1;if(!keep)query='';closedMatches.clear();reconcile()};
+ for(const h of hits){
+  const name=projName(h.project),label=h.count?name+' の '+h.count+'件を表示':'プロジェクト '+name+' を開く';
+  const b=btn(label,()=>go(h.project,h.count>0),'folder','elsewhere-go');
+  b.replaceChildren(icon('folder'),doc('span','elsewhere-name',name),doc('span','elsewhere-count',h.count?h.count+'件':'開く'));b.title=label;
+  box.append(b);
+ }
+ if(total)box.append(btn('全プロジェクトで検索',()=>go('',true),'search','elsewhere-all'));
+ return box;
+}function visibleTasks(){
   return space.tasks.filter(t=>(!project||t.project===project) && (!query||t.title.toLowerCase().includes(query.toLowerCase())) &&
     (inView(t)));
 }
@@ -996,7 +1018,7 @@ function render(){
    const adder=btn('タスクを登録',()=>{if(quick.open)closeQuick();else startQuick()},'tasks','quick-open');adder.setAttribute('aria-expanded',String(quick.open));adder.title='タスクを登録（Ctrl+N）';
    bar.append(doc('h2','','タスク一覧'),doc('small','count',rows.length+'件'),adder);const runCounts=doc('div','run-counts');
    const adderBox=quick.open&&space.projects.length?quickBox({space,doc,btn,selector,projName,parentsFor,invoke,added:quickAdded,close:closeQuick}):'';
-   const filters=doc('details','task-filters');filters.open=!!query||stateFilter>=0;filters.append(doc('summary','','絞り込み'),btn('全タスク',()=>setPhase(-1),'tasks'),selector('状態',[['-1','すべての状態'],...progressStates.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);runFilter='';reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,runCounts,adderBox,strip,filters,taskRows(rows));
+   const filters=doc('details','task-filters');filters.open=!!query||stateFilter>=0;filters.append(doc('summary','','絞り込み'),btn('全タスク',()=>setPhase(-1),'tasks'),selector('状態',[['-1','すべての状態'],...progressStates.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);runFilter='';reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,runCounts,adderBox,strip,filters,elsewhere(),taskRows(rows));
    main.append(list,paneSizer({doc,pane:list,label:'タスク一覧の幅',min:180,width:listWidth,onChange:v=>{listWidth=v;keepLayout()}}))
   }
   const detail=doc('section','detail');detail.id='detail';main.append(detail);drawDetail();
