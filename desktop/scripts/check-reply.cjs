@@ -73,20 +73,21 @@ assert.equal(await ev("document.querySelector('.conversation-record.selected sma
 assert(await ev("document.querySelector('#task-inspector').open&&document.querySelector('.run-panel').dataset.view==='progress'"));
 // 「次にすること」：回答から、優先度の付いた候補を5つ出す（候補づくりの中身は check-next-step）
 assert.equal(await ev("document.querySelector('.next-step h3').textContent"),'次にすること');
-assert.equal(await ev("document.querySelector('.next-lead').textContent"),'AI が返事を待っています。答えを選んでください（上ほど優先）。');
-const choiceRows=()=>ev("Array.from(document.querySelectorAll('.next-choice'),b=>[b.querySelector('.choice-rank').textContent,b.getAttribute('aria-label')])");
-assert.deepEqual(await choiceRows(),[['最優先','「はい」と答える'],['高','「いいえ」と答えて、理由を伝える'],['高','残りの作業を進めてもらう'],['中','成果をチェックする'],['低','確かめていない所を検証してもらう']]);
-// 「今の状態と次の案を聞く」（2026-12-23）：候補に「説明してもらう」が入らなかったときの逃げ道
-assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step .actions button'),b=>b.getAttribute('aria-label'))"),['自分で返信を書く','完了にする','今の状態と次の案を聞く']);
+assert.equal(await ev("document.querySelector('.next-lead').textContent"),'質問に答えてください。');
+const choiceRows=()=>ev("Array.from(document.querySelectorAll('.next-body>.next-choices .next-choice'),b=>[b.querySelector('.choice-rank').textContent,b.getAttribute('aria-label')])");
+assert.deepEqual(await choiceRows(),[['最優先','「はい」と答える'],['高','「いいえ」と答えて、理由を伝える'],['高','残りの作業を進めてもらう']]);
+// 決まり文句の候補は「ほかに頼む」に畳む（2026-12-23）
+assert.deepEqual(await ev("(()=>{const d=document.querySelector('.next-more');return [d.open,d.querySelector('summary').textContent,Array.from(d.querySelectorAll('.next-choice'),b=>b.getAttribute('aria-label'))]})()"),[false,'ほかに頼む',['確かめていない所を検証してもらう']]);
+// KAGARI の操作は、いつも同じ順で並ぶ（2026-12-23）
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step .actions button'),b=>b.getAttribute('aria-label'))"),['成果をチェックする','完了にする','今の状態を聞く']);
 // 候補を選ぶと、返信の欄に文が入る（送らない）。選び直すと差し替わり、自分で書いた文は残る
 const replyText=()=>ev("document.querySelector('.composer textarea').value");
 const untilReply=async(value,label)=>{for(let i=0;i<50&&await replyText()!==value;i++)await wait(100);assert.equal(await replyText(),value,label)};
 const yes='「このまま書き出してよいですか？」への返事：はい、お願いします。',rest='次の点がまだ済んでいません。続きを進めてください。\n・印刷用の余白は確かめていません。';
 // 候補の中身の欄（2026-12-17）：左右に分けず、いちばん上の候補の行のすぐ下に開く（押す前から、説明・押すと何が起きるか・送る文が見える）。ほかの行の下には出さない
 // card()：[中身を開いている行の題, 状態, 送る文, 中身の欄のボタン, 中身の欄の数]
-const card=()=>ev("(()=>{const c=document.querySelector('.choice-card');return c&&[c.closest('li')?.querySelector('.next-choice')?.getAttribute('aria-label')||'',c.dataset.state,c.querySelector('.card-text')?.textContent||'',Array.from(c.querySelectorAll('.card-actions button'),b=>b.getAttribute('aria-label')),document.querySelectorAll('.choice-card').length]})()");
-assert.deepEqual(await card(),['「はい」と答える','first',yes,['この答えを送る','文を直す'],1]);
-assert.equal(await ev("document.querySelector('.choice-card .card-who').textContent"),'AI があなたの答えを待っています。送ると、この答えで AI が続けます。');
+const card=()=>ev("(()=>{const c=document.querySelector('.choice-card');return c&&[c.closest('li')?.querySelector('.next-choice')?.getAttribute('aria-label')||'',c.dataset.state,c.querySelector('.card-actions button').title,Array.from(c.querySelectorAll('.card-actions button'),b=>b.getAttribute('aria-label')),document.querySelectorAll('.choice-card').length]})()");
+assert.deepEqual(await card(),['「はい」と答える','first','AI に送る文：\n'+yes,['この答えを送る','文を直す'],1]);
 assert(await ev("document.querySelector('.next-choices > li:first-child').classList.contains('open')&&document.querySelectorAll('.next-choices > li.open').length===1"),'開いている行は1つ');
 // 重ねただけでは替えない（行の間に開くので、重ねるたびに並びが動かないように）
 await ev("document.querySelectorAll('.next-choice')[2].dispatchEvent(new MouseEvent('mouseenter'))");
@@ -97,7 +98,7 @@ assert.equal((await card())[1],'picked');
 // ほかの案を選ぶと、その行の下に移り、前の行の下からは消える
 await click('「いいえ」と答えて、理由を伝える');
 for(let i=0;i<30&&(await card())[0]!=='「いいえ」と答えて、理由を伝える';i++)await wait(100);
-assert.deepEqual((await card()).filter((_,i)=>i!==2),['「いいえ」と答えて、理由を伝える','picked',['この答えを送る','文を直す'],1],'ほかの案を選ぶと、前の案の中身は消える');
+assert.deepEqual((await card()).filter((_,i)=>i!==2),['「いいえ」と答えて、理由を伝える','picked',['答えを書く'],1],'ほかの案を選ぶと、前の案の中身は消える');
 assert(await ev("document.querySelectorAll('.next-choices > li')[1].classList.contains('open')&&!document.querySelector('.next-choices > li:first-child').classList.contains('open')"));
 await click('「はい」と答える');await untilReply(yes,'選び直す');
 assert(await ev("document.activeElement===document.querySelector('.composer textarea')&&!document.querySelector('[aria-label=返信を送信]').disabled"));
@@ -108,7 +109,7 @@ assert(!require('node:fs').existsSync(path.join(rootDir,'local/RustAIWorkspace/d
 // 中身の欄の「送る」：文を返信の欄に入れて（選び直しと同じく、自分の文は残す）、「送信」と同じ送り方で送る。ここでは送る所だけ差し替えて、送る文を確かめる（実際の送信は最後の Ctrl+Enter で確かめる）
 await ev("(()=>{const f=document.querySelector('.composer');window.__sent=null;f.send=async()=>{window.__sent=f.querySelector('textarea').value;return true}})()");
 await ev("document.querySelectorAll('.next-choice')[2].click()");await untilReply('自分の文\n\n'+rest,'中身の欄の前に選び直す');
-await click('この文で AI に頼む');
+await click('AI に頼む');
 for(let i=0;i<30&&!await ev("window.__sent");i++)await wait(100);
 assert.equal(await ev("window.__sent"),'自分の文\n\n'+rest,'中身の欄の「送る」で、返信の欄の文を送る');
 // 「文を直す」：文を入れて（同じ文は二重にしない）、返信の欄へ移る。送らない
@@ -116,17 +117,15 @@ await ev("document.activeElement?.blur()");await click('文を直す');await unt
 for(let i=0;i<30&&!await ev("document.activeElement===document.querySelector('.composer textarea')");i++)await wait(100);
 assert(await ev("document.activeElement===document.querySelector('.composer textarea')"),'文を直す → 返信の欄');
 await ev("(()=>{const t=document.querySelector('.composer textarea');t.value='';t.dispatchEvent(new Event('input'))})()");
-// 「今の状態と次の案を聞く」：説明を頼む文を返信の欄に入れて、欄へ移る（送らない）
+// 「今の状態を聞く」：説明を頼む文を返信の欄に入れて、欄へ移る（送らない）
 const help='今の状態を、専門用語を使わずに短く説明してください。済んだこと・残っていること・私が決めることを分けて書き、最後に、私が次にすることを1つと、ほかに選べる案を優先度の高い順に書いてください。まだ作業は進めないでください。';
-await ev("document.activeElement?.blur()");await click('今の状態と次の案を聞く');await untilReply(help,'説明を頼む文が入る');
+await ev("document.activeElement?.blur()");await click('今の状態を聞く');await untilReply(help,'説明を頼む文が入る');
 for(let i=0;i<30&&!await ev("document.activeElement===document.querySelector('.composer textarea')");i++)await wait(100);
-assert(await ev("document.activeElement===document.querySelector('.composer textarea')"),'今の状態と次の案を聞く → 返信の欄');
+assert(await ev("document.activeElement===document.querySelector('.composer textarea')"),'今の状態を聞く → 返信の欄');
 assert.equal(await ev("window.__sent"),'自分の文\n\n'+rest,'聞くボタンだけでは送らない');
 await ev("(()=>{const t=document.querySelector('.composer textarea');t.value='';t.dispatchEvent(new Event('input'))})()");
 // 回答全文は初めから開いている（折りたたみを開かなくても読める）
 assert(await ev("document.querySelector('.full-reply').open&&document.querySelector('.full-reply').textContent.includes('出力結果')"),'回答全文は初めから開く');
-let focused=false;for(let i=0;i<30&&!focused;i++){await click('自分で返信を書く');await wait(100);focused=await ev("document.activeElement===document.querySelector('.composer textarea')")}
-assert(focused,'自分で返信を書く → 返信の欄');
 // 前の会話では、次にすることの代わりに「最新の会話を開く」を出す
 await click("依頼一覧へ");await wait(250);
 await ev("document.querySelectorAll('.request-group')[1].click()");await wait(300);
@@ -134,11 +133,11 @@ await ev("document.querySelectorAll('.conversation-record.selected .phase-node')
 for(let i=0;i<50&&!await ev("!!document.querySelector('.next-step')");i++)await wait(100);
 assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step .actions button'),b=>b.getAttribute('aria-label'))"),['最新の会話を開く']);
 await click('最新の会話を開く');
-for(let i=0;i<50&&await ev("document.querySelectorAll('.next-choice').length")!==5;i++)await wait(100);
+for(let i=0;i<50&&await ev("document.querySelectorAll('.next-choice').length")!==4;i++)await wait(100);
 assert.equal(await ev("document.querySelector('.conversation-record.selected small').title"),'session-fixture');
 await node(0);await wait(300);
 await ev("document.querySelector('.run-plan').open=true");await hasReviewText('寸法を照合');
-await node(1);await hasReviewText('出力結果');assert(await ev("!!document.querySelector('.operation-details:not([open])')"));await ev("document.querySelector('.operation-details').open=true");await hasReviewText('画像を出力しました');
+await node(1);await hasReviewText('出力結果');assert(await ev("!!document.querySelector('.operation-details:not([open])')"));await ev("document.querySelector('.run-records').open=document.querySelector('.operation-details').open=true");await hasReviewText('画像を出力しました');
 await click('成果をチェックする');await hasReviewText('余白に差があります');
 await ev("document.querySelector('.run-content textarea').value='余白を修正'");
 await click('要修正を記録');await hasReviewText('保存済み：要修正');

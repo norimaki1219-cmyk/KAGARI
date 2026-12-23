@@ -29,7 +29,7 @@ const head=await text('#detail .execution-brief small');
 assert(head.endsWith(' · Codex / CLIの既定'),head);assert(!head.includes('Claude Code'),head);
 assert.equal(await text('#detail .execution-brief h3'),'中断の理由');
 assert((await text('#detail .execution-brief .brief-conclusion')).includes("'m-new' model is not supported"));
-assert((await text('#detail .execution-brief .brief-hint')).startsWith('このモデルは、依頼を出した CLI では使えませんでした。返信の欄で別のモデルを選んで送り直せます。'));
+assert((await text('#detail .execution-brief .brief-hint')).startsWith('このモデルは使えませんでした。返信の欄で別のモデルを選んで送ってください'));
 
 // 2. 日時のない古い形の記録は、そのまま出る。ほかの理由の中断には、モデルの案内を付けない
 await brief('ほかの理由で止まった作業');

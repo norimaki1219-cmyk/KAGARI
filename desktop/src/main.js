@@ -9,7 +9,7 @@ import './style.css';
 import {runPanel} from './run-panel.js';
 import {tell} from './alert-text.js';
 import {KINDS,COUNTED,FAST,SLOW,LIVE,badgeText,badgeTitle,signature,viewKind} from './run-glance.js';
-import {replyTurn} from './next-step.js';
+import {replyTurn,headline} from './next-step.js';
 import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
 import {turnTitle} from './turn-title.js';
@@ -401,13 +401,14 @@ function startTime(stamp){
  return runDate.format(new Date(Number(BigInt(m[1])/1000000n)));
 }
 function reportLines(value){
- return value.split(/\r?\n/).map(v=>v.trim()).filter(v=>v&&!/^(?:#|\||```|固定ID[： :])/.test(v)).map(v=>v.replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/\*\*|`/g,'').replace(/^[-*]\s+/,'')).flatMap(v=>v.match(/[^。！？]+[。！？]?/g)||[]).map(v=>v.trim()).filter(Boolean);
+ // コードの囲み（@ai の写しなど）と引用は、要約に使わない
+ return value.replace(/^\s*(```|~~~)[\s\S]*?^\s*\1.*$/gm,'').split(/\r?\n/).map(v=>v.trim()).filter(v=>v&&!/^(?:#|\||```|>|固定ID[： :])/.test(v)).map(v=>v.replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/\*\*|`/g,'').replace(/^[-*]\s+/,'')).flatMap(v=>v.match(/[^。！？]+[。！？]?/g)||[]).map(v=>v.trim()).filter(Boolean);
 }
 function outputInfo(turn){
  if(!turn)return {caption:loading?'読み込み中':historyError?'履歴の読み込みエラー':'依頼前',glyph:'pending'};
  if(turn.failed||outcome(turn)==='AIの利用上限で中断')return {caption:turn.failed?'実行エラー':'利用上限で中断',glyph:'error'};
  const files=[...new Set(turn.outputs||[])];
- const summary=reportLines(turn.result_note)[0]||reportLines(turn.reply)[0];
+ const summary=reportLines(turn.result_note)[0]||headline(turn.reply)||reportLines(turn.reply)[0];
  const caption=files.length?files[0].split(/[\\/]/).pop()+(files.length>1?' ほか'+(files.length-1)+'件':''):summary||(turn.reply?'回答本文':'AI の回答待ち');
  return {files,summary,caption,glyph:files.length?'document':turn.reply||summary?'reply':'pending'};
 }
@@ -478,9 +479,9 @@ function paneDivider(body,reader,layout){
   const r=list.getBoundingClientRect(),over=r.bottom+8-(top()+reader.clientHeight);
   if(over<=0)return;
   let move=Math.max(0,Math.min(over,r.top-top()-8));
-  // 3. 候補の先頭まで送っても全部は入らないとき：開いている中身のボタンが見えるなら、見出しの行（だれの番かの札）を残す（2026-12-23）
+  // 3. 開いている中身のボタンが見えるなら、見出しの行（だれの番かの札）は隠さない（2026-12-23）
   const head=list.previousElementSibling,card=list.querySelector('.choice-card');
-  if(over>move&&head&&card){const keep=Math.max(0,head.getBoundingClientRect().top-top()-8);if(card.getBoundingClientRect().bottom+4-keep<=top()+reader.clientHeight)move=Math.min(move,keep)}
+  if(head&&card){const keep=Math.max(0,head.getBoundingClientRect().top-top()-8);if(card.getBoundingClientRect().bottom+4-keep<=top()+reader.clientHeight)move=Math.min(move,keep)}
   reader.scrollTop+=move;
  };
  return bar;
@@ -739,7 +740,7 @@ function overview(){
  const notice=btn('@ai',()=>openTool('ai'),'ai','ai-notice');notice.replaceChildren(icon('ai'),doc('span',''));notice.hidden=true;view.append(notice);
  const tasks=space.tasks.filter(t=>!project||t.project===project);
  const dashboard=doc('div','cycle-dashboard');view.append(dashboard);
- const cycle=doc('section','home-cycle');const cycleHead=doc('div','bar');cycleHead.append(doc('h3','','PDCAサイクル'),toolButton('週の計画','plan','plan'));cycle.append(cycleHead,phaseBar(tasks));dashboard.append(cycle,nextWork(tasks));view.append(usageCard({doc,btn,invoke}),diskCard({doc,btn,selector,invoke}),toolsWidget());
+ const cycle=doc('section','home-cycle');const cycleHead=doc('div','bar');cycleHead.append(doc('h3','','PDCAサイクル'),toolButton('週の計画','plan','plan'));cycle.append(cycleHead,phaseBar(tasks));dashboard.append(nextWork(tasks),cycle);
  // 確認待ちには、コマンドの承認待ち（状態は作業中のことが多い）も含めて先に出す。押すと、そのタスクの途中経過（承認に答える所）が開く
  const asking=tasks.filter(t=>glances.get(t.key)?.kind==='approval'),pending=tasks.filter(t=>t.state===2&&!asking.includes(t));
  const queue=doc('section','card home-queue'),queueHead=doc('div','bar');
@@ -762,7 +763,7 @@ function overview(){
  }
  if(!waiting&&!unanswered.length)queue.append(doc('p','muted','確認が必要なタスクはありません'));
  const local=statusChart(tasks);
- const board=doc('div','home-board'),numbers=doc('div','home-numbers');board.append(queue,numbers);numbers.append(local);view.append(board);
+ const board=doc('div','home-board'),numbers=doc('div','home-numbers');board.append(queue,numbers);numbers.append(local);view.append(board,usageCard({doc,btn,invoke}),diskCard({doc,btn,selector,invoke}),toolsWidget());
  const panel=doc('section','card shared-kpi');panel.tabIndex=-1;const head=doc('div','bar');head.append(doc('h3','','共有進捗のKPI'),doc('span','muted',''));panel.append(head);
  const record=records[0];
  if(record){

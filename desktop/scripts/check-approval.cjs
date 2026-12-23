@@ -77,7 +77,7 @@ await until("document.querySelector('.execution-brief h3')?.textContent==='？ �
 await until("!!document.querySelector('.approval-summary')",'承認の内容');
 assert.equal(await text('.approval-summary'),prompts[A].summary);
 assert.deepEqual(await ev("Array.from(document.querySelectorAll('.approval-request button'),b=>[b.getAttribute('aria-label'),b.disabled])"),[['今回だけ許可',false],['拒否',false]]);
-assert.equal(await text('.next-lead'),'AI がコマンドの承認を待っています。上の内容を確かめて、「今回だけ許可」か「拒否」を選びます。');
+assert.equal(await text('.next-lead'),'上のコマンドを、許可するか拒否するか選んでください。');
 assert.match(await text('.brief-conclusion'),/^AI がコマンドを実行してよいか、あなたの承認を待っています（答えるまで作業は進みません）。開始 \d\d:\d\d/);
 // 一覧の札と見出しの数。止まった回は「止まった」のまま
 await until("document.querySelectorAll('.task .run-badge').length===4",'行の札');

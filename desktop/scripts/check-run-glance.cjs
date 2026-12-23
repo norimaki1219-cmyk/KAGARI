@@ -71,13 +71,13 @@ assert.deepEqual(await counts(),[['実行中 1件','false'],['止まった 1件'
 // 3. 詳細の途中経過：止まった回は「止まった」と返信の案内、実行中の回は時間・最後の記録・ログの末尾（開いている）
 await ev("document.querySelector('.task[data-key="+q(B)+"]').click()");
 await until("document.querySelector('.execution-brief h3')?.textContent==='■ 止まった'",'止まった回の途中経過');
-assert.equal(await text('.next-lead'),'回答を受け取る前に、AI の実行が止まりました。次にすることを選んでください（上ほど優先）。');
-assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-choice'),b=>b.getAttribute('aria-label'))"),['同じ依頼をもう一度送る','別の AI・モデルで続きを頼む','作業を小さく分けて頼む','止まった理由と直し方を説明してもらう','経過を読み直す']);
-assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step .actions button'),b=>b.getAttribute('aria-label'))"),['自分で返信を書く']);
+assert.equal(await text('.next-lead'),'AI が途中で止まりました。続け方を選んでください。');
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-choice'),b=>b.getAttribute('aria-label'))"),['同じ依頼をもう一度送る','別の AI・モデルで続きを頼む','作業を小さく分けて頼む','止まった理由と直し方を説明してもらう']);
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step .actions button'),b=>b.getAttribute('aria-label'))"),['経過を読み直す']);
 await ev("document.querySelector('.task[data-key="+q(A)+"]').click()");
 await until("document.querySelector('.execution-brief h3')?.textContent==='▶ 実行中'",'実行中の回の途中経過');
 assert.match(await text('.brief-conclusion'),/^開始 \d\d:\d\d（.+）　最後の記録 \d\d:\d\d$/);
-assert.equal(await text('.next-lead'),'AI が作業中です。終わると、ここに結果と次にすることが出ます（自動で読み直します）。');
+assert.equal(await text('.next-lead'),'終わるまで待ってください。結果は自動で出ます。');
 assert(await ev("document.querySelector('.technical-log').open&&document.querySelector('.live-log').textContent.includes('はじめの記録')"));
 
 // 最新の状況の1行：時刻の記録がまだ無いときは処理履歴から。実行中は、進まない「作業」の行を出さない
@@ -121,7 +121,7 @@ await waitFor("!document.querySelector('.run-counts .run-running')",'見出し�
 assert.deepEqual(await counts(),[['あなたの回答待ち 1件','false'],['止まった 1件','false']]);
 await waitFor("document.querySelector('.execution-brief h3')?.textContent==='AIが報告した結果'",'途中経過が結果に替わる');
 assert.equal(await text('.brief-conclusion'),'架空の作業を終えました。');
-assert.equal(await text('.next-lead'),'AI が返事を待っています。答えを選んでください（上ほど優先）。');
+assert.equal(await text('.next-lead'),'質問に答えてください。');
 assert.deepEqual((await texts('.next-choices strong')).slice(0,2),['「はい」と答える','「いいえ」と答えて、理由を伝える']);
 assert.deepEqual(await typing(),['かきかけの返信',3,true,true]);
 assert.equal(await ev("document.querySelectorAll('.run-latest').length"),0); // 終わったら1行は消え、「作業」の行に戻る

@@ -869,7 +869,8 @@ const RULES: &str = "# 進め方
 - 前回から変わった分だけ書く。変化がなければ、確認した対象と結果を一文で書く。全件を頼まれたら全件を書く。
 - 結果・比較は表、流れは図（A → B）。前置き・実況・経緯は書かない。表と図のほかの文は5行まで（詳しい説明を頼まれたときは除く）。
 - 失敗・未実施・確認不能は区別して必ず書き、前の回答の誤りは訂正する。
-- 残件があれば「## 次にすること」：1行1件で「- AI｜対象 — 操作（完了の証拠）」。担当は AI か利用者。
+- 残件があれば「## 次にすること」：1行1件で「- AI｜対象 — 操作（完了の証拠）」。担当は AI か利用者。操作は「何をどうする」まで書く。
+- 利用者に頼む・聞く文（次にすること・決めること・選択肢）は、初めて読む人に分かるふだんの日本語で書く。番号・記号・略語・内部の名前だけで呼ばず、どの画面で何を押すか、何を決めるかを1文で書く。
 - 有用な追加案がある場合だけ「## 次の候補」：3件まで、優先順に「1. 【高】AI｜短い操作名 — 理由」。優先度は【最優先】【高】【中】【低】。
 - 利用者の判断が要るときだけ、「ID・課題・決めること・選択肢」の表。選択肢は短く<br>で区切り、推奨だけ先頭に「おすすめ：」。自由入力は空欄。";
 const SLACK_RULE: &str = "\nSlackへの投稿は送信ツールを使わず、回答に ```kagari-slack のコードブロックを1つ入れてください。1行目に送信先チャンネルID、2行目に返信先の親投稿のts（新規は -）、3行目以降に本文だけ。メンションは確認したIDを <@ID> で書き、宛先が不明なら確認してください。利用者が「Slackに共有…」から確かめて送るまでは未送信です。";
@@ -886,7 +887,7 @@ fn mentions(t: &Task, request: &str, words: &[&str]) -> bool {
 fn ai_copy_rule(project: &Path) -> String {
     let Some(tool)=project.ancestors().map(|p|p.join(r"progress\cloudflare")).find(|p|p.join("package.json").is_file()) else {return String::new()};
     let tool=tool.to_string_lossy().trim_start_matches(r"\\?\").to_owned();
-    format!("\n結論は表の下に @ai の写し1〜3行で書いてください。例：#1 say (ac.tune+rise.did ag:ag.voice th:th\"送信文\" at:@KAGARI) !test %100\n写しを ```ai の囲みでシェルから一時フォルダーの .md（UTF-8）に書き、npm --prefix \"{tool}\" run -s ai-note -- fill <mdの絶対パス> で付いた「> 読み」の行ごと回答に貼ります。読みは手で書かず、同じ内容を日本語で繰り返しません。2回直しても読めない・道具が使えないときは日本語の1文にします。")
+    format!("\n結論は表の下に @ai の写し1〜3行で書いてください。例：#1 say (ac.tune+rise.did ag:ag.voice th:th\"送信文\" at:@KAGARI) !test %100\n写しを ```ai の囲みでシェルから一時フォルダーの .md（UTF-8）に書き、npm --prefix \"{tool}\" run -s ai-note -- fill <mdの絶対パス> で付いた「> 読み」の行ごと回答に貼ります。読みは手で書かず、同じ内容を日本語で繰り返しません。利用者に頼む・聞く文は写しにせず、ふだんの日本語で書きます。2回直しても読めない・道具が使えないときは日本語の1文にします。")
 }
 fn prompt(t: &Task, request: &str, previous: &str) -> String {
     use std::fmt::Write;
@@ -1584,7 +1585,7 @@ mod image_tests {
         let fixed=(body.clone()+MATERIALS_RULE+VISUAL_REPORT).chars().count();
         println!("fixed rules: {fixed} chars");
         assert!(fixed<1400,"{fixed}");
-        for must in ["AIができる作業を利用者に求めることは禁止","一度に確認","失敗・未実施・確認不能","## 次にすること","決めること・選択肢","今回の依頼:\nボタンを青にして"] {assert!(body.contains(must),"{must}");}
+        for must in ["AIができる作業を利用者に求めることは禁止","一度に確認","失敗・未実施・確認不能","## 次にすること","決めること・選択肢","初めて読む人に分かるふだんの日本語","今回の依頼:\nボタンを青にして"] {assert!(body.contains(must),"{must}");}
         for none in ["skill-packages","仕様書:","これまでのやり取り"] {assert!(!body.contains(none),"{none}");}
         assert!(prompt(&task,"共通スキルを作って","").contains(".kagari/skill-packages/"));
         assert!(prompt(&task,"続き","前の回答").contains("これまでのやり取り（参考）:\n前の回答"));
@@ -1624,6 +1625,7 @@ mod image_tests {
         fs::create_dir_all(root.join("progress/cloudflare")).unwrap();
         fs::write(root.join("progress/cloudflare/package.json"),"{}").unwrap();
         assert!(ai_copy_rule(&project).contains("ai-note -- fill"));
+        assert!(ai_copy_rule(&project).contains("利用者に頼む・聞く文は写しにせず"));
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
