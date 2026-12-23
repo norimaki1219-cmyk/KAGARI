@@ -267,12 +267,16 @@ body.pane-sizing{cursor:col-resize;user-select:none}
 .execution-brief .brief-hint{margin:6px 0 0;font-size:13px;color:#4a5568}
 /* 次にすること：途中経過の結果のすぐ下に、案内の1行・優先度の高い順の候補（行ごと押せる）・候補にない操作のボタン */
 .next-step{margin:12px 0;padding:14px 18px;border:1px solid #c9d6e8;border-radius:5px;background:#fff}.next-step h3{margin:0 0 4px;border:0;font-size:14px;color:#365376}.next-lead{margin:0 0 8px;font-weight:650;overflow-wrap:anywhere}
+/* 見出しの行（2026-12-23）：「次にすること」・だれの番かの札・件数を1行に並べ、入らなければ折り返す */
+.next-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-bottom:8px}.next-head h3,.next-head .next-lead{margin:0}.next-head .next-lead{flex:1 1 260px;font-size:14px}
+.next-badge{padding:2px 12px;border-radius:14px;font-size:15px;font-weight:700;line-height:1.5;white-space:nowrap;color:#fff;background:#4a5a70}.next-badge[data-tone=you]{background:#a33b00}.next-badge[data-tone=ai]{background:var(--blue)}
+.choice-group{flex:none;align-self:center;padding:0 8px;border-radius:4px;font-size:12px;font-weight:700;line-height:20px}.choice-group[data-group=step]{color:#7a2c00;background:#ffe1cc}.choice-group[data-group=extra]{color:#4a5a70;background:#e9edf2;font-weight:400}
 .next-choices{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:4px}.next-choices .next-choice{display:grid;grid-template-columns:52px minmax(0,1fr);align-items:center;gap:8px;width:100%;min-height:0;padding:4px 10px;line-height:1.4;text-align:left;white-space:normal;border:1px solid #c9d6e8;border-radius:5px;background:#fff;color:var(--text)}
 .next-choices li:first-child .next-choice{border:2px solid var(--blue);background:#f1f6fd}.next-choices .next-choice:hover{background:var(--selected)}.next-choices .next-choice[aria-current=true]{background:var(--selected);box-shadow:inset 4px 0 var(--blue)}
 .choice-rank{justify-self:start;margin-top:1px;padding:0 6px;border:1px solid #9aa9bd;border-radius:9px;font-size:12px;line-height:19px;white-space:nowrap;color:#33475f;background:#fff}.choice-rank[data-rank=最優先]{border-color:var(--blue);background:var(--blue);color:#fff;font-weight:700}.choice-rank[data-rank=高]{border-color:var(--blue);color:var(--blue);font-weight:700}
 .choice-body{display:flex;align-items:baseline;gap:10px;min-width:0;white-space:nowrap}.choice-body strong{flex:0 1 auto;min-width:0;font-weight:650;overflow:hidden;text-overflow:ellipsis}.choice-detail{flex:1 1 0;min-width:0;font-size:13px;color:#40536b;overflow:hidden;text-overflow:ellipsis}.choice-body small{flex:0 100 auto;min-width:0;margin-left:auto;font-size:12px;overflow:hidden;text-overflow:ellipsis}
 /* 狭い欄（左右分割など）：題を折り返して全部見せ、説明は隠す（全文はツールチップ）。担当は題の下 */
-.next-choices{container-type:inline-size}@container (max-width:460px){.choice-body{flex-wrap:wrap;gap:0 10px}.choice-body strong{flex:1 1 100%;white-space:normal;overflow-wrap:anywhere}.choice-detail{display:none}.choice-body small{margin-left:0}}
+.next-choices{container-type:inline-size}@container (max-width:460px){.choice-body{flex-wrap:wrap;gap:0 10px}.choice-body strong{flex:1 1 100%;white-space:normal;overflow-wrap:anywhere}.choice-detail{display:none}.choice-body small{margin-left:0}.choice-body .choice-group{order:1}.choice-body small{order:2}}
 .next-step .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 /* 候補の中身（2026-12-17）：左右に分けず、見せている候補の行のすぐ下に開く（ほかの行の下には出さない）。説明の全文・押すと何が起きるか・送る文と「送る」ボタン */
 .next-body{margin-bottom:8px}.next-body .next-choices{margin:0}
