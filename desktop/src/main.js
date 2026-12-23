@@ -17,6 +17,7 @@ import {quick,openQuick,quickBox} from './quick-add.js';
 import {parentChoices,parentPath,fillParents} from './parent-choices.js';
 import {editHead,focusEdit,rowMarks} from './task-edit.js';
 import {usageCard} from './usage-view.js';
+import {buildLine} from './build-info.js';
 import {diskCard,diskWatch} from './disk-view.js';
 import glyphs from './icons.json';
 const invoke = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
@@ -669,7 +670,7 @@ function nextWork(tasks){
  return box;
 }
 function overview(){
- const view=doc('main','overview');const top=doc('div','bar');top.append(doc('h2','','作業ホーム'),selector('作業プロジェクト',[['','全プロジェクト'],...space.projects.map(p=>[p,projName(p)])],project,p=>{project=p;render()}));view.append(top);
+ const view=doc('main','overview');const top=doc('div','bar');top.append(doc('h2','','作業ホーム'),selector('作業プロジェクト',[['','全プロジェクト'],...space.projects.map(p=>[p,projName(p)])],project,p=>{project=p;render()}));view.append(top,buildLine({doc,invoke}));
  const notice=btn('@ai',()=>openTool('ai'),'ai','ai-notice');notice.replaceChildren(icon('ai'),doc('span',''));notice.hidden=true;view.append(notice);
  const tasks=space.tasks.filter(t=>!project||t.project===project);
  const dashboard=doc('div','cycle-dashboard');view.append(dashboard);
