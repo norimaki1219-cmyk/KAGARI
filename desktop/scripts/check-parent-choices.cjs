@@ -1,6 +1,6 @@
 // 親タスクの候補の検証。隔離した保存フォルダーと架空のデータで、実際の AI は起動しない。
-// 「親タスクを変更」と「すぐ足す欄」の候補が、左の一覧と同じ並びで始まること、一覧に出ていないタスク（別のフェーズ）は
-// 分けて・フェーズと状態つきで出ること、完了したタスクはどちらにも出ないことを、画面の一覧と突き合わせて見る。
+// 「親タスクを変更」の候補が、初めは左の一覧に出ているタスクだけで、同じ並びであること、一覧に出ていないタスク（別のフェーズ）は
+// 検索したときにフェーズと状態つきで出ること、「すぐ足す欄」では分けて後ろに出ること、完了したタスクはどちらにも出ないことを、画面の一覧と突き合わせて見る。
 const {launch,taskRow,writeSpace,assert,fs,path}=require('./harness.cjs');
 (async()=>{
 const rootDir=path.resolve(process.argv[2]),project=path.join(rootDir,'project'),store=path.join(rootDir,'local/RustAIWorkspace');
@@ -36,7 +36,7 @@ const phase=async label=>{await ev("[...document.querySelectorAll('.cycle button
 const IN='左の一覧に出ているタスク',OUT='左の一覧に出ていないタスク',picker='.parent-picker select';
 const search=v=>ev("(()=>{const s=document.querySelector('.parent-picker input');s.value="+q(v)+";s.dispatchEvent(new Event('input'))})()");
 
-// 1. 「実行」の一覧：候補は、左の一覧と同じ並びで始まる（自分とその子は除く）。別のフェーズのタスクは分けて、フェーズを省かずに出す
+// 1. 「実行」の一覧：初めの候補は、左の一覧に出ているタスクだけ・同じ並び（自分とその子は除く）。出していない件数を知らせる
 await until("!!document.querySelector('.cycle')",'フェーズの切り替え');await phase('実行');
 assert.deepEqual(await listed(),[MOVE,KID,LEFT,TOP,SUB]);
 await menu(MOVE,'親タスクを変更…');
@@ -44,12 +44,17 @@ assert.deepEqual(await options(picker),[
  ['','最上位（親なし）',''],
  [IN,'終わった親（完了） › 残った子（確認待ち）',LEFT],
  [IN,'まとめの作業（作業中）',TOP],
- [IN,'まとめの作業 › 下の作業（未着手）',SUB],
- [OUT,'計画｜方針を決める（作業中）',PLAN],
- [OUT,'チェック｜結果を照合する（未着手）',CHECK]]);
+ [IN,'まとめの作業 › 下の作業（未着手）',SUB]]);
+const more=()=>ev("(()=>{const p=document.querySelector('.parent-more');return p.offsetParent?p.textContent:''})()");
+assert.equal(await more(),'左の一覧に出ていないタスク（別のフェーズなど）2件は、名前で検索すると出ます');
 assert.deepEqual((await options(picker)).filter(o=>o[0]===IN).map(o=>o[2]),(await listed()).filter(key=>![MOVE,KID].includes(key)),'左の一覧と同じ並び');
-// 検索：合うものがないまとまりは出さない。完了したタスクは検索しても出ない
-await search('方針');assert.deepEqual((await options(picker)).map(o=>o[2]),['',PLAN]);
+// 検索：一覧に出ていないタスクも、フェーズと状態つきで出る。合うものがないまとまりは出さない。完了したタスクは検索しても出ない
+await search('方針');assert.deepEqual(await options(picker),[['','最上位（親なし）',''],[OUT,'計画｜方針を決める（作業中）',PLAN]]);
+assert.equal(await more(),'','検索中は、出していない件数の知らせを消す');
+// 検索で選んだものは、検索を消しても残る
+await ev("(()=>{const s=document.querySelector('"+picker+"');s.value="+q(PLAN)+";s.dispatchEvent(new Event('change'))})()");
+await search('');assert.equal(await ev("document.querySelector('"+picker+"').value"),PLAN);
+assert.deepEqual((await options(picker)).filter(o=>o[0]===OUT).map(o=>o[2]),[PLAN]);
 await search('終わった計画');assert.deepEqual((await options(picker)).map(o=>o[2]),['']);
 await search('');
 // 選んで変更できる。次に開くと「現在の親」に出る
@@ -92,6 +97,6 @@ await menu(OLD,'子タスクを足す…');
 await until("document.querySelector("+q(quickParent)+")?.value==="+q(OLD),'親が入った欄');
 found=await options(quickParent);
 assert.deepEqual(found.filter(o=>o[1].endsWith('（完了）')).map(o=>[o[1],o[2]]),[['終わった計画（完了）',OLD]]);
-console.log('PASS parent choices: list order first, other phases grouped with phase and state, done tasks never offered, search, move, quick-add uses the same list, explicit done parent kept');
+console.log('PASS parent choices: only listed tasks at first in list order, other phases by search with phase and state, done tasks never offered, search, move, quick-add uses the same list, explicit done parent kept');
 }finally{k.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
