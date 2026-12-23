@@ -12,6 +12,7 @@ import {KINDS,COUNTED,FAST,SLOW,LIVE,badgeText,badgeTitle,signature,viewKind} fr
 import {replyTurn} from './next-step.js';
 import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
+import {turnTitle} from './turn-title.js';
 import {quick,openQuick,quickBox} from './quick-add.js';
 import {editHead,focusEdit,rowMarks} from './task-edit.js';
 import {usageCard} from './usage-view.js';
@@ -182,7 +183,6 @@ async function choose(task,saved){
 }
 function reconcile(){const rows=visibleTasks();return choose(rows.find(t=>t.key===current?.key)||rows[0])}
 function setPhase(i,save=true){if(save&&(mode!=='work'||phase!==i||stateFilter>=0||runFilter||query))remember();stateFilter=-1;runFilter='';phase=i;mode='work';query='';reconcile()}
-function nodeLabel(t){const first=t.request.trim().split('\n')[0]||'依頼';return first.startsWith('![添付画像')?'画像付きの依頼':first}
 function graphButton(name,role,action,active=false){
   const b=btn(name,action,role,'node'+(active?' selected':''));
   b.title=name;return b;
@@ -241,7 +241,7 @@ function revealInMap(target){
 function requestMap(task,turn,phaseIndex,groups){
  const map=doc('div','request-map');
  const active=groups.get(turn?.group)||[];
- const groupTitle=items=>listCaption(nodeLabel(items.find(v=>v.key===items[0].group)||items[0]));
+ const groupTitle=items=>turnTitle((items.find(v=>v.key===items[0].group)||items[0]).request);
  function selectTurn(v,tab,inspect=true){
   const offset=inspect&&conversation?map.querySelector(".self").scrollTop:0;inspectorOpen=inspect;
   if(!conversation)expandedTurns=new Set();
@@ -285,6 +285,10 @@ function requestMap(task,turn,phaseIndex,groups){
      record.dataset.run=v.key;
      const meta=doc('small','',startTime(v.stamp)+(v.session?'　S'+(1+sessions.indexOf(v.session)):''));
      meta.title=v.session||'セッションID未記録';
+     // 何の会話かを題で見せる。閉じている会話には、題が短くても（「go」など）見分けられるように、結果の1行も添える（2026-12-23 利用者の依頼）
+     const caption=turnTitle(v.request),output=outputInfo(v),result=output.summary||output.caption;
+     const title=btn('会話 '+(index+1)+'　'+caption,()=>selectTurn(v,'request'),null,'turn-title',true);title.textContent=caption;title.title=v.request.trim().slice(0,400)||caption;
+     const gist=doc('small','turn-result','→ '+result);gist.title=result;
      const row=doc('div','phase-flow');row.id='turn-steps-'+index;
      const toggle=btn(String(index+1),()=>{
       if(expandedTurns.has(v.key))expandedTurns.delete(v.key);else expandedTurns.add(v.key);
@@ -296,14 +300,14 @@ function requestMap(task,turn,phaseIndex,groups){
       toggle.title='会話 '+(index+1)+' を'+(row.hidden?'展開':'折りたたむ');
       toggle.setAttribute('aria-label',toggle.title);
      }
-     toggle.setAttribute('aria-controls',row.id);updateToggle();record.append(toggle,meta,row);list.append(record);
+     toggle.setAttribute('aria-controls',row.id);updateToggle();record.append(toggle,title,meta,gist,row);list.append(record);
      function node(tab,label,glyph){
       const b=btn(label,()=>selectTurn(v,tab),null,'phase-node',true),dot=doc('span','phase-dot');
       dot.append(icon(glyph));b.append(dot,doc('span','phase-caption',label));
       b.setAttribute('aria-pressed',String(v.key===turn.key&&(runTab===tab||(tab==='answer'&&runTab==='quality'))));row.append(b);
      }
-     node('request',listCaption(nodeLabel(v)),'person');node('progress',v.work_note?listCaption(v.work_note):'作業記録','agent');
-     const output=outputInfo(v);node('answer',output.caption,output.glyph);row.lastChild.classList.add('output-node');
+     node('request',caption,'person');node('progress',v.work_note?listCaption(v.work_note):'作業記録','agent');
+     node('answer',output.caption,output.glyph);row.lastChild.classList.add('output-node');
     });
    }
    continue;
@@ -463,7 +467,7 @@ function drawDetail(){
  diagram.append(mapHead,requestMap(t,turn,phaseIndex,groups));
  if(conversation&&turn){
   const edit=doc('details','map-fold grouping');edit.append(doc('summary','','この会話の所属を変更'));
-  const options=[...groups].filter(([id])=>id!==turn.group).map(([id,items])=>[id,listCaption(nodeLabel(items.find(v=>v.key===id)||items[0]))+' · '+startTime(items[0].stamp)]);
+  const options=[...groups].filter(([id])=>id!==turn.group).map(([id,items])=>[id,turnTitle((items.find(v=>v.key===id)||items[0]).request)+' · '+startTime(items[0].stamp)]);
   if(members.length>1)options.unshift(['new','独立した依頼にする']);
   if(options.length){
    const dest=selector('移動先の依頼',options,options[0][0],()=>{});
@@ -518,7 +522,7 @@ function drawDetail(){
  else if(runTab==='answer'){
   const output=outputInfo(turn);
   reader.append(doc('h3','','この依頼の結果'));
-  if(turn)reader.append(doc('small','muted','実行開始　'+startTime(turn.stamp)),doc('p','result-request','依頼　'+listCaption(nodeLabel(turn))));
+  if(turn)reader.append(doc('small','muted','実行開始　'+startTime(turn.stamp)),doc('p','result-request','依頼　'+turnTitle(turn.request)));
   if(output.files?.length){
    const list=doc('ul','output-files');
    for(const file of output.files){const item=doc('li');item.append(icon('document'),doc('span','',file));list.append(item)}
