@@ -76,7 +76,8 @@ assert.equal(await ev("document.querySelector('.next-step h3').textContent"),'�
 assert.equal(await ev("document.querySelector('.next-lead').textContent"),'AI が返事を待っています。答えを選んでください（上ほど優先）。');
 const choiceRows=()=>ev("Array.from(document.querySelectorAll('.next-choice'),b=>[b.querySelector('.choice-rank').textContent,b.getAttribute('aria-label')])");
 assert.deepEqual(await choiceRows(),[['最優先','「はい」と答える'],['高','「いいえ」と答えて、理由を伝える'],['高','残りの作業を進めてもらう'],['中','成果をチェックする'],['低','確かめていない所を検証してもらう']]);
-assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step .actions button'),b=>b.getAttribute('aria-label'))"),['自分で返信を書く','完了にする']);
+// 「今の状態と次の案を聞く」（2026-12-23）：候補に「説明してもらう」が入らなかったときの逃げ道
+assert.deepEqual(await ev("Array.from(document.querySelectorAll('.next-step .actions button'),b=>b.getAttribute('aria-label'))"),['自分で返信を書く','完了にする','今の状態と次の案を聞く']);
 // 候補を選ぶと、返信の欄に文が入る（送らない）。選び直すと差し替わり、自分で書いた文は残る
 const replyText=()=>ev("document.querySelector('.composer textarea').value");
 const untilReply=async(value,label)=>{for(let i=0;i<50&&await replyText()!==value;i++)await wait(100);assert.equal(await replyText(),value,label)};
@@ -114,6 +115,13 @@ assert.equal(await ev("window.__sent"),'自分の文\n\n'+rest,'中身の欄の�
 await ev("document.activeElement?.blur()");await click('文を直す');await untilReply('自分の文\n\n'+rest,'文を直す');
 for(let i=0;i<30&&!await ev("document.activeElement===document.querySelector('.composer textarea')");i++)await wait(100);
 assert(await ev("document.activeElement===document.querySelector('.composer textarea')"),'文を直す → 返信の欄');
+await ev("(()=>{const t=document.querySelector('.composer textarea');t.value='';t.dispatchEvent(new Event('input'))})()");
+// 「今の状態と次の案を聞く」：説明を頼む文を返信の欄に入れて、欄へ移る（送らない）
+const help='今の状態を、専門用語を使わずに短く説明してください。済んだこと・残っていること・私が決めることを分けて書き、最後に、私が次にすることを1つと、ほかに選べる案を優先度の高い順に書いてください。まだ作業は進めないでください。';
+await ev("document.activeElement?.blur()");await click('今の状態と次の案を聞く');await untilReply(help,'説明を頼む文が入る');
+for(let i=0;i<30&&!await ev("document.activeElement===document.querySelector('.composer textarea')");i++)await wait(100);
+assert(await ev("document.activeElement===document.querySelector('.composer textarea')"),'今の状態と次の案を聞く → 返信の欄');
+assert.equal(await ev("window.__sent"),'自分の文\n\n'+rest,'聞くボタンだけでは送らない');
 await ev("(()=>{const t=document.querySelector('.composer textarea');t.value='';t.dispatchEvent(new Event('input'))})()");
 // 回答全文は初めから開いている（折りたたみを開かなくても読める）
 assert(await ev("document.querySelector('.full-reply').open&&document.querySelector('.full-reply').textContent.includes('出力結果')"),'回答全文は初めから開く');

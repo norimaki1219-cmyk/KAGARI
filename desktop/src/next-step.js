@@ -62,7 +62,9 @@ const OWNER=new RegExp('^('+PERSON+'(?:[・＋+／/、と]'+PERSON+')*)(?:担当
 function stepOf(line){
  let text=plainText(line.trim().replace(bullet,'').replace(/^\[[ xX]\]\s*/,'')),rank='';
  const p=text.match(/^【(最優先|高|中|低)】\s*/);if(p){rank=p[1];text=text.slice(p[0].length)}
- const m=text.match(OWNER);if(!m)return {who:'ai',rank,topic:'',text};
+ const m=text.match(OWNER);
+ // 「AI｜<文>」のように、題の後ろに区切り（—・：）がない形：担当だけを外す（前は「AI｜…」が題に残り、担当も AI 扱いだった）
+ if(!m){const b=text.match(new RegExp('^('+PERSON+'(?:[・＋+／/、と]'+PERSON+')*)\\s*[｜|]\\s*(.+)$'));return b?{who:/^AI(?:・AI)*$/.test(b[1])?'ai':'you',rank,topic:'',text:b[2].trim()}:{who:'ai',rank,topic:'',text}}
  return {who:/^AI(?:・AI)*$/.test(m[1])?'ai':'you',rank,topic:(m[3]||'').trim(),text:(m[2]?'（'+m[2]+'）':'')+m[4].trim()};
 }
 function listUnder(text,name){
@@ -74,6 +76,12 @@ function listUnder(text,name){
   if(on&&/^ ?(?:[-*+・]|\d+[.)）])\s*/.test(raw)&&!/^\s*[-*+]\s*\[[xX]\]/.test(raw)&&!/^\s*(?:[-*_]\s*){3,}$/.test(raw))out.push(stepOf(raw));
  }
  return out.filter(v=>v.text);
+}
+
+// 名前の合う節を除いた本文
+function without(text,name){
+ let off=false;
+ return bodyLines(text).filter(raw=>{const h=headingOf(raw);if(h!==null)off=name.test(h);return !off}).join('\n');
 }
 
 // 「決めること」と「選択肢」の列がある表を読む
@@ -103,7 +111,15 @@ const REFRESH={kind:'refresh',title:'経過を読み直す',detail:'AI の記録
 const FIX=say('直してほしい所を伝える','直す所を書き足して送ります。','次の所を直してください。\n・');
 const VERIFY=say('確かめていない所を検証してもらう','AI が、未確認の点を洗い出して確かめます。','この作業でまだ確かめていない点を洗い出し、確かめられるものは実際に検証して、結果を報告してください。');
 const IDEA=say('次に進める案を出してもらう','AI が、次の案を優先度を付けて5つ出します。','この結果を踏まえて、次に進める案を5つ、優先度の高い順に、理由を添えて出してください。まだ着手はしないでください。');
-const EXPLAIN=say('今の状態を分かりやすく説明してもらう','何が済み、何が残り、あなたが何を決めるのかを短くまとめます。','今の状態を、専門用語を使わずに短く説明してください。済んだこと・残っていること・私が決めることを分けて書いてください。');
+// 次に何をするか・どんな案があるかが分からないときの逃げ道（2026-12-23。候補に入らなかったときも、下のボタンで使える）
+const EXPLAIN=say('今の状態と次の案を説明してもらう','何が済み、何が残り、次に何をするか（ほかに選べる案も）を、専門用語なしで短くまとめてもらいます。','今の状態を、専門用語を使わずに短く説明してください。済んだこと・残っていること・私が決めることを分けて書き、最後に、私が次にすることを1つと、ほかに選べる案を優先度の高い順に書いてください。まだ作業は進めないでください。');
+// 回答から読んだ物ではない、決まった候補の題（手元の集計 audit-next-step.mjs が使う）
+export const FIXED_TITLES=[CHECK,DONE,REFRESH,FIX,VERIFY,IDEA,EXPLAIN].map(v=>v.title);
+// 候補の出どころの札（2026-12-23）：回答の「次にすること」は残りの作業、「次の候補」は急がない追加の案。どちらも同じ見た目だと、済んだのか・まだ要るのかが分からなかった
+const STEP='残りの作業',EXTRA='追加の案';
+const as=group=>v=>({...v,group});
+// 「利用者：なし」のような、項目がないことを書いた行
+const NONE=/^(?:特に)?(?:なし|無し|ありません)(?:$|[。.、（(])/;
 
 function fromDecisions(rows){
  const name=r=>(r.id?r.id+'（'+r.title+'）':r.title);
@@ -158,7 +174,34 @@ function ranked(list,optional){
 }
 const low=(list,rank='低')=>list.map(v=>({...v,rank}));
 
-const WAITS='AI が返事を待っています。答えを選んでください（上ほど優先）。';
+// 案内の1行（2026-12-23 オーナー指摘「次になにをするのか、どのような案があるのかが、分からない場合が頻発する」）：
+// 前は「作業の報告が届いています。次にすることを選んでください」のような決まり文句だけで、残りの作業があるのか、案は任意なのか、誰の番かが読めなかった。
+// 今は、①今の状態（残りの作業の件数と担当・案の件数）と、②いちばん上の候補（次の一手）を名指しで書く
+const plural=(n,word)=>n?word+' '+n+'件':'';
+// 担当の札（画面の run-panel.js も使う）
+export const WHO={ai:'AI に頼む',you:'あなたがする',answer:'AI に答える',app:'KAGARI の操作'};
+function nextOf(c){
+ if(!c)return '';
+ const t='「'+cut(c.title,40)+'」';
+ return c.who==='you'?'次はあなたの番です：'+t+'。':c.who==='ai'?'まずは'+t+'を AI に頼むのがおすすめです。':'まずは'+t+'がおすすめです。';
+}
+function leadOf({choices,rows,answers,steps,pending,ideas,open,fix,settled,done}){
+ const top=choices[0],rest=choices.length>1?'ほかの候補も下から選べます（上ほど優先）。':'';
+ if(answers.length)return 'AI が返事を待っています'+(rows.length?'（決めること '+rows.length+'件）':'')+'。答えを選んでください（上ほど優先）。';
+ if(done)return 'このタスクは完了しています。続きがあれば、ここから頼めます。';
+ if(fix.length)return '要修正と判定済みです。'+nextOf(top)+rest;
+ if(steps.length){
+  const yours=steps.filter(s=>s.who==='you').length,parts=[plural(yours,'あなたがする'),plural(steps.length-yours,'AI に頼む')].filter(Boolean).join('・');
+  return 'まだ残っている作業が '+steps.length+'件あります（'+parts+'）。'+nextOf(top)+rest;
+ }
+ if(pending.length)return 'まだ済んでいない所が '+pending.length+'件あります。'+nextOf(top)+rest;
+ // 「次にすること」の節がないことしか分からないので、「終わっている」とは言い切らない。本文に「マージしていません」などの文があれば、閉じる前に読むように添える（拾いすぎもあるので「かもしれない」）
+ const head=(settled?'合格と判定済みで、':'')+'回答に、残りの作業は挙がっていません。'+(open?'ただし、済んでいないかもしれない所が本文に '+open+'件あります（閉じる前に「回答全文」で確かめてください）。':'');
+ // 案は急がない物。いちばん上の案を名指しし、選ばずに閉じてもよいことも書く
+ if(ideas.length)return head+'続けるなら追加の案が '+ideas.length+'件あり、いちばん上は「'+cut(top.title,40)+'」（'+WHO[top.who]+'）です。ここまででよければ「完了にする」で閉じられます。';
+ return settled?head+'ここまででよければ「完了にする」で閉じます。'
+  :'回答に、残りの作業・次の案の書き込みはありませんでした。まずは「成果をチェックする」で結果を確かめ、よければ「完了にする」で閉じます。';
+}
 // 回答のあと、次に動くのは誰か。一覧の札に使う。詳細の案内と食い違わないよう、同じ見分けを通す
 // 'waiting'：決めることの表・問いがあり、あなたの返事を待っている。'yours'：「次にすること」に、あなたが担当の項目がある。''：報告だけ（続きを頼むか、完了にするか）
 export const replyTurn=reply=>nextStep({reply}).turn;
@@ -183,29 +226,29 @@ export function nextStep({reply='',request='',waiting=false,running=false,approv
 
  const rows=decisions(reply),ids=rows.map(r=>r.id).filter(Boolean);
  // 「Q1 を決める」という項目は、決めることの表から作る候補と重なるので外す
- const steps=listUnder(reply,STEPS).filter(s=>!(s.who==='you'&&rows.length&&/決め(?:る|て|ます)/.test(s.topic+s.text)&&(!ids.length||ids.some(id=>(s.topic+s.text).includes(id)))));
- const ideas=listUnder(reply,IDEAS),all=sentences(reply),listed=steps.length+ideas.length;
+ // 「利用者：なし」のような行は、作業ではないので候補にも件数にも入れない
+ const steps=listUnder(reply,STEPS).filter(s=>!NONE.test(s.text)&&!NONE.test(s.topic)&&!(s.who==='you'&&rows.length&&/決め(?:る|て|ます)/.test(s.topic+s.text)&&(!ids.length||ids.some(id=>(s.topic+s.text).includes(id)))));
+ const ideas=listUnder(reply,IDEAS).filter(s=>!NONE.test(s.text)),all=sentences(reply),listed=steps.length+ideas.length;
  const asks=rows.length?[]:all.filter(v=>(listed?QUESTION:ASK).test(v)&&asksReply(v)).slice(-2);
  const pending=listed||rows.length?[]:all.filter(v=>!ASK.test(v)&&PENDING.test(v)).slice(0,2);
- const answers=[...fromDecisions(rows),...fromAsks(asks)],own=steps.map(fromStep);
- const fix=verdict==='要修正'?[say('修正点を伝えて、直してもらう',note.trim()?cut(note.trim(),80):'直す所を書き足して送ります。','次の所を直してください。\n・'+note.trim())]:[];
+ // 案だけの回答で、本文（「次の候補」の節の外）に、まだ済んでいないと読める文がいくつあるか
+ const open=ideas.length&&!steps.length?sentences(without(reply,IDEAS)).filter(v=>!ASK.test(v)&&PENDING.test(v)).length:0;
+ const answers=[...fromDecisions(rows),...fromAsks(asks)],own=steps.map(fromStep).map(as(STEP));
+ const fix=verdict==='要修正'?[say('修正点を伝えて、直してもらう',note.trim()?cut(note.trim(),80):'直す所を書き足して送ります。','次の所を直してください。\n・'+note.trim())].map(as(STEP)):[];
  // 決まった1行は、ほかの作業とまとめると前に文が付いて合図にならないので、まとめに入れない
  const helpers=steps.filter(s=>s.who==='ai'&&!closes(s));
- const bundle=helpers.length>1?[say('AI の作業'+helpers.length+'件をまとめて頼む','上から順に、できる所まで進めてもらいます。','次の作業を、上から順にできる所まで進めてください。\n'+helpers.map(s=>'・'+(s.topic?s.topic+'：':'')+s.text).join('\n'),'ai','中')]:[];
- const more=pending.map(v=>say('残りの作業を進めてもらう',v,'次の点がまだ済んでいません。続きを進めてください。\n・'+v));
- const found=[...fix,...answers,...own,...ideas.map(fromStep).map(v=>({...v,rank:v.rank||'中'})),...more];
+ const bundle=helpers.length>1?[say('AI の作業'+helpers.length+'件をまとめて頼む','上から順に、できる所まで進めてもらいます。','次の作業を、上から順にできる所まで進めてください。\n'+helpers.map(s=>'・'+(s.topic?s.topic+'：':'')+s.text).join('\n'),'ai','中')].map(as(STEP)):[];
+ const more=pending.map(v=>say('残りの作業を進めてもらう',v,'次の点がまだ済んでいません。続きを進めてください。\n・'+v)).map(as(STEP));
+ const found=[...fix,...answers,...own,...ideas.map(fromStep).map(v=>({...v,rank:v.rank||'中',group:EXTRA})),...more];
  const settled=verdict==='合格',closing=done?[]:[DONE];
- // 回答から読めた候補の後ろを、状態に合わせた候補で埋める
+ // 回答から読めた候補の後ろを、状態に合わせた候補で埋める。
+ // 回答に残りの作業も案もないとき（依頼文は「残件がなければ次にすることの節は不要」と頼んでいる）は、確かめて閉じるのが次の一手なので「完了にする」を上げる
  const fill=found.length?[...bundle,...(settled?low(closing,'中'):low([CHECK],'中')),...low([VERIFY,EXPLAIN,IDEA,...(settled?[]:closing)])]
   :settled||done?[...closing,...low([IDEA,VERIFY],'中'),...low([FIX,EXPLAIN])]
-  :[CHECK,...low([FIX,VERIFY],'中'),...low([IDEA,...closing])];
+  :[CHECK,...low(closing,'高'),...low([IDEA,FIX],'中'),...low([VERIFY])];
  const choices=ranked([...found,...fill],done),shown=new Set(choices.map(v=>v.text));
- const lead=answers.length?WAITS
-  :done?'このタスクは完了しています。続きがあれば、ここから頼めます。'
-  :fix.length?'要修正と判定済みです。次にすることを選んでください（上ほど優先）。'
-  :steps.length||pending.length?'まだ残っている作業があります。次にすることを選んでください（上ほど優先）。'
-  :settled?'合格と判定済みです。次にすることを選んでください（上ほど優先）。'
-  :'作業の報告が届いています。次にすることを選んでください（上ほど優先）。';
- const turn=answers.length?'waiting':steps.some(s=>s.who==='you'&&!/^(?:特に)?(?:なし|ありません)/.test(s.topic||s.text))?'yours':'';
- return {lead,turn,choices,more:own.filter(v=>!shown.has(v.text)).length,go:''};
+ const lead=leadOf({choices,rows,answers,steps,pending,ideas,open,fix,settled,done});
+ const turn=answers.length?'waiting':steps.some(s=>s.who==='you')?'yours':'';
+ // help：候補に入らなかったときに、下のボタンで出す「説明してもらう」
+ return {lead,turn,choices,more:own.filter(v=>!shown.has(v.text)).length,go:'',help:done||shown.has(EXPLAIN.text)?null:EXPLAIN};
 }
