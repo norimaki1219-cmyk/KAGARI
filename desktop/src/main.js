@@ -15,6 +15,7 @@ import { markdown } from './markdown.js';
 import {turnTitle} from './turn-title.js';
 import {quick,openQuick,quickBox} from './quick-add.js';
 import {parentChoices,parentPath,fillParents} from './parent-choices.js';
+import {changeProject} from './project-change.js';
 import {editHead,focusEdit,rowMarks} from './task-edit.js';
 import {usageCard} from './usage-view.js';
 import {buildLine} from './build-info.js';
@@ -874,7 +875,7 @@ function confirmDelete(t){
  dialog.append(title,doc('strong','',taskName(t)),notes,status,actions);
  app.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();cancel.focus();
 }
-// 行の右クリック（メニューのキー・Shift+F10 でも）で開くメニュー：状態を変える・親タスクを変更…・タスクを削除…
+// 行の右クリック（メニューのキー・Shift+F10 でも）で開くメニュー：状態を変える・親タスクを変更…・プロジェクトを変更…・タスクを削除…
 // 削除はいちばん下（押しまちがえない所）。矢印キーで動き、Esc で閉じる。full が false なら削除だけ（詳細の見出しの […]）。
 function taskMenu(t,anchor,x,y,full=true){
  document.querySelector('.task-menu')?.dispatchEvent(new Event('close'));
@@ -886,7 +887,8 @@ function taskMenu(t,anchor,x,y,full=true){
  states.forEach((label,i)=>{const b=item(label,()=>changeState(t,i),stateGlyphs[i],'menuitemradio');b.setAttribute('aria-checked',String(i===t.state));b.disabled=old||i===t.state;group.append(b)});
  const del=item('タスクを削除…',()=>confirmDelete(t),'close','menuitem','danger');del.disabled=old;
  const child=item('子タスクを足す…',()=>startQuick({project:t.project,parent:t.key}),'tasks');child.disabled=old;
- if(full)menu.append(group,item('親タスクを変更…',()=>chooseParent(t),'parent'),child,doc('hr'));menu.append(del);
+ const place=item('プロジェクトを変更…',()=>changeProject(t,{app,doc,btn,invoke,projects:space.projects,projName,taskName,done:async to=>{await refresh();msg('「'+taskName(t)+'」のプロジェクトを '+projName(to)+' に変えました')}}),'tasks');place.disabled=old;
+ if(full)menu.append(group,item('親タスクを変更…',()=>chooseParent(t),'parent'),place,child,doc('hr'));menu.append(del);
  if(old)menu.append(doc('small','menu-note',oldTaskNote));
  menu.addEventListener('close',()=>close(false));
  menu.onkeydown=e=>{

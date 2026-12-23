@@ -2,6 +2,9 @@ import {jobsView} from './jobs-view.js';
 import {tell} from './alert-text.js';
 import {aiView} from './ai-view.js';
 import {proposalsView} from './proposals.js';
+import {groupAlerts,feedSpan,ruleName,perRunFolder} from './guard-focus.js';
+// 検知の番号から決まる、調査タスクの id
+const guardKey=id=>'53484952414e5549'+BigInt(id).toString(16).padStart(16,'0');
 export async function toolDialog(route,{host,space,project,current,doc,btn,selector,invoke,projName,taskName,overview,refresh,openTask,phaseId,phases,tools,ai,kpi}){
  document.querySelector('.feature-dialog')?.close();
  const dialog=host||doc('dialog','feature-dialog'),top=doc('div','bar'),body=doc('section','feature-body'),status=doc('p','feature-status');
@@ -90,7 +93,7 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
    const unread=doc('input');unread.type='checkbox';unread.onchange=()=>paint();
    const pins=new Set(newsState?.pinned||[]),pinnedOnly=doc('input'),unreadText=doc('span'),pinnedText=doc('span');pinnedOnly.type='checkbox';pinnedOnly.onchange=()=>paint();
    const isNew=v=>!seen.has(readKey(v)),isPinned=v=>pins.has(readKey(v));
-   let shown=null,buttons=[],marks=[];
+   let shown=null,buttons=[],marks=[],view='all',shapes=[];
    const search=doc('input');search.type='search';search.placeholder=news?'記事を検索':'アラートを検索';search.setAttribute('aria-label',search.placeholder);
    const severity={critical:'緊急',high:'高',medium:'注意',low:'低'};
    const kind=v=>news?(v.category||'未分類'):(severity[v.severity]||'未分類');
@@ -106,7 +109,17 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
     const config=doc('div','plan-editor');config.append(field('収集担当',agent),field('登録ソース（1行1件）',sources),activity('ソースを保存',async()=>{await api('news-sources',{sources:sources.value.split(/\r?\n/)});tell(status,'保存しました')},'plan'),activity('収集依頼をコピー',async()=>{await navigator.clipboard.writeText(await api('news-request',{key:agent.value}));tell(status,'コピーしました')},'document'),field('収集結果JSON',paste),activity('取り込む',async()=>{tell(status,await api('news-import',{key:agent.value,text:paste.value}));rows.splice(0,rows.length,...await invoke('tool_records',{kind:'news'}));paint()},'news'));settings.append(doc('summary','','収集設定・手動取り込み'),config);
     const history=doc('details','tool-record');history.append(doc('summary','','巡回履歴'));for(const h of newsState.history)history.append(doc('p','',[h.Key,h.status,h.count+'件',h.error].filter(Boolean).join('　')));
     body.append(controls,settings,history)
-   }else{const services=await api('guard-services');body.append(doc('small','muted',[...services,records.source,stamp(records.time)].filter(Boolean).join('　')))}
+   }else{
+    const services=await api('guard-services'),span=feedSpan(rows),clock=ms=>new Date(ms).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+    body.append(doc('small','muted',[...services,records.source,stamp(records.time)].filter(Boolean).join('　')));
+    // 開いたときは「確認する」だけを、同じ動きを1行にまとめて出す。「すべて」は、まとめない元の一覧
+    const groups=groupAlerts(rows),tabs=doc('div','guard-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label','検知の見せ方');
+    for(const [id,label,part] of [['look','確認する',groups.filter(g=>g.look)],['quiet','記録のみ',groups.filter(g=>!g.look)],['all','すべて',null]]){
+     const b=btn(label,()=>{view=id;paint()},undefined,'guard-tab');b.dataset.view=id;b.append(doc('strong','',String(part?part.length:rows.length)),doc('small','',part?'種類（'+part.reduce((n,g)=>n+g.items.length,0)+'件）':'件'));tabs.append(b);
+    }
+    shapes=groups;view='look';body.append(tabs);
+    if(span?.full)body.append(doc('small','guard-span','ここに出るのは新しい'+rows.length+'件だけです（'+clock(span.from)+' から）。それより前の検知は、重要な物もこの一覧にはありません。'));
+   }
    layout.append(list,reader);body.append(layout);
    // 新着（まだ開いていない記事）とピンの数・印を、一覧を作り直さずに直す
    function refreshMarks(){
@@ -127,7 +140,8 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
     const row=doc('div','news-row'),open=btn(name(v),()=>show(v,open,true),'news','news-open'),badge=doc('span','news-badge','新着'),star=activity('ピン留め',()=>togglePin(v),undefined,'news-pin');
     open.append(badge);row.append(star,open);marks.push({v,row,open,badge,star});buttons.push(open);return row;
    }
-   function show(v,button,manual=false){
+   // g：まとめた検知（「すべて」の一覧と記事では null）
+   function show(v,button,manual=false,g=null){
     shown=v;for(const b of buttons)b.setAttribute('aria-pressed',String(b===button));reader.replaceChildren();
     reader.append(doc('small','muted',kind(v)),doc('h3','',name(v)));
     if(news){
@@ -145,10 +159,18 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
      const verdict={benign:'問題なし',suspicious:'要確認'};
      reader.append(doc('p','', '検知スコア '+(v.score??'—')+'　発生 '+(v.occurrences??'—')+' 回　'+(verdict[v.verdict]||'未判断')),doc('h4','','検知理由'),doc('p','prose',v.reason||'未記録'));
      for(const [label,value] of [['最終検知',stamp(v.last_utc)],['ルール',v.rule],['ファイル',v.image],['対象',v.target]])if(value)reader.append(doc('small','muted',label),doc('p','prose',value));
-     // 検知の調査タスク（旧版の「作業キューで調査」）。タスクの id は検知の番号から決まるので、同じ検知は作り直さない
-     const alert=/^[1-9]\d{0,18}$/.test(String(v.id??''))?String(v.id):'';
+     if(g){
+      const more=doc('details','tool-record guard-members');more.append(doc('summary','','まとめた検知　'+g.items.length+'件（中身を見る）'));
+      for(const x of g.items){const row=doc('div','guard-member');row.append(doc('small','muted',stamp(x.last_utc)+'　'+(x.occurrences??1)+' 回'),doc('span','prose',[x.image,x.target].filter(Boolean).join('\n')));more.append(row)}
+      reader.append(more);
+      if(g.look)reader.append(doc('p','guard-advice',v.verdict==='benign'?'「問題なし」と判断した形ですが、注意のまま残っています。もともと高・緊急の検知か、まだ判断していない起動元からの同じ動きが混ざった検知です（SHIRANUI は、10分以内の同じプログラムの検知を、起動元が違っても1件にまとめます）。':perRunFolder(v.image)?'一時フォルダーの、起動のたびに名前が変わる場所から動くプログラムです。「問題なし」と判断しても、次の起動はまた新しい検知になります。心当たりのあるプログラムかを、中身の場所で確かめてください。':'いつもの動きだと確かめたら、通知領域の SHIRANUI を右クリック →「アラートを判断する」で「問題なし」にすると、同じ形の点数が下がり、次からは「記録のみ」に入ります（もともと高・緊急の検知は、注意として残ります）。'));
+     }
+     // 検知の調査タスク（旧版の「作業キューで調査」）。タスクの id は検知の番号から決まるので、同じ検知は作り直さない。
+     // まとめた検知では、どれかに調査タスクがあれば、それを開く
+     const taskOf=x=>/^[1-9]\d{0,18}$/.test(String(x.id??''))&&space.tasks.some(t=>t.key===guardKey(x.id));
+     const from=g?.items.find(taskOf)||v,alert=/^[1-9]\d{0,18}$/.test(String(from.id??''))?String(from.id):'';
      if(alert){
-      const made=space.tasks.find(t=>t.key==='53484952414e5549'+BigInt(alert).toString(16).padStart(16,'0')),box=doc('div','guard-task');
+      const made=space.tasks.find(t=>t.key===guardKey(alert)),box=doc('div','guard-task');
       box.append(doc('small','muted',made?'この検知の調査タスクがあります（'+['未着手','作業中','確認待ち','完了'][made.state]+'）。':'検知記録を下書きにした調査タスクを、SHIRANUI のプロジェクトに作ります（登録だけでは AI に送りません。SHIRANUI の記録・設定は変えません）。'),
        activity(made?'調査タスクを開く':'作業キューで調査',async()=>{
         const result=await invoke('guard_task',{alert});const data=await invoke('workspace');await refresh();
@@ -160,8 +182,25 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
      }
     }
    }
+   // まとめた検知の1行：重要度の札・何が起きたか・だれが起こしたか・回数・最後の時刻
+   function groupRow(g){
+    const v=g.latest,b=btn(name(v),()=>show(v,b,true,g),undefined,'guard-row');b.replaceChildren();b.dataset.level=g.top.severity||'';
+    const from=g.parent&&g.parent!=='-'?g.parent+' から　':'';
+    b.append(doc('span','guard-level',kind(g.top)),doc('strong','',ruleName(v.rule)),doc('span','guard-name',name(v)),doc('small','',from+g.count+' 回　最後 '+stamp(v.last_utc)));
+    b.setAttribute('aria-label',[kind(g.top),ruleName(v.rule),name(v),g.count+' 回'].join('　'));buttons.push(b);return b;
+   }
+   function paintGroups(){
+    list.replaceChildren();reader.replaceChildren();shown=null;buttons=[];
+    const q=search.value.trim().toLowerCase(),hit=v=>[name(v),v.reason,v.rule,ruleName(v.rule),v.image,v.target].some(s=>s&&s.toLowerCase().includes(q));
+    const items=shapes.filter(g=>g.look===(view==='look')&&(!filter.value||kind(g.top)===filter.value)&&g.items.some(hit));
+    count.textContent=items.length+'種類';for(const g of items)list.append(groupRow(g));
+    if(items.length)show(items[0].latest,buttons[0],false,items[0]);
+    else reader.append(doc('p','',view==='look'&&!q&&!filter.value?'確認が必要な検知はありません。':'該当する記録はありません'));
+   }
    // keep：ピンを付け外ししたときに、読んでいた記事を開いたままにする
    function paint(keep=null){
+    if(!news)for(const b of body.querySelectorAll('.guard-tab'))b.setAttribute('aria-pressed',String(b.dataset.view===view));
+    if(!news&&view!=='all'){paintGroups();return}
     list.replaceChildren();reader.replaceChildren();shown=null;buttons=[];marks=[];
     const q=search.value.trim().toLowerCase(),items=rows.filter(v=>(!news||((!unread.checked||isNew(v)||v===keep)&&(!pinnedOnly.checked||isPinned(v))))&&(!filter.value||kind(v)===filter.value)&&[name(v),v.summary,v.significance,v.reason,v.rule,v.image,v.Byline].some(s=>s&&s.toLowerCase().includes(q)));
     if(news)items.sort((a,b)=>Number(isPinned(b))-Number(isPinned(a)));
