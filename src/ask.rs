@@ -886,7 +886,7 @@ fn mentions(t: &Task, request: &str, words: &[&str]) -> bool {
 fn ai_copy_rule(project: &Path) -> String {
     let Some(tool)=project.ancestors().map(|p|p.join(r"progress\cloudflare")).find(|p|p.join("package.json").is_file()) else {return String::new()};
     let tool=tool.to_string_lossy().trim_start_matches(r"\\?\").to_owned();
-    format!("\n結論は表の下に @ai の写し1〜3行で書いてください。例：#1 say (ac.tune+rise.did ag:ag.voice th:th\"送信文\" at:@KAGARI) !test %100\n写しを ```ai の囲みで一時の .md に書き、npm --prefix \"{tool}\" run -s ai-note -- fill <mdの絶対パス> で付いた「> 読み」の行ごと回答に貼ります。読みは手で書かず、同じ内容を日本語で繰り返しません。2回直しても読めない・道具が使えないときは日本語の1文にします。")
+    format!("\n結論は表の下に @ai の写し1〜3行で書いてください。例：#1 say (ac.tune+rise.did ag:ag.voice th:th\"送信文\" at:@KAGARI) !test %100\n写しを ```ai の囲みでシェルから一時フォルダーの .md（UTF-8）に書き、npm --prefix \"{tool}\" run -s ai-note -- fill <mdの絶対パス> で付いた「> 読み」の行ごと回答に貼ります。読みは手で書かず、同じ内容を日本語で繰り返しません。2回直しても読めない・道具が使えないときは日本語の1文にします。")
 }
 fn prompt(t: &Task, request: &str, previous: &str) -> String {
     use std::fmt::Write;
