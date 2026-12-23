@@ -13,6 +13,7 @@ import {replyTurn} from './next-step.js';
 import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
 import {quick,openQuick,quickBox} from './quick-add.js';
+import {parentChoices,parentPath,fillParents} from './parent-choices.js';
 import {editHead,focusEdit,rowMarks} from './task-edit.js';
 import {usageCard} from './usage-view.js';
 import {diskCard,diskWatch} from './disk-view.js';
@@ -825,15 +826,13 @@ function taskMenu(t,anchor,x,y,full=true){
  document.addEventListener('pointerdown',outside,true);window.addEventListener('resize',dismiss);window.addEventListener('blur',dismiss);
  menu.querySelector('button:enabled')?.focus();
 }
+// 親の候補（親タスクを変更・すぐ足す欄）。並びは左の一覧に合わせる（parent-choices.js）
+const parentsFor=more=>parentChoices({tasks:space.tasks,listed:visibleTasks(),name:taskName,state:t=>progressStates[progressState(t)]||'状態不明',...more});
 function chooseParent(task){
  const dialog=doc('dialog','feature-dialog parent-picker'),title=doc('h2','','親タスクを変更');
  dialog.setAttribute('aria-label',title.textContent);
- const byKey=new Map(space.tasks.map(t=>[t.key,t])),excluded=new Set([task.key]),descendants=new Map();
- for(const t of space.tasks){if(!descendants.has(t.parent))descendants.set(t.parent,[]);descendants.get(t.parent).push(t.key)}
- const queue=[task.key];for(const id of queue)for(const child of descendants.get(id)||[])if(!excluded.has(child)){excluded.add(child);queue.push(child)}
- const candidates=space.tasks.filter(t=>t.state!==3&&t.project.toLowerCase()===task.project.toLowerCase()&&!excluded.has(t.key));
- const path=t=>{const names=[],seen=new Set();while(t&&!seen.has(t.key)){seen.add(t.key);names.unshift(taskName(t));t=byKey.get(t.parent)}return names.join(' › ')};
- const search=doc('input'),list=doc('select');search.type='search';search.placeholder='親タスクを検索';search.setAttribute('aria-label',search.placeholder);list.size=8;list.setAttribute('aria-label','移動先');
+ const byKey=new Map(space.tasks.map(t=>[t.key,t])),parent=byKey.get(task.parent),choices=parentsFor({project:task.project,child:task.key});
+ const search=doc('input'),list=doc('select');search.type='search';search.placeholder='親タスクを検索';search.setAttribute('aria-label',search.placeholder);list.size=10;list.setAttribute('aria-label','移動先');
  const save=btn('変更する',async()=>{
   const target=list.value;save.disabled=true;
   try{await invoke('move_task',{child:task.key,parent:target||null,expected:task.parent});closedTasks.delete(target);closedMatches.delete(target);dialog.close();await refresh()}
@@ -842,15 +841,14 @@ function chooseParent(task){
  const status=doc('p','muted');
  function filter(){
   const q=search.value.trim().toLowerCase(),prior=list.selectedIndex<0?null:list.value;
-  list.replaceChildren(new Option('最上位（親なし）',''));
-  for(const t of candidates){const label=path(t);if(label.toLowerCase().includes(q))list.add(new Option(label,t.key))}
+  fillParents(list,'最上位（親なし）',choices,label=>label.toLowerCase().includes(q));
   if(prior===null)list.selectedIndex=-1;else list.value=prior;
   save.disabled=list.selectedIndex<0||list.value===task.parent;
  }
  search.oninput=filter;list.onchange=()=>{save.disabled=list.selectedIndex<0||list.value===task.parent};
  filter();list.value=task.parent;save.disabled=true;
  const actions=doc('div','actions');actions.append(btn('キャンセル',()=>dialog.close()),save);
- dialog.append(title,doc('strong','',taskName(task)),doc('p','muted','現在の親　'+(byKey.get(task.parent)?path(byKey.get(task.parent)):'最上位')),search,list,status,actions);
+ dialog.append(title,doc('strong','',taskName(task)),doc('p','muted','現在の親　'+(parent?parentPath(byKey,parent,taskName)+(parent.state===3?'（完了）':''):'最上位')),search,list,status,actions);
  app.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();search.focus();
 }
 function openRecord(task,run,tab){
@@ -984,7 +982,7 @@ function render(){
    // 「タスクを登録」はいつも見える所に置く（絞り込みの外）。押すと、一覧の上に「すぐ足す欄」が開く（Ctrl+N でも）。
    const adder=btn('タスクを登録',()=>{if(quick.open)closeQuick();else startQuick()},'tasks','quick-open');adder.setAttribute('aria-expanded',String(quick.open));adder.title='タスクを登録（Ctrl+N）';
    bar.append(doc('h2','','タスク一覧'),doc('small','count',rows.length+'件'),adder);const runCounts=doc('div','run-counts');
-   const adderBox=quick.open&&space.projects.length?quickBox({space,doc,btn,selector,projName,taskName,invoke,added:quickAdded,close:closeQuick}):'';
+   const adderBox=quick.open&&space.projects.length?quickBox({space,doc,btn,selector,projName,parentsFor,invoke,added:quickAdded,close:closeQuick}):'';
    const filters=doc('details','task-filters');filters.open=!!query||stateFilter>=0;filters.append(doc('summary','','絞り込み'),btn('全タスク',()=>setPhase(-1),'tasks'),selector('状態',[['-1','すべての状態'],...progressStates.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);runFilter='';reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,runCounts,adderBox,strip,filters,taskRows(rows));
    main.append(list,paneSizer({doc,pane:list,label:'タスク一覧の幅',min:180,width:listWidth,onChange:v=>{listWidth=v;keepLayout()}}))
   }
