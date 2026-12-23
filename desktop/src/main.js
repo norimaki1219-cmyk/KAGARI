@@ -848,17 +848,20 @@ function chooseParent(task){
   try{await invoke('move_task',{child:task.key,parent:target||null,expected:task.parent});closedTasks.delete(target);closedMatches.delete(target);dialog.close();await refresh()}
   catch(e){tell(status,String(e),true);save.disabled=false}
  },null,'primary');
- const status=doc('p','muted');
+ const status=doc('p','muted'),more=doc('p','muted parent-more');
  function filter(){
   const q=search.value.trim().toLowerCase(),prior=list.selectedIndex<0?null:list.value;
-  fillParents(list,'最上位（親なし）',choices,label=>label.toLowerCase().includes(q));
+  // 初めは左の一覧に出ているタスクだけ。出ていないタスクは、名前で検索したときに出す（選んだもの・今の親は残す）
+  const others=q||!choices.shown.length?choices.others:choices.others.filter(([key])=>key===prior||key===task.parent),rest=choices.others.length-others.length;
+  fillParents(list,'最上位（親なし）',{shown:choices.shown,others},label=>label.toLowerCase().includes(q));
+  more.hidden=!rest;more.textContent='左の一覧に出ていないタスク（別のフェーズなど）'+rest+'件は、名前で検索すると出ます';
   if(prior===null)list.selectedIndex=-1;else list.value=prior;
   save.disabled=list.selectedIndex<0||list.value===task.parent;
  }
  search.oninput=filter;list.onchange=()=>{save.disabled=list.selectedIndex<0||list.value===task.parent};
  filter();list.value=task.parent;save.disabled=true;
  const actions=doc('div','actions');actions.append(btn('キャンセル',()=>dialog.close()),save);
- dialog.append(title,doc('strong','',taskName(task)),doc('p','muted','現在の親　'+(parent?parentPath(byKey,parent,taskName)+(parent.state===3?'（完了）':''):'最上位')),search,list,status,actions);
+ dialog.append(title,doc('strong','',taskName(task)),doc('p','muted','現在の親　'+(parent?parentPath(byKey,parent,taskName)+(parent.state===3?'（完了）':''):'最上位')),search,list,more,status,actions);
  app.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();search.focus();
 }
 function openRecord(task,run,tab){
