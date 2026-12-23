@@ -1,0 +1,50 @@
+name: Verify 107 (temporary)
+# PR #107 の確認だけに使う一時の枝。確認が済んだら枝ごと消す。
+on:
+  push:
+    branches: [ci/verify-107]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          rustup target add wasm32-unknown-unknown
+          if($LASTEXITCODE){throw 'wasm target'}
+          .\build-ui.ps1 -OutputName KAGARI.Workspace.exe
+          Push-Location desktop
+          npm ci
+          if($LASTEXITCODE){throw 'npm ci'}
+          npm run build
+          if($LASTEXITCODE){throw 'desktop build'}
+          Pop-Location
+          Get-ChildItem *.exe,*.dll,desktop\src-tauri\target\release\KAGARI.exe | Select-Object Name,Length | Format-Table
+      - name: Rust tests (ask)
+        shell: powershell
+        run: |
+          cargo test --locked --bin KAGARI ask:: -- --test-threads=1
+          if($LASTEXITCODE){throw 'rust tests'}
+      - name: Screen checks
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $bad=@()
+          foreach($n in (.\desktop\scripts\check-all.ps1 -List)){
+            Write-Host "::group::$n"
+            $out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\check-all.ps1 -Name $n 2>&1 | Out-String
+            $code=$LASTEXITCODE
+            Write-Host $out
+            Write-Host "::endgroup::"
+            Write-Host "RESULT $n $(if($code){'FAIL'}else{'PASS'})"
+            if($code){$bad+=$n}
+          }
+          if($bad){throw "failed: $($bad -join ', ')"}
+          exit 0
