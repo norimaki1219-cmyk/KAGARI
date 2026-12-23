@@ -45,6 +45,8 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Continue'
+          $null=New-Item -ItemType Directory -Force C:\kgtemp
+          $env:TEMP='C:\kgtemp'; $env:TMP='C:\kgtemp'
           $bad=@()
           foreach($n in (.\desktop\scripts\check-all.ps1 -List)){
             Write-Host "::group::$n"
