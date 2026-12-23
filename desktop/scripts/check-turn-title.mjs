@@ -54,7 +54,7 @@ async function check(){
   must(a.height>12&&a.height<30&&a.width>100,'題が1行で見えていません '+i+' '+a.width+'x'+a.height);
   must(a.right<=box.right+1&&a.left>=n.right-1,'題が枠からはみ出すか、番号に重なっています '+i);
   must(b.top>=a.bottom-1,'時刻が題に重なっています '+i);
-  must(open?c.width===0:gist.textContent==='→ 結果その'+(5-i)+'を報告します。'&&c.width>40&&c.right<=box.right+1&&Math.abs(c.top-b.top)<4,'結果の1行が時刻の横に見えていません '+i+' '+JSON.stringify([c,b]));
+  must(open?c.width===0:gist.textContent==='→ 結果その'+(5-i)+'を報告します。'&&c.width>40&&c.right<=box.right+1&&c.right>=box.right-12&&Math.abs(c.top-b.top)<4,'結果の1行が時刻の横に見えていません '+i+' '+JSON.stringify([c,b]));
  });
  // 長い題が、会話の並びの枠を横に広げないこと（グリッドの列は中身に合わせて伸びる）
  const lane=document.querySelector('.request-map .self');

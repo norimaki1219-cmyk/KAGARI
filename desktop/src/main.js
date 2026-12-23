@@ -289,6 +289,7 @@ function requestMap(task,turn,phaseIndex,groups){
      const caption=turnTitle(v.request),output=outputInfo(v),result=output.summary||output.caption;
      const title=btn('会話 '+(index+1)+'　'+caption,()=>selectTurn(v,'request'),null,'turn-title',true);title.textContent=caption;title.title=v.request.trim().slice(0,400)||caption;
      const gist=doc('small','turn-result','→ '+result);gist.title=result;
+     const facts=doc('div','turn-facts');facts.append(meta,gist);
      const row=doc('div','phase-flow');row.id='turn-steps-'+index;
      const toggle=btn(String(index+1),()=>{
       if(expandedTurns.has(v.key))expandedTurns.delete(v.key);else expandedTurns.add(v.key);
@@ -300,7 +301,7 @@ function requestMap(task,turn,phaseIndex,groups){
       toggle.title='会話 '+(index+1)+' を'+(row.hidden?'展開':'折りたたむ');
       toggle.setAttribute('aria-label',toggle.title);
      }
-     toggle.setAttribute('aria-controls',row.id);updateToggle();record.append(toggle,title,meta,gist,row);list.append(record);
+     toggle.setAttribute('aria-controls',row.id);updateToggle();record.append(toggle,title,facts,row);list.append(record);
      function node(tab,label,glyph){
       const b=btn(label,()=>selectTurn(v,tab),null,'phase-node',true),dot=doc('span','phase-dot');
       dot.append(icon(glyph));b.append(dot,doc('span','phase-caption',label));
