@@ -170,6 +170,7 @@ async function choose(task,saved){
  expandedTurns=saved?.expandedKeys?new Set(saved.expandedKeys):null;
  const token=++loadId;conversation=saved?.conversation??(!!saved?.pickedTurn||!!saved?.runTab&&saved.runTab!=='request');inspectorOpen=saved?.inspectorOpen??conversation;sessionFilter=saved?.sessionFilter??'*';runTab=saved?.runTab||'request';current=task;turns=[];pickedGroup=saved?.pickedGroup||'';pickedTurn=saved?.pickedTurn||'';historyError='';checkError='';checkReport=null;loading=!!task;
  render();if(!task)return;
+ const shown=detailMarks();
  const needCheck=mode==='work' && (phase===2||phase===3);
  const [history,check]=await Promise.allSettled([invoke('history',{key:task.key}),needCheck?invoke('latest_check',{key:task.key}):null]);
  if(token!==loadId)return;
@@ -179,8 +180,50 @@ async function choose(task,saved){
  if(!turns.some(t=>t.key===pickedTurn))pickedTurn='';
  // 開いたら、いちばん新しい会話の「作業の途中経過」（結果と次にすること）まで出す。依頼 → AIのアイコン と押さなくてよい
  if(!saved&&turns.length){const v=turns.at(-1);conversation=inspectorOpen=true;runTab='progress';pickedTurn=v.key;pickedGroup=v.group}
- drawDetail();
+ const put=keepDetail(shown);drawDetail();
  if(!saved&&conversation)revealInMap(document.querySelector('#detail .conversation-record.selected'));
+ put();
+}
+// 履歴が届くと詳細を描き直す（L10）。待つあいだに人が変えた所（開け閉めした折りたたみ・打っている欄・スクロールの位置）だけを、描いたあとに戻す。
+// 人が触っていない所は戻さない（履歴が届いて開く「作業の途中経過」などは、そのまま開く）
+function detailMarks(){
+ const host=document.querySelector('#detail'),seen=new Map();if(!host)return null;
+ const folds=[...host.querySelectorAll('details')].map(d=>{const n=seen.get(d.className)||0;seen.set(d.className,n+1);return [d.className+'#'+n,d]});
+ return {folds,open:new Map(folds.map(([k,d])=>[k,d.open])),top:host.scrollTop};
+}
+function keepDetail(first){
+ const now=detailMarks();if(!first||!now)return ()=>{};
+ const changed=now.folds.filter(([k,d])=>first.open.has(k)&&first.open.get(k)!==d.open).map(([k,d])=>[k,d.open]);
+ const a=document.activeElement,label=a?.getAttribute?.('aria-label');
+ const typing=a&&label&&(a.tagName==='TEXTAREA'||a.tagName==='INPUT')&&a.closest('#detail')?{tag:a.tagName,label,value:a.value,start:a.selectionStart,end:a.selectionEnd}:null;
+ const top=now.top!==first.top?now.top:null,token=loadId;
+ return ()=>{
+  const host=document.querySelector('#detail');if(!host)return;
+  const folds=new Map(detailMarks().folds);
+  for(const [k,v] of changed){const d=folds.get(k);if(d&&d.open!==v)d.open=v}
+  // 戻している途中で人がスクロールしたら、そこでやめる（set は最後に自分で置いた位置）
+  let set=-1;const scroll=()=>{if(top===null||token!==loadId||!host.isConnected||set>=0&&host.scrollTop!==set)return false;host.scrollTop=top;set=host.scrollTop;return set===top};
+  scroll();
+  if(!typing&&top===null)return;
+  // 返信欄は、下書きを読み終えるまで打てない。打てるようになってから、文字・打つ位置を戻す。中身があとから出る所の高さも待つ
+  let tries=0;const field=()=>[...host.querySelectorAll(typing.tag.toLowerCase())].find(e=>e.getAttribute('aria-label')===typing.label);
+  (function again(){
+   if(token!==loadId||!host.isConnected)return;
+   let done=!typing;
+   if(typing){
+    const e=field();
+    if(e&&!e.disabled){
+     done=true;
+     if(document.activeElement===document.body||document.activeElement===e){
+      if(e.value!==typing.value){e.value=typing.value;e.dispatchEvent(new Event('input',{bubbles:true}))}
+      e.focus({preventScroll:true});try{e.setSelectionRange(typing.start,typing.end)}catch{}
+     }
+    }
+   }
+   if(top!==null&&set!==top&&host.scrollTop===set)done=scroll()&&done;
+   if(!done&&++tries<40)setTimeout(again,50);
+  })();
+ };
 }
 function reconcile(){const rows=visibleTasks();return choose(rows.find(t=>t.key===current?.key)||rows[0])}
 function setPhase(i,save=true){if(save&&(mode!=='work'||phase!==i||stateFilter>=0||runFilter||query))remember();stateFilter=-1;runFilter='';phase=i;mode='work';query='';reconcile()}
