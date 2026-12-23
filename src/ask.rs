@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(super) const DEFAULT: &str = "CLIの既定";
 #[cfg(test)]
 thread_local! {pub(super) static TEST_ACTION:RefCell<Option<fn(H)>>=const{RefCell::new(None)};}
-const VISUAL_REPORT: &str = "回答の冒頭に、今回の判断に役立つMarkdown表を必ず入れてください。比較なら選択肢と差、作業なら工程・結果・次の行動、チェックなら確認項目・根拠・判定を整理してください。2列以上の見出し、--- の区切り、実際の内容を持つデータ行を使い、表はコードフェンスの外に置いてください。数値・結果を推測せず、未確認は明記してください。";
+const VISUAL_REPORT: &str = "回答は必要最低限の文字数にしてください。冒頭に要点のMarkdown表を1つ置きます（2列以上、コードフェンスの外）。表に書いたことは文で繰り返さず、数値・結果は推測せず、未確認・失敗は短くても必ず書いてください。";
 const WORKER: &str = concat!(r#"
 $ErrorActionPreference='Stop'
 $dir=$env:KAGARI_RUN
@@ -808,16 +808,18 @@ fn project_context(tasks: &[Task], task: &Task, request: &str) -> String {
         .any(|word| request.contains(word) || task.title.contains(word)) {return context;}
     let mut counts=[0usize;5];
     let mut titles=Vec::new();
+    // 完了したタスクは件数だけ送る。完了について聞かれたときは名前も送る。
+    let with_done=request.replace("未完了","").contains("完了");
     for item in tasks.iter().filter(|t| Path::new(&t.project).as_os_str().eq_ignore_ascii_case(root.as_os_str())
         || (root.file_name().is_some_and(|n|n.eq_ignore_ascii_case(".company"))
             && Path::new(&t.project).ancestors().any(|p|p.as_os_str().eq_ignore_ascii_case(root.as_os_str())))) {
         let state=task_counts::progress_state(item);
         counts[state]+=1;
-        if titles.len()<80 { titles.push(format!("- [{}] {}",task_counts::PROGRESS_STATES[state],item.title.lines().next().unwrap_or(""))); }
+        if titles.len()<80 && (state!=3 || with_done) { titles.push(format!("- [{}] {}",task_counts::PROGRESS_STATES[state],item.title.lines().next().unwrap_or(""))); }
     }
     let _=write!(context,"\nKAGARI登録タスク（送信時点・絞り込み前）: 合計{}件、未着手{}・次の作業依頼待ち{}・作業中{}・確認待ち{}・完了{}。\n{}",
         counts.iter().sum::<usize>(),counts[0],counts[4],counts[1],counts[2],counts[3],titles.join("\n"));
-    if counts.iter().sum::<usize>()>titles.len(){context.push_str("\n一覧は先頭80件。集計は全件。");}
+    if counts.iter().sum::<usize>()>titles.len(){context.push_str(if with_done {"\n一覧は先頭80件。集計は全件。"} else {"\n一覧は完了を除く先頭80件。集計は全件。"});}
     let _=write!(context,"\n開発全体の集計は別に示すこと。進行状況ダッシュボードを利用できる場合はプロジェクト名またはID「{name}」で照会し、記録日時と対象範囲を明記。");
     if alias==Some("chromarch") {
         if let Some(parent)=root.parent(){
@@ -857,8 +859,47 @@ fn reported_outcomes(root:&Path,task:&Task)->String {
     }
     blocks.join("\n\n")
 }
+// 依頼に毎回付ける決まり。長いと読む量も回答も増えるので、短く保つ（上限は request_rules_stay_short が確かめる）。
+const RULES: &str = "# 進め方
+- 許可が要らない作業は、実装・実行・検証まで続けて終える。AIができる作業を利用者に求めることは禁止。失敗したら原因を調べ、安全な代替手段を実際に試し、本人の関与が不可欠な場合に限り頼む。
+- 追加の許可が要るコマンドは、着手前にコマンド・場所・目的・影響をまとめて一度に確認する。承認画面があればそれを使い、チャットで重ねて聞かない。後から変わったら追加分だけ確認する。
+- 通知・公開は依頼番号・日付・宛先を照合し、済んだ物を再送しない。
+
+# 回答の形（Markdown）
+- 前回から変わった分だけ書く。変化がなければ、確認した対象と結果を一文で書く。全件を頼まれたら全件を書く。
+- 結果・比較は表、流れは図（A → B）。前置き・実況・経緯は書かない。表と図のほかの文は5行まで（詳しい説明を頼まれたときは除く）。
+- 失敗・未実施・確認不能は区別して必ず書き、前の回答の誤りは訂正する。
+- 残件があれば「## 次にすること」：1行1件で「- AI｜対象 — 操作（完了の証拠）」。担当は AI か利用者。
+- 有用な追加案がある場合だけ「## 次の候補」：3件まで、優先順に「1. 【高】AI｜短い操作名 — 理由」。優先度は【最優先】【高】【中】【低】。
+- 利用者の判断が要るときだけ、「ID・課題・決めること・選択肢」の表。選択肢は短く<br>で区切り、推奨だけ先頭に「おすすめ：」。自由入力は空欄。";
+const SLACK_RULE: &str = "\nSlackへの投稿は送信ツールを使わず、回答に ```kagari-slack のコードブロックを1つ入れてください。1行目に送信先チャンネルID、2行目に返信先の親投稿のts（新規は -）、3行目以降に本文だけ。メンションは確認したIDを <@ID> で書き、宛先が不明なら確認してください。利用者が「Slackに共有…」から確かめて送るまでは未送信です。";
+const SLACK_WORDS: &[&str] = &["slack","スラック","投稿","共有","返信","チャンネル","連絡","通知"];
+const QUEUE_WORDS: &[&str] = &["キュー","登録","分割","作業票","起票","都市","タスク"];
+const MATERIALS_RULE: &str = "\n\n最終回答の末尾に、記録用の kagari-materials のJSONコードブロックを1つ付けてください。形は {\"log\":\"実施内容\",\"result\":\"結果（未実施・失敗も）\",\"skills\":[],\"inputs\":[],\"outputs\":[]}。log と result は各1〜2文で空にせず、配列は実際に使った・作った物だけを文字列で（ファイルはプロジェクト相対パス）。完了通知行があればブロックの後に置きます。";
+
+// 使い方の説明は、依頼かタスク名にその話が出たときだけ付ける。続きの依頼では、前の回の説明がセッションに残っている。
+fn mentions(t: &Task, request: &str, words: &[&str]) -> bool {
+    let text=format!("{}\n{request}",t.title).to_lowercase();
+    words.iter().any(|word|text.contains(word))
+}
+// @ai の変換器がある作業場所でだけ、結論を @ai の写しと読みで書いてもらう。
+fn ai_copy_rule(project: &Path) -> String {
+    let Some(tool)=project.ancestors().map(|p|p.join(r"progress\cloudflare")).find(|p|p.join("package.json").is_file()) else {return String::new()};
+    let tool=tool.to_string_lossy().trim_start_matches(r"\\?\").to_owned();
+    format!("\n結論は表の下に @ai の写し1〜3行で書いてください。例：#1 say (ac.tune+rise.did ag:ag.voice th:th\"送信文\" at:@KAGARI) !test %100\n写しを ```ai の囲みでシェルから一時フォルダーの .md（UTF-8）に書き、npm --prefix \"{tool}\" run -s ai-note -- fill <mdの絶対パス> で付いた「> 読み」の行ごと回答に貼ります。読みは手で書かず、同じ内容を日本語で繰り返しません。2回直しても読めない・道具が使えないときは日本語の1文にします。")
+}
 fn prompt(t: &Task, request: &str, previous: &str) -> String {
-    format!("回答はMarkdown形式で記述してください。着手前に、依頼全体（検証を含む）で追加の許可が必要なコマンドを整理してください。利用者の判断が必要なものは、処理を開始する前に、各コマンド・実行ディレクトリ・目的・影響を列挙して一度に確認してください。許可不要のタスクはそのまま進めてください。承認待ちの実行要求をまとめて提示できる環境では実際の承認画面を使用し、チャットで同じ確認を重ねないでください。先行結果に依存する操作は順序を守り、後から実行先や内容が変わった場合は追加分だけ確認してください。作業の依頼では、依頼された範囲で実行可能な作業と検証をすべて行ってから最終回答を返してください。途中経過は進捗として伝え、そのまま作業を続けてください。調査や計画の後に実装・実行・検証が残っていれば、利用者の継続指示を待たずに行ってください。失敗時は原因を調べ、安全に再試行できる工程と独立して進められる工程を済ませてください。同じ作業票の前回報告と今回の証拠を照合し、通常は追加・変更・訂正だけを報告してください。変化が確認できない場合は確認対象と結果を一文で示し、過去の集計表を再掲しないでください。全件の再掲を明示された場合はその依頼に従ってください。通知や公開は対象の依頼番号・日付・宛先を照合し、受領返信や完了記録がある対象を再送したり残件に戻したりしないでください。確認不能は未実施と区別し、新しい証拠があれば過去回答を訂正してください。最終回答には今回実施したこと、検証結果、なお残ったこととその具体的な理由を記載してください。残件がある場合は「## 次にすること」を設け、優先順に1項目1行の箇条書きで、各残件の担当（AI・利用者など）、対象、次に取る具体的な操作、完了を判断する証拠を簡潔に示してください。前提が不足する場合は何をどこで確認すれば再開できるかを書いてください。実行可能な作業は先に実施し、残件がなければこの節は不要です。残件の有無にかかわらず、最終回答には「## 次の候補」も設け、利用者が次に選べる行動を、「次にすること」の項目と合わせて5つ程度になるように、優先度の高い順の番号付き箇条書きで書いてください。1項目1行で「1. 【高】AI｜短い操作名 — 何をするかと、選ぶ理由」の形にし、優先度は【最優先】【高】【中】【低】、担当は AI か利用者としてください。「次にすること」と同じ項目は繰り返さず、「返信する」「確認する」だけの中身のない項目は書かず、選べばそのまま着手できる具体的な内容にしてください。実行環境の障害は原因を報告し、通常の手順や再試行の判断を利用者に差し戻さないでください。依頼範囲を超える操作や権限の承認など、利用者の判断がなければ進めない場合に限り、ID・決めること・選択肢の列を持つMarkdown表に項目をまとめ、各候補を同じセル内で<br>で分けてください。判断表には「課題」列も加え、判断が必要な理由を一文で書いてください。選択肢は短い操作名にし、根拠のある推奨案だけ先頭に「おすすめ：」を付けてください。自由入力だけの項目は選択肢を空欄にしてください。\n\nタスク: {}\n固定ID: {}\n共通スキルの開発依頼で外部実行を検証した場合は、実行ファイルと入力・結果を保存し、プロジェクトの .kagari/skill-packages/{}.json に取り込み用定義を作成してください。skill は skill_id（32桁16進）, name, processor, processor_version（EXEのSHA-256小文字）, timeout_seconds, output, triggers, definitions（role,label,filename,optional,columns,options）の共通定義、runs は案件ごとの name, request, result の配列です。request と result はプロジェクト相対パスでschema_version 2の実行記録を指定し、request.json と同じ階層の input に元ファイルを保存します。回答には取り込み状況を記載してください。\n仕様書: {}\n作業ログ: {}\n結果: {}\n\nこれまでのやり取り（参考）:\n{}\n\n今回の依頼:\n{}",t.title,t.id,t.id,t.docs[0],t.docs[1],t.docs[2],previous,request)
+    use std::fmt::Write;
+    let mut body=format!("{RULES}\n\nタスク: {}\n固定ID: {}",t.title,t.id);
+    if mentions(t,request,&["スキル","skill"]) {
+        let _=write!(body,"\n共通スキルの開発依頼で外部実行を検証した場合は、実行ファイルと入力・結果を保存し、プロジェクトの .kagari/skill-packages/{}.json に取り込み用定義を作成してください。skill は skill_id（32桁16進）, name, processor, processor_version（EXEのSHA-256小文字）, timeout_seconds, output, triggers, definitions（role,label,filename,optional,columns,options）の共通定義、runs は案件ごとの name, request, result の配列です。request と result はプロジェクト相対パスでschema_version 2の実行記録を指定し、request.json と同じ階層の input に元ファイルを保存します。回答には取り込み状況を記載してください。",t.id);
+    }
+    for (name,value) in ["仕様書","作業ログ","結果"].iter().zip(&t.docs) {
+        if !value.is_empty() {let _=write!(body,"\n{name}: {value}");}
+    }
+    if !previous.is_empty() {let _=write!(body,"\n\nこれまでのやり取り（参考）:\n{previous}");}
+    let _=write!(body,"\n\n今回の依頼:\n{request}");
+    body
 }
 #[derive(PartialEq, Eq)]
 pub(super) struct Approval {
@@ -1243,7 +1284,8 @@ impl Ask {
         if index.is_none() { next.tasks.push(draft.clone()); } else { next.tasks[i] = draft.clone(); }
         next.task = Some(i);
         let mut context=project_context(&next.tasks,&next.tasks[i],&request);
-        context.push_str("\nSlackへの投稿を依頼されたときは、KAGARIで利用者が確認して送信します。送信ツールを呼ばず、回答に ```kagari-slack のコードブロックを1つ含めてください。ブロックは1行目に送信先チャンネルID、2行目に返信先の親投稿のts（新規投稿だけは -）、3行目以降に投稿本文だけを書きます。メンションには確認したSlackのユーザーIDを <@ID> として使ってください。宛先や返信先が不明な場合は確認してください。下書きは未送信です。利用者が「Slackに共有…」から確認して送信します。");
+        if mentions(&next.tasks[i],request,SLACK_WORDS) {context.push_str(SLACK_RULE);}
+        context.push_str(&ai_copy_rule(Path::new(&next.tasks[i].project)));
         if !next.tasks[i].completion_condition.is_empty(){context.push_str(&format!("\nこのタスクの完了条件：{}",next.tasks[i].completion_condition));}
         let cad=cad::Plan::prepare(&next.tasks[i].project,&next.tasks[i].id.to_string(),&next.tasks[i].title,&request);
         context.push_str(&cad.hint());
@@ -1278,8 +1320,8 @@ impl Ask {
         let unity_check = if Path::new(&t.project).join("ProjectSettings/ProjectVersion.txt").is_file() {
             "\nUnityの実行・動作検証が残る依頼では、今回対象のプロジェクト・シーンまたは指定のビルドを実際に起動し、検証項目と今回得た結果を記録してください。Editorでの確認が必要なら対象シーンを開いて確認してください。過去のログだけを確認した場合や起動できなかった場合は、未検証の項目を明記して作業中のままにしてください。"
         } else { "" };
-        let materials="\nすべての依頼で、作業ログ・結果・使用したスキル・インプットをタスク資料に記録します。最終回答に kagari-materials のJSONコードブロックを1つ含めてください。log と result は実施内容と結果（未実施・失敗も明記）の文字列、skills は実際に使ったスキル名の配列、inputs と outputs は実際に使った入力と生成した成果物の配列です。ファイルは可能ならプロジェクト相対パスで記し、ファイル以外の入力は説明を記してください。該当なしは空配列にしてください。完了通知行が必要な場合はブロックの後に置いてください。";
-        let body = format!("{context}\n\n{}\n\n{}",prompt(t, &request, &prev),queue_import::AGENT_INSTRUCTIONS)+docs_hint+materials+completion+unity_check+"\n\n"+VISUAL_REPORT;
+        let queue=if mentions(t,request,QUEUE_WORDS) {format!("\n\n{}",queue_import::AGENT_INSTRUCTIONS)} else {String::new()};
+        let body = format!("{context}\n\n{}{queue}",prompt(t, &request, &prev))+docs_hint+MATERIALS_RULE+completion+unity_check+"\n\n"+VISUAL_REPORT;
         if t.session.is_empty(){
             if let Some(id)=session_runs(&t.history_key).iter().rev().find_map(|run|recorded_id(run)){t.session=id;}
         }
@@ -1533,6 +1575,46 @@ impl Ask {
 
 #[cfg(test)]
 mod image_tests {
+    // 毎回付ける決まりは短く保つ（2026-12-23 オーナー「毎回文字が多すぎる」）。使い方の説明は、その話が出たときだけ付ける。
+    #[test]
+    fn request_rules_stay_short() {
+        use super::*;
+        let task=Task{title:"色を直す".into(),..Default::default()};
+        let body=prompt(&task,"ボタンを青にして","");
+        let fixed=(body.clone()+MATERIALS_RULE+VISUAL_REPORT).chars().count();
+        println!("fixed rules: {fixed} chars");
+        assert!(fixed<1400,"{fixed}");
+        for must in ["AIができる作業を利用者に求めることは禁止","一度に確認","失敗・未実施・確認不能","## 次にすること","決めること・選択肢","今回の依頼:\nボタンを青にして"] {assert!(body.contains(must),"{must}");}
+        for none in ["skill-packages","仕様書:","これまでのやり取り"] {assert!(!body.contains(none),"{none}");}
+        assert!(prompt(&task,"共通スキルを作って","").contains(".kagari/skill-packages/"));
+        assert!(prompt(&task,"続き","前の回答").contains("これまでのやり取り（参考）:\n前の回答"));
+        assert!(!mentions(&task,"ボタンを青にして",SLACK_WORDS) && !mentions(&task,"ボタンを青にして",QUEUE_WORDS));
+        assert!(mentions(&task,"Slack に書いて",SLACK_WORDS) && mentions(&task,"作業を分割して",QUEUE_WORDS));
+    }
+    #[test]
+    fn task_list_sends_finished_titles_only_when_asked() {
+        use super::*;
+        let task=Task{project:r"D:\x\p".into(),title:"いま".into(),status:1,..Default::default()};
+        let done=Task{title:"済んだ物".into(),status:3,..task.clone()};
+        let all=[task.clone(),done];
+        for ask in ["状況","未完了の状況"] {
+            let text=project_context(&all,&task,ask);
+            assert!(text.contains("完了1") && text.contains("いま") && !text.contains("済んだ物"),"{text}");
+        }
+        assert!(project_context(&all,&task,"完了したタスク").contains("済んだ物"));
+    }
+    #[test]
+    fn ai_copy_rule_needs_the_converter() {
+        use super::*;
+        let root=unique_dir(&std::env::temp_dir()).unwrap();
+        let project=root.join("os/app");
+        fs::create_dir_all(&project).unwrap();
+        assert!(ai_copy_rule(&project).is_empty());
+        fs::create_dir_all(root.join("progress/cloudflare")).unwrap();
+        fs::write(root.join("progress/cloudflare/package.json"),"{}").unwrap();
+        assert!(ai_copy_rule(&project).contains("ai-note -- fill"));
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn outcome_context_uses_this_tasks_successful_runs_across_sessions() {
         use super::*;
