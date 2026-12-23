@@ -35,8 +35,8 @@ const formats={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/g
 // last は「再送」の元：{run,request,reason}（いちばん新しい依頼。reason は今は再送できない理由で、空なら再送できる）を返す。
 export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った依頼がありません'})){
  const form=document.createElement('section');form.className='composer';
- form.innerHTML='<h3>この依頼に返信</h3><textarea aria-label="返信本文" placeholder="返信を入力" rows="2"></textarea><div class="thumbnails"></div><div class="bar"><label>画像<input type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp"></label><div class="send-row"><select aria-label="依頼先の AI" title="依頼先の AI"></select><select aria-label="モデル" title="モデル"></select><select aria-label="エフォート" title="エフォート（推論の強さ）"></select><button type="button" aria-label="返信を送信" class="primary">送信</button><button type="button" aria-label="直前の依頼を再送" class="resend">再送</button></div></div><p class="recommend" hidden><span></span><button type="button">推奨に合わせる</button></p><small role="status"></small><button type="button" class="drop-line" hidden>この部分を外して送る</button>';
- const input=form.querySelector('textarea'),files=form.querySelector('input'),send=form.querySelector('button'),status=form.querySelector('small'),thumbs=form.querySelector('.thumbnails'),[who,which,level]=form.querySelectorAll('select'),hint=form.querySelector('.recommend'),again=form.querySelector('.resend'),drop=form.querySelector('.drop-line');
+ form.innerHTML='<h3>この依頼に返信</h3><textarea aria-label="返信本文" placeholder="返信を入力" rows="2"></textarea><div class="thumbnails"></div><div class="bar"><label>画像<input type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp"></label><div class="send-row"><select aria-label="依頼先の AI" title="依頼先の AI"></select><select aria-label="モデル" title="モデル"></select><select aria-label="エフォート" title="エフォート（推論の強さ）"></select><button type="button" aria-label="直前の依頼を再送" class="resend">再送</button><button type="button" aria-label="返信を送信" class="primary">送信</button></div></div><p class="recommend" hidden><span></span><button type="button">推奨に合わせる</button></p><small role="status"></small><button type="button" class="drop-line" hidden>この部分を外して送る</button>';
+ const input=form.querySelector('textarea'),files=form.querySelector('input'),send=form.querySelector('.primary'),status=form.querySelector('small'),thumbs=form.querySelector('.thumbnails'),[who,which,level]=form.querySelectorAll('select'),hint=form.querySelector('.recommend'),again=form.querySelector('.resend'),drop=form.querySelector('.drop-line');
  let draft,adding=false,submitting=false,polls=0,choices=[],advice=null,adviceSeq=0,adviceTimer=0;
  const cloud=()=>!!choices[draft?.agent]?.ai;let aiNote=false;
  const say=(s,error)=>{drop.hidden=true;tell(status,s,error)};
@@ -45,6 +45,7 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
  function paintResend(){
   const reason=cloud()?'@ai への依頼は、ここからは再送できません':!task.submitted&&task.note?'まだ送っていない下書きがあります':last().reason;
   again.disabled=!draft||!!draft.token||submitting||adding||!!reason;
+  again.hidden=!!reason; // 使えないボタンは出さない。「送信」はいつも右端（2026-12-23）
   again.title=reason||'直前の依頼を、同じ文・同じ画像でもう一度送ります（書きかけの返信は残ります）';
  }
  form.paintResend=paintResend;
@@ -149,7 +150,7 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
   const label=!a?'':a.ai?a.name+' · @ai に依頼':[a.name,a.models.find(m=>m.name===advice.model)?.label||advice.model,advice.effort||'既定のエフォート'].join(' · ');
   hint.querySelector('span').textContent=(a?'推奨：'+label+'（'+advice.reason+'）':'')+(advice.notice?'　'+advice.notice:'');
   hint.title=a?'題と依頼文にある語：'+advice.words.join('・'):'';
-  hint.querySelector('button').hidden=!a||same();
+  hint.querySelector('button').hidden=!a||same();hint.classList.toggle('same',!!a&&same()&&!advice.notice); // 推奨のとおりなら何も出さない
  }
  function adopt(){if(!advice||!choices[advice.agent])return;draft.agent=advice.agent;draft.model=advice.model;draft.effort=advice.effort;who.selectedIndex=draft.agent;models();showAdvice()}
  // タスクの題と、いま入れてある依頼文から推奨を出す。まだ送っていないタスクで、人が選び直していなければ、選択も推奨に合わせる。
@@ -176,7 +177,7 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
    try{await invoke('save_draft',{key:task.key,body:input.value,seen:task.note||''});task.note=input.value;say('下書きを保存しました（文だけ。AI には送っていません）')}
    catch(e){say(String(e),true)}finally{keep.disabled=false}
   };
-  again.after(keep);
+  again.before(keep);
  }
  send.onclick=submit;again.onclick=resend;paint();
  // まだ送っていないタスクは、保存してある下書き（依頼本文）を入れておく。直して送れる（送るまでは何も起きない）。

@@ -1,5 +1,5 @@
 // 返信の欄の並びと「再送」の検証。隔離した保存フォルダーと架空の履歴を使い、送り先は検証用の codex.cmd（実際の AI は動かさない）。
-// 並び：画像は左端、依頼先・モデル・エフォート・送信・再送・下書きを保存は右に詰める。狭い幅でもはみ出さない。
+// 並び：画像は左端、依頼先・モデル・エフォート・下書きを保存・再送・送信は右に詰める。「送信」はいつも右端で、使えない再送は出さない（2026-12-23）。狭い幅でもはみ出さない。
 // 再送：失敗した直前の依頼を同じ文・同じ画像で送り直す。書きかけの返信は残す。回答あり・依頼前は押せない。画像が読めなければ送らない。
 const {launch,taskRow,writeSpace,writeRun,assert,fs,path}=require('./harness.cjs');
 (async()=>{
@@ -48,7 +48,7 @@ await until("document.querySelectorAll('.task .run-badge').length===3",'一覧')
 await size(1600,900);await open(C,'依頼前の作業');
 await until("document.querySelector('.composer .resend').title==='送った依頼がありません'",'依頼前の再送');
 let v=await layout();
-assert.deepEqual(names(v),['画像','依頼先の AI','モデル','エフォート','返信を送信','直前の依頼を再送','下書きを保存']);
+assert.deepEqual(names(v),['画像','依頼先の AI','モデル','エフォート','下書きを保存','返信を送信']);
 inside(v,'広い幅');
 for(let i=2;i<v.items.length;i++){const gap=v.items[i].l-v.items[i-1].r;assert(gap>=0&&gap<=4.5,'間隔 '+v.items[i].name+' '+gap)}
 assert(Math.abs(v.items.at(-1).r-v.right)<2,'右の組は右端にそろう');
@@ -71,7 +71,8 @@ assert.equal((await again())[0],false);
 // 4. 失敗した依頼を再送する：同じ文・同じ画像で1回だけ（続けて押しても二重に送らない）。書きかけの返信は残る
 await open(A,'失敗した作業');
 await ev("(()=>{const t=document.querySelector('.composer textarea');t.value='書きかけの返信';t.dispatchEvent(new Event('input'));const s=document.querySelectorAll('.composer select')[2];s.value='high';s.dispatchEvent(new Event('change'))})()");
-await until("!document.querySelector('.composer .resend').disabled",'失敗した作業の再送');await wait(200);await shot('failed');
+await until("!document.querySelector('.composer .resend').disabled",'失敗した作業の再送');await wait(200);
+assert.deepEqual(names(await layout()).slice(-2),['直前の依頼を再送','返信を送信'],'再送が出ても送信は右端');await shot('failed');
 await ev("(()=>{const b=document.querySelector('.composer .resend');b.click();b.click()})()");
 const calls=path.join(rootDir,'local/calls');
 for(let i=0;i<150&&!fs.existsSync(calls);i++)await wait(200);

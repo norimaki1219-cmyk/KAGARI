@@ -17,6 +17,8 @@ function showRefused(doc,btn,result,d,use){
  result.append(doc('small','muted','直しの案（@ai が機械で直したもの。読みを確かめてください）'),doc('p','ai-reading',d.suggest.reading),doc('pre','ai-copy',d.suggest.text),
   btn('この直しを欄に入れる',()=>use(d.suggest.text),'check'));
 }
+// 写しは記号の並びで、人には読めないので畳む（日本語の読みはその上に出す）
+function copyFold(doc,text){const fold=doc('details','ai-copy-fold');fold.append(doc('summary','','@ai の写し'),doc('pre','ai-copy',text));return fold}
 // 赤い数＝自分宛ての未読（読んだ印のない発言）＋決めていない提案（2026-12-16 オーナー決定。それまでは直近7日の自分宛ての数で、読んでも減らなかった）。
 export function aiTotal(counts){return counts?counts.unread+counts.proposals:0}
 export function aiLabel(counts){
@@ -42,8 +44,7 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
  const field=(label,el)=>{const row=doc('label','feature-field',label);row.append(el);return row};
  const readHere=thread=>async()=>{if(!shelf?.threads.some(t=>t.id===thread))throw '下の一覧にこのスレッドがありません。ブラウザで開いてください';place='';chosen=thread;paintRead();read.scrollIntoView({block:'start'})};
  body.append(
-  doc('p','','@ai は、オーナーと Claude・Muse・Dots・Duet が、発言・依頼・語の登録の提案を書く場所です（進捗ダッシュボードの中）。'),
-  doc('p','muted','ブラウザで開きます。合言葉はブラウザの側で入力します。'));
+  doc('p','','AI たちとの連絡の場所です。'));
  const row=doc('div','map-controls');
  row.append(
   activity('@ai を開く',open({target:'home'},'ブラウザで @ai を開きました'),'external','primary'),
@@ -91,7 +92,7 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
  function paintRead(){
   read.replaceChildren();turn++;
   const head=doc('div','bar');head.append(doc('h3','','読む'),activity('スレッドを更新',loadShelf,'retry'));
-  read.append(head,doc('p','muted','発言の日本語の読みと写しを出します。スレッドを開くと、下の欄から発言を書けます（新しいスレッドはタスクの「@ai で依頼する」かブラウザで。語の提案を決めるのはブラウザ）。ここの内容は AI への依頼文には入れません。'));
+  read.append(head,doc('p','muted','スレッドを選ぶと、読む・書くができます。'));
   if(shelfError)read.append(doc('p','ai-error',shelfError+(shelf?'（下は前回の結果です）':'')));
   if(!shelf){if(!shelfError)read.append(doc('p','muted','取得中…'));return}
   if(place&&!shelf.places.some(p=>p.code===place))place='';
@@ -119,7 +120,7 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
     item.append(doc('small','muted',['#'+m.n,m.by+(m.to?' → @'+m.to:''),stampOf(m.at),m.task?'依頼 '+m.task:''].filter(Boolean).join('　')));
     item.append(m.broken?doc('p','ai-error','読めない写しです：'+m.broken):doc('p','',m.reading||'（読みがありません）'));
     for(const w of m.warn)item.append(doc('p','muted','注意：'+w));
-    item.append(doc('pre','ai-copy',m.copy));reader.append(item);
+    item.append(copyFold(doc,m.copy));reader.append(item);
    }
    reader.append(writeBox(t));
   }
@@ -138,7 +139,7 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
      const d=await invoke('ai_check',{text});
      if(input.value!==text||!result.isConnected)return;
      if(!d.ok){showRefused(doc,btn,result,d,fix=>{input.value=fix;input.oninput()});return}
-     result.append(doc('small','muted','日本語の読み'),doc('p','ai-reading',d.reading),doc('small','muted','並べ直した写し'),doc('pre','ai-copy',d.text));
+     result.append(doc('small','muted','日本語の読み'),doc('p','ai-reading',d.reading),copyFold(doc,d.text));
      for(const w of d.warn)result.append(doc('p','ai-error','注意：'+w));
      for(const n of d.notes)result.append(doc('p','muted','知らせ：'+n));
      showTips(doc,result,d);
@@ -290,7 +291,7 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
   if(st.checked?.text===st.text)showChecked(result);
  }
  function showChecked(result){
-  const {d}=st.checked;result.replaceChildren(doc('small','muted','日本語の読み'),doc('p','ai-reading',d.reading),doc('small','muted','並べ直した写し'),doc('pre','ai-copy',d.text));
+  const {d}=st.checked;result.replaceChildren(doc('small','muted','日本語の読み'),doc('p','ai-reading',d.reading),copyFold(doc,d.text));
   for(const w of d.warn)result.append(doc('p','ai-error','注意：'+w));
   for(const n of d.notes)result.append(doc('p','muted','知らせ：'+n));
   showTips(doc,result,d);

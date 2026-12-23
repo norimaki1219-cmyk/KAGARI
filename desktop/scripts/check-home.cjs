@@ -36,7 +36,10 @@ await until("!!document.querySelector('.actual .ai-pair')",'写しと読みの�
 assert.equal(await ev("document.querySelectorAll('.actual .ai-pair').length"),1);
 assert.equal(await text('.actual .ai-pair .ai-label'),'@ai の写し');
 assert.equal((await text('.actual .ai-pair pre.ai-copy')).trim(),copy);
-assert.equal((await text('.actual .ai-pair blockquote.ai-reading')).trim(),reading);
+assert.equal((await text('.actual .ai-pair blockquote.ai-reading')).trim(),reading.replace('読み #1：',''));
+// 記号の写しは畳み、日本語の読みを先に出す（2026-12-23）
+assert.deepEqual(await ev("(()=>{const p=document.querySelector('.actual .ai-pair');return [p.firstElementChild.className,p.querySelector('details').open]})()"),['ai-reading',false]);
+
 assert.equal(await ev("document.querySelectorAll('.actual .markdown > blockquote').length"),1);
 await click('前の表示に戻る');await until("!!document.querySelector('.next-action h2')",'ホームへ戻る');
 assert.equal(await next(),'回答が届いた仕事');

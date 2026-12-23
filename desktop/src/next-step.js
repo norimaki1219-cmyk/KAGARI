@@ -15,7 +15,7 @@ const MAX=5,RANK=['最優先','高','中','低'];
 const plainText=s=>s.replace(/!?\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/\*\*|`/g,'').trim();
 const bullet=/^(?:[-*+・]|\d+[.)）])\s*/;
 const cut=(s,n)=>[...s].length>n?[...s].slice(0,n).join('')+'…':s;
-const firstSentence=s=>(s.match(/^.*?[。！？?!]/)?.[0]||s).replace(/。$/,'');
+const firstSentence=s=>(splitLine(s)[0]||s).trim().replace(/。$/,''); // かっこの中の「？」では切らない
 
 // コードの囲みを除いた行
 function bodyLines(text){
@@ -105,10 +105,14 @@ export function decisions(text){
 
 // 選ぶと返信の欄に入る文（kind:'reply'）か、画面の操作（'check'・'done'・'refresh'）。who：'ai'（AI に頼む）・'you'（あなたがする）・'answer'（答える）・'app'（KAGARI の操作）
 const say=(title,detail,text,who='ai',rank='')=>({kind:'reply',title,detail,text,who,rank});
+// 利用者が書き足さないと送れない文（答えの欄が空・案が1つに絞られていない）。画面は「送る」の代わりに「書く」を出す（2026-12-23）
+const write=v=>({...v,write:true});
+// 「D8」「Q1」のような番号だけの題は、初めて見る人には意味が分からない。画面の題には出さず、AI に送る文にだけ残す（2026-12-23）
+const CODE=/^[A-Za-z]{1,4}[-_]?\d+(?:[-_.]\d+)*$/;
 const CHECK={kind:'check',title:'成果をチェックする',detail:'依頼したことと結果を並べて見て、合格か要修正かを記録します。',who:'app'};
 const DONE={kind:'done',title:'完了にする',detail:'ここまででよければ、このタスクを閉じます（元に戻せます）。',who:'app'};
 const REFRESH={kind:'refresh',title:'経過を読み直す',detail:'AI の記録をもう一度読み、回答が届いていないか確かめます。',who:'app'};
-const FIX=say('直してほしい所を伝える','直す所を書き足して送ります。','次の所を直してください。\n・');
+const FIX=write(say('直してほしい所を伝える','直す所を書き足して送ります。','次の所を直してください。\n・'));
 const VERIFY=say('確かめていない所を検証してもらう','AI が、未確認の点を洗い出して確かめます。','この作業でまだ確かめていない点を洗い出し、確かめられるものは実際に検証して、結果を報告してください。');
 const IDEA=say('次に進める案を出してもらう','AI が、次の案を優先度を付けて5つ出します。','この結果を踏まえて、次に進める案を5つ、優先度の高い順に、理由を添えて出してください。まだ着手はしないでください。');
 // 次に何をするか・どんな案があるかが分からないときの逃げ道（2026-12-23。候補に入らなかったときも、下のボタンで使える）
@@ -124,19 +128,20 @@ const NONE=/^(?:特に)?(?:なし|無し|ありません)(?:$|[。.、（(])/;
 function fromDecisions(rows){
  const name=r=>(r.id?r.id+'（'+r.title+'）':r.title);
  if(!rows.length)return [];
- const blank=r=>say((r.id?r.id+'：':'')+cut(r.title,48)+'に答える','答えを書き足して送ります。',name(r)+'：','answer');
+ const blank=r=>write(say('答えを書く：'+cut(r.title,48),'',name(r)+'：','answer'));
  if(rows.length===1){
   const r=rows[0];if(!r.options.length)return [blank(r)];
-  return r.options.slice(0,3).map(o=>say((o.best?'おすすめ：':'')+cut(o.name,60),(r.id?r.id+'：':'')+r.title,name(r)+'は「'+o.name+'」でお願いします。','answer'));
+  return r.options.slice(0,3).map(o=>say((o.best?'おすすめ：':'')+cut(o.name,60),r.title,name(r)+'は「'+o.name+'」でお願いします。','answer'));
  }
  const out=[];
  const best=rows.filter(r=>r.options[0]?.best).length;
  if(best||rows.length>2){
-  out.push(say(best?'おすすめの案で、'+rows.length+'件まとめて答える':rows.length+'件の決めることに、まとめて答える',
-   rows.map(r=>(r.id?r.id+'：':'')+(r.options[0]?.best?cut(r.options[0].name,36):best?'答えを書き足す':cut(r.title,36))).join(' ／ '),
-   rows.map(r=>name(r)+'：'+(r.options[0]?.best?r.options[0].name:r.options.length?'（候補：'+r.options.map(o=>o.name).join(' ／ ')+'）':'')).join('\n'),'answer'));
+  const all=say(best?'おすすめの案で、'+rows.length+'件まとめて答える':rows.length+'件の決めることに、まとめて答える',
+   rows.map(r=>cut(r.title,48)+(r.options[0]?.best?' → '+cut(r.options[0].name,48):best?' → 答えを書く':'')).join('\n'),
+   rows.map(r=>name(r)+'：'+(r.options[0]?.best?r.options[0].name:r.options.length?'（候補：'+r.options.map(o=>o.name).join(' ／ ')+'）':'')).join('\n'),'answer');
+  out.push(best===rows.length?all:write(all));
  }
- for(const r of rows.slice(0,2))out.push(r.options.length?say((r.id?r.id+'：':'')+cut(r.title,48)+'を自分で選ぶ','候補：'+r.options.map(o=>cut(o.name,36)).join(' ／ '),name(r)+'は、次の案でお願いします（1つだけ残してください）。\n'+r.options.map(o=>'・'+o.name).join('\n'),'answer'):blank(r));
+ for(const r of rows.slice(0,2))out.push(r.options.length?write(say('自分で選ぶ：'+cut(r.title,48),'候補：'+r.options.map(o=>cut(o.name,36)).join(' ／ '),name(r)+'は、次の案でお願いします（1つだけ残してください）。\n'+r.options.map(o=>'・'+o.name).join('\n'),'answer')):blank(r));
  return out;
 }
 function fromAsks(asks){
@@ -144,8 +149,8 @@ function fromAsks(asks){
  for(const ask of asks){
   if(QUESTION.test(ask)&&!OPEN_QUESTION.test(ask)){
    out.push(say('「はい」と答える',ask,'「'+ask+'」への返事：はい、お願いします。','answer'));
-   if(asks.length===1)out.push(say('「いいえ」と答えて、理由を伝える',ask,'「'+ask+'」への返事：いいえ。理由は次のとおりです。\n・','answer'));
-  }else out.push(say('AI の'+(QUESTION.test(ask)?'問い':'お願い')+'に答える',ask,'「'+ask+'」への返事：','answer'));
+   if(asks.length===1)out.push(write(say('「いいえ」と答えて、理由を伝える',ask,'「'+ask+'」への返事：いいえ。理由は次のとおりです。\n・','answer')));
+  }else out.push(write(say('AI の'+(QUESTION.test(ask)?'問い':'お願い')+'に答える',ask,'「'+ask+'」への返事：','answer')));
  }
  return out;
 }
@@ -158,7 +163,12 @@ const CLOSE_DETAIL='決まった1行だけが返信の欄に入ります。送�
 function fromStep(s){
  // 前に文を付けると本体が合図と見なさないので、決まった1行だけを入れる（Issue #63）
  if(closes(s))return say('継続か完了かを AI に確かめてもらう',CLOSE_DETAIL,CONTINUE_OR_COMPLETE,'ai',s.rank);
- const first=firstSentence(s.text),title=s.topic||cut(first,60),detail=title===s.text.replace(/。$/,'')?'':s.text,line='・'+(s.topic?s.topic+'：':'')+s.text;
+ // 題は「対象：操作」。対象だけ（「実通行」など）では、何をするのか分からなかった（2026-12-23）。終わりの（…）は完了の証拠なので、題から外して中身に出す
+ const proof=s.text.match(/^(.*[^（(\s])\s*[（(]([^（）()]+)[）)]。?$/),action=proof?proof[1]:s.text,topic=CODE.test(s.topic)?'':s.topic;
+ const first=(topic?topic+'：':'')+firstSentence(action),title=cut(first,60);
+ // 中身には、題に出ていない残りだけを出す（同じ文を2回読ませない）。題を切ったときは全文
+ const rest=splitLine(action).slice(1).join('').trim();
+ const detail=title!==first?s.text:[rest,proof?'済んだ目安：'+proof[2]:''].filter(Boolean).join('\n'),line='・'+(s.topic?s.topic+'：':'')+s.text;
  // あなたがする作業は、済んだか・まだかを選んでから送る（2026-12-19 オーナー決定）。選んだだけで「済ませました」と送ると、済んでいない作業が済んだと AI に伝わっていた
  if(s.who==='you')return {...say(title,detail,'次のことを済ませました。続きを進めてください。\n'+line,'you',s.rank),
   notYet:'次のことは、まだ済んでいません。やり方を教えてください。\n'+line+'\nどの画面を開き、何を押す（入力する）かを、順番に、専門用語を使わずに書いてください。あなたが代わりにできる所があれば、始める前に教えてください。',
@@ -181,19 +191,19 @@ export const WHO={ai:'AI に頼む',you:'あなたがする',answer:'AI に答�
 // tone：札の色。'you'（あなたが動く）・'ai'（AI に頼む）・'rest'（急ぐ物はない）
 function leadOf({choices,rows,answers,steps,pending,ideas,open,fix,settled,done}){
  const say=(badge,tone,lead)=>({badge,tone,lead}),ask='AI に頼む番';
- if(answers.length)return say('あなたの答え待ち','you','AI が返事を待っています'+(rows.length?'（決めること '+rows.length+'件）':'')+'。答えを選んでください（上ほど優先）。');
- if(done)return say('完了','rest','このタスクは完了しています。続きがあれば、ここから頼めます。');
- if(fix.length)return say(ask,'ai','要修正と判定済みです。修正点を伝えて、直してもらいます。');
+ if(answers.length)return say('あなたの答え待ち','you',(rows.length?rows.length+'件の':'')+'質問に答えてください。');
+ if(done)return say('完了','rest','することはありません。');
+ if(fix.length)return say(ask,'ai','直してほしい所を送ってください。');
  if(steps.length){
-  const yours=steps.filter(s=>s.who==='you').length,rest=steps.length-yours,extra=ideas.length?'　ほかに追加の案 '+ideas.length+'件（やらなくてもよい）':'';
-  return say(...(choices[0].who==='you'?['あなたの番','you']:[ask,'ai']),'残りの作業 '+steps.length+'件（'+[yours&&'あなた '+yours+'件',rest&&'AI '+rest+'件'].filter(Boolean).join('・')+'）'+extra);
+  const yours=steps.filter(s=>s.who==='you').length,rest=steps.length-yours;
+  return say(...(choices[0].who==='you'?['あなたの番','you']:[ask,'ai']),'残りの作業 '+steps.length+'件（'+[yours&&'あなた '+yours+'件',rest&&'AI '+rest+'件'].filter(Boolean).join('・')+'）');
  }
  if(pending.length)return say(ask,'ai','まだ済んでいない所が '+pending.length+'件あります。');
  // 「次にすること」の節がないことしか分からないので、「終わっている」とは言い切らない。本文に「マージしていません」などの文があれば、閉じる前に読むように添える（拾いすぎもあるので「かもしれない」）
- if(ideas.length)return say('あなたが選ぶ番','rest',(settled?'合格と判定済みです。':'')+'残りの作業は挙がっていません。案を選ぶか、「完了にする」で閉じます。'
-  +(open?'本文に、済んでいないかもしれない所が '+open+'件あります。閉じる前に「回答全文」で確かめてください。':''));
- return settled?say('閉じられます','rest','合格と判定済みで、残りの作業は挙がっていません。「完了にする」で閉じます。')
-  :say('あなたが確かめる番','you','残りの作業も次の案も書かれていません。「成果をチェックする」で結果を確かめ、よければ「完了にする」で閉じます。');
+ if(ideas.length)return say('あなたが選ぶ番','rest','残りの作業は挙がっていません。よければ「完了にする」を押してください。'
+  +(open?'済んでいないかもしれない所が '+open+'件あります（回答全文）。':''));
+ return settled?say('閉じられます','rest','「完了にする」を押してください。')
+  :say('あなたが確かめる番','you','結果を確かめて、よければ「完了にする」を押してください。');
 }
 // 回答の題（1行目の見出し）が、何をしたかを言い切る文なら返す。「結論」「結果のまとめ」のような名前だけの見出しは使わない
 export function headline(reply){
@@ -208,19 +218,19 @@ export const replyTurn=reply=>nextStep({reply}).turn;
 // more：5つに入りきらなかった「次にすること」の数
 export function nextStep({reply='',request='',waiting=false,running=false,approval=false,stopped=false,interrupted=false,limited=false,badModel=false,verdict='',note='',done=false,latest=true}={}){
  const none={choices:[],more:0,go:''};
- if(!latest)return {...none,lead:'これは前の会話です。次にすることは、いちばん新しい会話で確かめます。',go:'latest'};
+ if(!latest)return {...none,lead:'これは前の会話です。',go:'latest'};
  if(interrupted||waiting&&stopped){
   const resume='前の作業は途中で止まりました。ここまでに済んだことを確かめて、残りを続けてください。';
   const again=!interrupted&&request.trim()?say('同じ依頼をもう一度送る','止まった依頼の文を、そのまま入れます。',request.trim()):say(limited?'時間をおいて、続きを頼む':'続きを頼む',limited?'利用上限が戻ってから送ります。':'済んだ所を確かめてから、残りを進めてもらいます。',resume);
   const other=say('別の AI・モデルで続きを頼む','返信の欄で AI かモデルを選び直してから送ります。',resume);
   const rest=[say('作業を小さく分けて頼む','はじめの1つだけを進めてもらい、途中で止まりにくくします。','前の作業は途中で止まりました。残りを小さな作業に分けて一覧にし、はじめの1つだけを進めて報告してください。'),
    say('止まった理由と直し方を説明してもらう','原因と、あなたがすることを短くまとめてもらいます。','前の作業が止まった理由と、次に私がすることを、専門用語を使わずに短く説明してください。まだ作業は進めないでください。'),REFRESH];
-  return {...none,lead:interrupted?'AI の作業が途中で止まりました。次にすることを選んでください（上ほど優先）。':'回答を受け取る前に、AI の実行が止まりました。次にすることを選んでください（上ほど優先）。',
+  return {...none,badge:'あなたの番',tone:'you',lead:'AI が途中で止まりました。続け方を選んでください。',
    choices:ranked([...(badModel||limited?[other,again]:[again,other]),...low(rest.slice(0,1),'中'),...low(rest.slice(1))])};
  }
- if(waiting&&approval)return {...none,lead:'AI がコマンドの承認を待っています。上の内容を確かめて、「今回だけ許可」か「拒否」を選びます。'};
- if(waiting&&running)return {...none,lead:'AI が作業中です。終わると、ここに結果と次にすることが出ます（自動で読み直します）。'};
- if(waiting)return {...none,lead:'AI の回答がまだ届いていません。作業が終わると、ここに結果と次にすることが出ます。',go:'refresh'};
+ if(waiting&&approval)return {...none,badge:'あなたの番',tone:'you',lead:'上のコマンドを、許可するか拒否するか選んでください。'};
+ if(waiting&&running)return {...none,badge:'AI が作業中',tone:'ai',lead:'終わるまで待ってください。結果は自動で出ます。'};
+ if(waiting)return {...none,lead:'AI の回答を待っています。',go:'refresh'};
 
  const rows=decisions(reply),ids=rows.map(r=>r.id).filter(Boolean);
  // 「Q1 を決める」という項目は、決めることの表から作る候補と重なるので外す
@@ -247,6 +257,6 @@ export function nextStep({reply='',request='',waiting=false,running=false,approv
  const choices=ranked([...found,...fill],done),shown=new Set(choices.map(v=>v.text));
  const {badge,tone,lead}=leadOf({choices,rows,answers,steps,pending,ideas,open,fix,settled,done});
  const turn=answers.length?'waiting':steps.some(s=>s.who==='you')?'yours':'';
- // help：候補に入らなかったときに、下のボタンで出す「説明してもらう」
- return {lead,badge,tone,turn,choices,more:own.filter(v=>!shown.has(v.text)).length,go:'',help:done||shown.has(EXPLAIN.text)?null:EXPLAIN};
+ // help：いつも同じ場所のボタンで出す「説明してもらう」（候補に入っていても、画面では候補から外してボタンだけにする）
+ return {lead,badge,tone,turn,choices,more:own.filter(v=>!shown.has(v.text)).length,go:'',help:done?null:EXPLAIN};
 }
