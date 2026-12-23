@@ -1,0 +1,49 @@
+name: Disk upkeep
+
+# 「C ドライブの空き」は、ファイルを消す機能なので、触った PR では Windows の上で実際に動かして確かめる。
+# 消すのは検証用に作ったファイルだけ（desktop/scripts/check-disk.ps1）。鍵は使わない・外へ何も送らない。
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - desktop/src-tauri/src/disk.rs
+      - desktop/src/disk-view.js
+      - desktop/scripts/check-disk.*
+      - .github/workflows/disk-upkeep.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  disk:
+    name: Disk upkeep (Windows)
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the web view
+        shell: powershell
+        working-directory: desktop
+        run: |
+          $ErrorActionPreference='Stop'
+          rustup target add wasm32-unknown-unknown; if($LASTEXITCODE){exit 1}
+          npm ci; if($LASTEXITCODE){exit 1}
+          cargo build --locked --release --target wasm32-unknown-unknown --manifest-path wasm/Cargo.toml; if($LASTEXITCODE){exit 1}
+          $null=New-Item -ItemType Directory src/generated -Force
+          Copy-Item wasm/target/wasm32-unknown-unknown/release/kagari_view.wasm src/generated/view.wasm
+          npm run build:web; if($LASTEXITCODE){exit 1}
+      - name: Test the cleanup rules
+        shell: powershell
+        working-directory: desktop/src-tauri
+        run: 'cargo test --locked --release disk::'
+      - name: Build KAGARI
+        shell: powershell
+        working-directory: desktop/src-tauri
+        run: cargo build --locked --release
+      - name: Check the screen and the cleanup
+        shell: powershell
+        run: .\desktop\scripts\check-all.ps1 -Name disk
