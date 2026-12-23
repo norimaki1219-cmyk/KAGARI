@@ -19,6 +19,14 @@ jobs:
           $ErrorActionPreference='Stop'
           rustup target add wasm32-unknown-unknown
           if($LASTEXITCODE){throw 'wasm target'}
+          $ErrorActionPreference='Continue'
+          cargo build --release
+          if($LASTEXITCODE){throw 'core'}
+          $ErrorActionPreference='Stop'
+          $res=Get-ChildItem target -Recurse -Filter app.res | Select-Object -First 1
+          Write-Host "app.res: $($res.FullName)"
+          $null=New-Item -ItemType Directory -Force target\release\build\ai-workspace-ci\out
+          Copy-Item $res.FullName target\release\build\ai-workspace-ci\out\app.res
           .\build-ui.ps1 -OutputName KAGARI.Workspace.exe
           Push-Location desktop
           npm ci
@@ -36,6 +44,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: powershell
         run: |
+          $ErrorActionPreference='Continue'
           $bad=@()
           foreach($n in (.\desktop\scripts\check-all.ps1 -List)){
             Write-Host "::group::$n"
