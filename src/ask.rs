@@ -1591,6 +1591,17 @@ mod image_tests {
         assert!(!mentions(&task,"ボタンを青にして",SLACK_WORDS) && !mentions(&task,"ボタンを青にして",QUEUE_WORDS));
         assert!(mentions(&task,"Slack に書いて",SLACK_WORDS) && mentions(&task,"作業を分割して",QUEUE_WORDS));
     }
+    // AI ができる作業を利用者に回さない決まりが、続きの依頼と CAD の案内にも残っていること。
+    #[test]
+    fn no_unnecessary_handoff() {
+        use super::*;
+        let task=Task::default();
+        for previous in ["","前回は実行できませんでした"] {
+            let body=prompt(&task,"検証をお願いします",previous);
+            for must in ["AIができる作業を利用者に求めることは禁止","安全な代替手段を実際に試し","本人の関与が不可欠な場合に限り","有用な追加案がある場合だけ"] {assert!(body.contains(must),"{must}");}
+        }
+        assert!(!cad::Plan::Missing.hint().contains("利用者に伝えて"));
+    }
     #[test]
     fn task_list_sends_finished_titles_only_when_asked() {
         use super::*;
