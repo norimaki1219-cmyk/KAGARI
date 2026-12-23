@@ -195,6 +195,8 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
 // 写しを確かめて読みを見てから、その読みと同じときだけ送る。できたスレッドはこのタスクに結ぶ（番号・場所・題だけ）。
 // 発言の読み・写しはタスクの保存データにも AI への依頼文にも入れない。書きかけはタスクごとに覚えておく（詳細を描き直しても消えない）。
 const asks=new Map();let askPlaces=null,askError='',askLoading=null;
+// いま画面にある依頼の欄の描き直し。場所の読み込みは、始めた欄が描き直しで外れていても、いまの欄へ結果を届ける（L10）
+let askLive=null;
 const tagOf=s=>!s||s.startsWith('#')?s:'# '+s;
 const askState=(key,title)=>{let st=asks.get(key);if(!st){st={open:false,place:'',to:'',want:'',note:'',memo:'',pics:[],rest:0,force:false,title:title.trim().slice(0,100),text:'',auto:'',checked:null};asks.set(key,st)}return st};
 // 返信の欄で依頼先に Dots・Duet・Muse を選んで押したとき：その相手を宛先にして「@ai で依頼する」を開く（次に詳細を描いたときに効く）。
@@ -223,10 +225,11 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
  const fold=doc('details','map-fold ai-ask'),body=doc('div','ai-ask-body');
  fold.append(doc('summary','','@ai で依頼する'),body);fold.open=st.open;
  fold.ontoggle=()=>{st.open=fold.open;if(fold.open)paint()};
+ askLive=()=>{if(fold.isConnected&&fold.open)paint()};
  const field=(label,el)=>{const row=doc('label','feature-field',label);row.append(el);return row};
  const run=(label,action,glyph,cls='')=>{const b=btn(label,async()=>{b.disabled=true;msg('');try{await action()}catch(e){msg(String(e))}finally{b.disabled=false}},glyph,cls);return b};
  const writable=()=>(askPlaces||[]).filter(p=>!p.readOnly);
- function load(){askLoading??=invoke('ai_threads').then(v=>{askPlaces=v.places;askError=''},e=>{askError=String(e)}).finally(()=>{askLoading=null;if(fold.isConnected&&fold.open)paint()})}
+ function load(){askLoading??=invoke('ai_threads').then(v=>{askPlaces=v.places;askError=''},e=>{askError=String(e)}).finally(()=>{askLoading=null;askLive?.()})}
  // 場所と宛先を決める。宛先はその場所を読めるエージェントだけ。写しを直していなければ、最初の型を宛先に合わせて作り直す。
  async function choose(place,to){
   const p=writable().find(x=>x.code===place);
