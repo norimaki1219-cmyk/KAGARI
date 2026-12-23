@@ -410,7 +410,12 @@ function paneDivider(body,reader,layout){
    if(needed>reader.clientHeight+1&&span>0)resize(Math.max(25,Math.min(paneRatios.stack,(span-needed)*100/span)),true);
   }
   const r=list.getBoundingClientRect(),over=r.bottom+8-(top()+reader.clientHeight);
-  if(over>0)reader.scrollTop+=Math.max(0,Math.min(over,r.top-top()-8));
+  if(over<=0)return;
+  let move=Math.max(0,Math.min(over,r.top-top()-8));
+  // 3. 候補の先頭まで送っても全部は入らないとき：開いている中身のボタンが見えるなら、見出しの行（だれの番かの札）を残す（2026-12-23）
+  const head=list.previousElementSibling,card=list.querySelector('.choice-card');
+  if(over>move&&head&&card){const keep=Math.max(0,head.getBoundingClientRect().top-top()-8);if(card.getBoundingClientRect().bottom+4-keep<=top()+reader.clientHeight)move=Math.min(move,keep)}
+  reader.scrollTop+=move;
  };
  return bar;
 }

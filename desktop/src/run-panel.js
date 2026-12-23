@@ -1,6 +1,6 @@
 import {markdown} from './markdown.js';
 import {tell} from './alert-text.js';
-import {nextStep,sentences,WHO} from './next-step.js';
+import {nextStep,sentences,headline,WHO} from './next-step.js';
 import {KINDS,DETAIL,elapsed,clock,latestLine,quietFor} from './run-glance.js';
 
 // 「次にすること」の候補に添える、だれがするか
@@ -110,7 +110,8 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    report.append(doc('small','muted',when+' · '+(turn.agent||task.agent)));
    const heading=interrupted?'中断の理由':received?'AIが報告した結果':live?KINDS.running.join(' '):asking?KINDS.approval.join(' '):stopped?KINDS.stopped.join(' '):'AI の回答待ち';
    report.append(doc('h3','',heading));
-   const arrived=stale?sentences(data.output)[0]||'回答が届きました。':turn.reply||turn.failed?summary[1]:g?DETAIL[g.kind]+'。':summary[1];
+   // 回答の題が「〜しました」のように結果を言い切っていれば、それを出す（前は本文の初めの1文だけで、途中の説明が出ることがあった。2026-12-23）
+   const arrived=received&&headline(reply)?headline(reply):stale?sentences(data.output)[0]||'回答が届きました。':turn.reply||turn.failed?summary[1]:g?DETAIL[g.kind]+'。':summary[1];
    const conclusion=received||interrupted?arrived:live?liveLine(g):asking?DETAIL.approval+'。開始 '+clock(g.started)+'（'+elapsed(g.started,Date.now())+'）':stopped?DETAIL.stopped+'。最後の記録 '+clock(g.last):'この実行の回答はまだ届いていません。';
    const line=doc('p','brief-conclusion',conclusion);report.append(line);
    if(live){shown.quiet=doc('p','brief-hint run-quiet');paintQuiet(shown.quiet,g);shown.now=doc('p','run-latest');paintLatest(shown.now,data);report.append(shown.quiet,shown.now)}
@@ -124,7 +125,10 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    // 次にすること：案内の1行・優先度の高い順の候補（5つまで）・候補にない操作のボタン
    const step=nextStep({reply,request:turn.request||'',waiting:!received&&!interrupted,running:live,approval:asking,stopped,interrupted,limited,badModel,verdict:data.review?.verdict||'',note:data.review?.note||'',done,latest});
    const next=doc('section','next-step');
-   next.append(doc('h3','','次にすること'),doc('p','next-lead',step.lead));
+   // だれの番かは、見出しの横の色の付いた札で見せる（2026-12-23）
+   const head=doc('div','next-head');head.append(doc('h3','','次にすること'));
+   if(step.badge){const badge=doc('span','next-badge',step.badge);badge.dataset.tone=step.tone;head.append(badge)}
+   head.append(doc('p','next-lead',step.lead));next.append(head);
    const screen={check:()=>onTab('quality'),done:onDone,refresh:load};
    const choices=step.choices.filter(c=>c.kind==='reply'?onChoose:screen[c.kind]);
    let body=null;
@@ -168,11 +172,13 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
       mark(c);paintCard(c,true);
      },null,'next-choice',true);
      pick.setAttribute('aria-controls','next-card');
-     // 担当の札の前に、出どころ（残りの作業・追加の案）を添える
-     const who=(c.group?c.group+'・':'')+CHOICE[c.who];
-     pick.title=c.title+(c.detail?'\n'+c.detail:'');pick.setAttribute('aria-description','優先度 '+c.rank+'。'+who+'。'+(c.detail||''));
+     const who=CHOICE[c.who];
+     pick.title=c.title+(c.detail?'\n'+c.detail:'');pick.setAttribute('aria-description','優先度 '+c.rank+'。'+(c.group?c.group+'。':'')+who+'。'+(c.detail||''));
      // 1行に並べる：題・説明（欄の幅で切る）・担当。全文はツールチップで読む
-     const face=doc('span','choice-body');face.append(doc('strong','',c.title));
+     const face=doc('span','choice-body');
+     // 出どころの札（残りの作業・追加の案）は、題の左に色を分けて出す（右端の小さな字では気づけなかった）
+     if(c.group){const tag=doc('span','choice-group',c.group);tag.dataset.group=c.group==='残りの作業'?'step':'extra';face.append(tag)}
+     face.append(doc('strong','',c.title));
      if(c.detail)face.append(doc('span','choice-detail',c.detail));
      face.append(doc('small','',who));
      const rank=doc('span','choice-rank',c.rank);rank.dataset.rank=c.rank;
