@@ -24,6 +24,8 @@ async function eventually(test,what){for(let i=0;i<450;i++){if(await test())retu
 await cdp('Page.bringToFront');
 // 1. 起動の前に届いていた物
 await eventually(()=>find('#1 先に届いた作業').length===1&&!left().length,'起動の前に届いた分割登録が入らない');
+// 印のない作業は「実行」の一覧に出る（開いた直後は「計画」）
+await k.until("!!document.querySelector('.cycle')",'フェーズの切り替え');await ev("[...document.querySelectorAll('.cycle button')].find(b=>b.getAttribute('aria-label')==='実行').click()");
 await eventually(()=>shown('#2 先に届いた作業'),'起動の前に届いた分が一覧に出ない');
 const first=find('#1 先に届いた作業')[0];
 assert.deepEqual([first[3],first[4],first[16],first[21]],['1','0','手順1',PARENT],'担当・未着手・手順・親');
