@@ -312,6 +312,14 @@ body.pane-sizing{cursor:col-resize;user-select:none}
 .approval-summary{margin:0 0 8px;padding:8px 10px;max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#fff;border:1px solid #e3d3ad;border-radius:4px;font-size:12.5px}
 .approval-status{margin:6px 0 0;font-size:13px;color:#4a5568}.approval-status:empty{display:none}
 .queue-task.queue-approval .reason{color:#6b4500;font-weight:600}
+/* SHIRANUI の検知の見せ方（guard-focus.js）・プロジェクトを変更する窓（project-change.js） */
+.guard-tabs{display:flex;flex-wrap:wrap;gap:8px}.feature-body .guard-tab{display:flex;align-items:baseline;gap:6px;padding:8px 16px;font-size:15px}.guard-tab strong{font-size:22px;line-height:1}.guard-tab small{color:var(--muted)}.guard-tab[aria-pressed=true]{background:#dce9fa;border-color:#28558f;box-shadow:inset 0 -3px 0 #28558f}
+.guard-span{display:block;padding:5px 10px;border-left:4px solid #a56910;background:#fdf6e9;color:#5d3a05}
+.feed-list .guard-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;align-items:center;padding:8px 10px;border-left:5px solid #9aacbf}.guard-row .guard-name,.guard-row small{grid-column:2;overflow-wrap:anywhere}.guard-row small{color:var(--muted)}
+.guard-level{padding:1px 8px;border-radius:9px;font-size:12px;color:#fff;background:#5d6b7c}
+.feed-list .guard-row[data-level=medium]{border-left-color:#a56910}.guard-row[data-level=medium] .guard-level{background:#8a5608}
+.feed-list .guard-row:is([data-level=high],[data-level=critical]){border-left-color:#ad2a1f;background:#fdf1ef}.guard-row:is([data-level=high],[data-level=critical]) .guard-level{background:#a3271f}
+.guard-member{padding:5px 0;border-top:1px solid var(--line)}.guard-member .prose{display:block;white-space:pre-wrap;font-size:13px}.guard-advice{padding:8px 10px;border-radius:6px;background:#eef4fb;font-size:14px}
 /* C ドライブの空き（disk-view.js） */
 .home-disk{max-width:1200px;margin:0 auto 18px}.home-disk>.bar{justify-content:flex-start;gap:14px;padding-bottom:6px;flex-wrap:wrap}.home-disk h3{margin:0}.home-disk .disk-free{font-size:20px}.home-disk .disk-note{color:var(--muted);font-size:13px}.home-disk .feature-status{margin:6px 0 0}.home-disk .feature-status:empty{display:none}
 .disk-bar{height:8px;border-radius:4px;background:#e3e8ef;overflow:hidden}.disk-bar span{display:block;height:100%;background:var(--accent)}
