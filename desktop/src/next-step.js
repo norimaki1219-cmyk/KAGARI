@@ -165,42 +165,40 @@ function fromStep(s){
   result:'次のことについて、結果・答えを知らせます。\n'+line+'\n結果・答え：'};
  return say(title,detail,'次の作業を進めてください。\n'+line,'ai',s.rank);
 }
-// 優先度の札を付けて、高い順に5つまで。いちばん上だけが「最優先」。optional：完了したタスク（急ぐものはない）
+// 優先度の札を付けて、高い順に5つまで。残りの作業と問いへの答えは、追加の案・決まった候補より必ず上に置く（2026-12-23）。いちばん上だけが「最優先」。optional：完了したタスク（急ぐものはない）
 function ranked(list,optional){
- const seen=new Set(),order=v=>RANK.indexOf(v.rank);
+ const seen=new Set(),order=v=>(v.who==='answer'||v.group===STEP&&!v.bundle?0:RANK.length)+RANK.indexOf(v.rank);
  const kept=list.filter(v=>!seen.has(v.title+'\n'+v.detail)&&seen.add(v.title+'\n'+v.detail));
  const top=kept.map((v,i)=>({...v,rank:v.rank||(i<3?'高':'中')})).sort((a,b)=>order(a)-order(b)).slice(0,MAX);
  return top.map((v,i)=>({...v,rank:optional?'任意':i===0?'最優先':v.rank==='最優先'?'高':v.rank}));
 }
 const low=(list,rank='低')=>list.map(v=>({...v,rank}));
 
-// 案内の1行（2026-12-23 オーナー指摘「次になにをするのか、どのような案があるのかが、分からない場合が頻発する」）：
-// 前は「作業の報告が届いています。次にすることを選んでください」のような決まり文句だけで、残りの作業があるのか、案は任意なのか、誰の番かが読めなかった。
-// 今は、①今の状態（残りの作業の件数と担当・案の件数）と、②いちばん上の候補（次の一手）を名指しで書く
-const plural=(n,word)=>n?word+' '+n+'件':'';
+// 案内（2026-12-23 オーナー指摘「次になにをするのか…分からない」→「何がかいぜんされたか分かりません」）：
+// 長い1文では、前との違いも、だれの番かも目に入らなかった。だれの番かは札（badge）にして、案内は件数などの短い文だけにする。次の一手は、すぐ下のいちばん上の候補で見せる。
 // 担当の札（画面の run-panel.js も使う）
 export const WHO={ai:'AI に頼む',you:'あなたがする',answer:'AI に答える',app:'KAGARI の操作'};
-function nextOf(c){
- if(!c)return '';
- const t='「'+cut(c.title,40)+'」';
- return c.who==='you'?'次はあなたの番です：'+t+'。':c.who==='ai'?'まずは'+t+'を AI に頼むのがおすすめです。':'まずは'+t+'がおすすめです。';
-}
+// tone：札の色。'you'（あなたが動く）・'ai'（AI に頼む）・'rest'（急ぐ物はない）
 function leadOf({choices,rows,answers,steps,pending,ideas,open,fix,settled,done}){
- const top=choices[0],rest=choices.length>1?'ほかの候補も下から選べます（上ほど優先）。':'';
- if(answers.length)return 'AI が返事を待っています'+(rows.length?'（決めること '+rows.length+'件）':'')+'。答えを選んでください（上ほど優先）。';
- if(done)return 'このタスクは完了しています。続きがあれば、ここから頼めます。';
- if(fix.length)return '要修正と判定済みです。'+nextOf(top)+rest;
+ const say=(badge,tone,lead)=>({badge,tone,lead}),ask='AI に頼む番';
+ if(answers.length)return say('あなたの答え待ち','you','AI が返事を待っています'+(rows.length?'（決めること '+rows.length+'件）':'')+'。答えを選んでください（上ほど優先）。');
+ if(done)return say('完了','rest','このタスクは完了しています。続きがあれば、ここから頼めます。');
+ if(fix.length)return say(ask,'ai','要修正と判定済みです。修正点を伝えて、直してもらいます。');
  if(steps.length){
-  const yours=steps.filter(s=>s.who==='you').length,parts=[plural(yours,'あなたがする'),plural(steps.length-yours,'AI に頼む')].filter(Boolean).join('・');
-  return 'まだ残っている作業が '+steps.length+'件あります（'+parts+'）。'+nextOf(top)+rest;
+  const yours=steps.filter(s=>s.who==='you').length,rest=steps.length-yours,extra=ideas.length?'　ほかに追加の案 '+ideas.length+'件（やらなくてもよい）':'';
+  return say(...(choices[0].who==='you'?['あなたの番','you']:[ask,'ai']),'残りの作業 '+steps.length+'件（'+[yours&&'あなた '+yours+'件',rest&&'AI '+rest+'件'].filter(Boolean).join('・')+'）'+extra);
  }
- if(pending.length)return 'まだ済んでいない所が '+pending.length+'件あります。'+nextOf(top)+rest;
+ if(pending.length)return say(ask,'ai','まだ済んでいない所が '+pending.length+'件あります。');
  // 「次にすること」の節がないことしか分からないので、「終わっている」とは言い切らない。本文に「マージしていません」などの文があれば、閉じる前に読むように添える（拾いすぎもあるので「かもしれない」）
- const head=(settled?'合格と判定済みで、':'')+'回答に、残りの作業は挙がっていません。'+(open?'ただし、済んでいないかもしれない所が本文に '+open+'件あります（閉じる前に「回答全文」で確かめてください）。':'');
- // 案は急がない物。いちばん上の案を名指しし、選ばずに閉じてもよいことも書く
- if(ideas.length)return head+'続けるなら追加の案が '+ideas.length+'件あり、いちばん上は「'+cut(top.title,40)+'」（'+WHO[top.who]+'）です。ここまででよければ「完了にする」で閉じられます。';
- return settled?head+'ここまででよければ「完了にする」で閉じます。'
-  :'回答に、残りの作業・次の案の書き込みはありませんでした。まずは「成果をチェックする」で結果を確かめ、よければ「完了にする」で閉じます。';
+ if(ideas.length)return say('あなたが選ぶ番','rest',(settled?'合格と判定済みです。':'')+'残りの作業は挙がっていません。案を選ぶか、「完了にする」で閉じます。'
+  +(open?'本文に、済んでいないかもしれない所が '+open+'件あります。閉じる前に「回答全文」で確かめてください。':''));
+ return settled?say('閉じられます','rest','合格と判定済みで、残りの作業は挙がっていません。「完了にする」で閉じます。')
+  :say('あなたが確かめる番','you','残りの作業も次の案も書かれていません。「成果をチェックする」で結果を確かめ、よければ「完了にする」で閉じます。');
+}
+// 回答の題（1行目の見出し）が、何をしたかを言い切る文なら返す。「結論」「結果のまとめ」のような名前だけの見出しは使わない
+export function headline(reply){
+ const m=String(reply||'').replace(/^\uFEFF/,'').trimStart().split(/\r?\n/)[0].match(/^#{1,2}\s+(.+?)\s*#*$/),v=m?plainText(m[1]):'';
+ return /(?:ました|ません|です|ます|でした)(?:[（(][^）)]*[）)])?[。！]?$/.test(v)?v:'';
 }
 // 回答のあと、次に動くのは誰か。一覧の札に使う。詳細の案内と食い違わないよう、同じ見分けを通す
 // 'waiting'：決めることの表・問いがあり、あなたの返事を待っている。'yours'：「次にすること」に、あなたが担当の項目がある。''：報告だけ（続きを頼むか、完了にするか）
@@ -237,7 +235,7 @@ export function nextStep({reply='',request='',waiting=false,running=false,approv
  const fix=verdict==='要修正'?[say('修正点を伝えて、直してもらう',note.trim()?cut(note.trim(),80):'直す所を書き足して送ります。','次の所を直してください。\n・'+note.trim())].map(as(STEP)):[];
  // 決まった1行は、ほかの作業とまとめると前に文が付いて合図にならないので、まとめに入れない
  const helpers=steps.filter(s=>s.who==='ai'&&!closes(s));
- const bundle=helpers.length>1?[say('AI の作業'+helpers.length+'件をまとめて頼む','上から順に、できる所まで進めてもらいます。','次の作業を、上から順にできる所まで進めてください。\n'+helpers.map(s=>'・'+(s.topic?s.topic+'：':'')+s.text).join('\n'),'ai','中')].map(as(STEP)):[];
+ const bundle=helpers.length>1?[say('AI の作業'+helpers.length+'件をまとめて頼む','上から順に、できる所まで進めてもらいます。','次の作業を、上から順にできる所まで進めてください。\n'+helpers.map(s=>'・'+(s.topic?s.topic+'：':'')+s.text).join('\n'),'ai','中')].map(v=>({...v,group:STEP,bundle:true})):[];
  const more=pending.map(v=>say('残りの作業を進めてもらう',v,'次の点がまだ済んでいません。続きを進めてください。\n・'+v)).map(as(STEP));
  const found=[...fix,...answers,...own,...ideas.map(fromStep).map(v=>({...v,rank:v.rank||'中',group:EXTRA})),...more];
  const settled=verdict==='合格',closing=done?[]:[DONE];
@@ -247,8 +245,8 @@ export function nextStep({reply='',request='',waiting=false,running=false,approv
   :settled||done?[...closing,...low([IDEA,VERIFY],'中'),...low([FIX,EXPLAIN])]
   :[CHECK,...low(closing,'高'),...low([IDEA,FIX],'中'),...low([VERIFY])];
  const choices=ranked([...found,...fill],done),shown=new Set(choices.map(v=>v.text));
- const lead=leadOf({choices,rows,answers,steps,pending,ideas,open,fix,settled,done});
+ const {badge,tone,lead}=leadOf({choices,rows,answers,steps,pending,ideas,open,fix,settled,done});
  const turn=answers.length?'waiting':steps.some(s=>s.who==='you')?'yours':'';
  // help：候補に入らなかったときに、下のボタンで出す「説明してもらう」
- return {lead,turn,choices,more:own.filter(v=>!shown.has(v.text)).length,go:'',help:done||shown.has(EXPLAIN.text)?null:EXPLAIN};
+ return {lead,badge,tone,turn,choices,more:own.filter(v=>!shown.has(v.text)).length,go:'',help:done||shown.has(EXPLAIN.text)?null:EXPLAIN};
 }

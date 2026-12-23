@@ -1,7 +1,7 @@
 // 「次にすること」の候補づくりの検証（画面は使わない。回答は架空の物）。
 const assert=require('node:assert/strict'),path=require('node:path'),{pathToFileURL}=require('node:url');
 (async()=>{
-const {nextStep,decisions,replyTurn}=await import(pathToFileURL(path.join(__dirname,'../src/next-step.js')).href);
+const {nextStep,decisions,replyTurn,headline}=await import(pathToFileURL(path.join(__dirname,'../src/next-step.js')).href);
 const titles=s=>s.choices.map(c=>c.title),ranks=s=>s.choices.map(c=>c.rank);
 
 // 1. 「次にすること」の節があれば、その項目を候補にする。わざとしなかった説明（流用していません・追加していません）は拾わない
@@ -20,8 +20,8 @@ const report=`| 工程 | 結果 |
 補足の文です。
 `;
 let s=nextStep({reply:report});
-// 案内（2026-12-23）：残りの件数と担当、次の一手（いちばん上の候補）を名指しで書く
-assert.equal(s.lead,'まだ残っている作業が 3件あります（あなたがする 1件・AI に頼む 2件）。次はあなたの番です：「架空ツールの利用権を有効にし、認識を確認する」。ほかの候補も下から選べます（上ほど優先）。');
+// 案内（2026-12-23）：だれの番かは札で見せ、案内は残りの件数だけを短く書く（次の一手は、すぐ下のいちばん上の候補）
+assert.deepEqual([s.badge,s.tone,s.lead],['あなたの番','you','残りの作業 3件（あなた 1件・AI 2件）']);
 // 出どころの札：「次にすること」とまとめは残りの作業。決まった候補には付けない
 assert.deepEqual(s.choices.map(c=>c.group||''),['残りの作業','残りの作業','残りの作業','残りの作業','']);
 assert.deepEqual(titles(s),['架空ツールの利用権を有効にし、認識を確認する','実通行','4つの班の往復を測る','AI の作業2件をまとめて頼む','成果をチェックする']);
@@ -67,20 +67,29 @@ s=nextStep({reply:'終わりました。\n\n## 次の候補\n1. 【中】AI｜�
 assert.deepEqual(titles(s),['成果を見る','試験を足す','横展開','成果をチェックする','記録']);
 assert.deepEqual(ranks(s),['最優先','高','中','中','低']);
 // 「次の候補」だけの回答（残りの作業はない）：案は急がない物だと分かる案内と札にする（2026-12-23。スクリーンショットの形）
-assert.equal(s.lead,'回答に、残りの作業は挙がっていません。続けるなら追加の案が 4件あり、いちばん上は「成果を見る」（あなたがする）です。ここまででよければ「完了にする」で閉じられます。');
+assert.deepEqual([s.badge,s.tone,s.lead],['あなたが選ぶ番','rest','残りの作業は挙がっていません。案を選ぶか、「完了にする」で閉じます。']);
 assert.deepEqual(s.choices.map(c=>c.group||''),['追加の案','追加の案','追加の案','','追加の案']);
 assert.equal(s.turn,'');
 // 合格のあとは、合格と書く
-assert.match(nextStep({reply:'終わりました。\n\n## 次の候補\n1. 【高】AI｜横展開 — 広げる。\n',verdict:'合格'}).lead,/^合格と判定済みで、回答に、残りの作業は挙がっていません。続けるなら追加の案が 1件あり、いちばん上は「横展開」（AI に頼む）です。/);
+assert.match(nextStep({reply:'終わりました。\n\n## 次の候補\n1. 【高】AI｜横展開 — 広げる。\n',verdict:'合格'}).lead,/^合格と判定済みです。残りの作業は挙がっていません。/);
 // 本文に、まだ済んでいないと読める文があれば件数を添える（「次の候補」の節の中の文・コードの囲みは数えない）
-assert.match(nextStep({reply:'直しました。どちらもマージしていません。\n\n## 次の候補\n1. 【高】AI｜横展開 — まだ確認していない画面が残っています。\n'}).lead,/^回答に、残りの作業は挙がっていません。ただし、済んでいないかもしれない所が本文に 1件あります（閉じる前に「回答全文」で確かめてください）。続けるなら/);
+assert.match(nextStep({reply:'直しました。どちらもマージしていません。\n\n## 次の候補\n1. 【高】AI｜横展開 — まだ確認していない画面が残っています。\n'}).lead,/本文に、済んでいないかもしれない所が 1件あります。閉じる前に「回答全文」で確かめてください。$/);
 // 決めることの表は件数を添える。問いだけのときは今までの文
 assert.equal(nextStep({reply:'| ID | 決めること | 選択肢 |\n|---|---|---|\n| Q1 | 色 | 青<br>赤 |\n| Q2 | 形 | 丸 |'}).lead,'AI が返事を待っています（決めること 2件）。答えを選んでください（上ほど優先）。');
 assert.equal(nextStep({reply:'このまま進めてよいですか？'}).lead,'AI が返事を待っています。答えを選んでください（上ほど優先）。');
 // 「利用者：なし」は作業ではない：候補にも件数にも入れない
 s=nextStep({reply:'## 次にすること\n- AI｜検証 — 残りを回す。\n- 利用者：なし\n- 利用者｜なし — AI が続けます。\n'});
 assert(!titles(s).some(t=>/^なし/.test(t)),titles(s).join(' / '));
-assert.match(s.lead,/^まだ残っている作業が 1件あります（AI に頼む 1件）。まずは「検証」を AI に頼むのがおすすめです。/);
+assert.deepEqual([s.badge,s.tone,s.lead],['AI に頼む番','ai','残りの作業 1件（AI 1件）']);
+// 残りの作業は、優先度が低くても追加の案より上（2026-12-23）。まとめて頼む・決まった候補は上げない
+s=nextStep({reply:'## 次にすること\n- 【低】AI｜片付け — 一時の物を消す。\n- 【中】AI｜検証 — 残りを回す。\n\n## 次の候補\n1. 【最優先】AI｜横展開 — 広げる。\n2. 【高】利用者｜見直し — 一覧を見る。\n'});
+assert.deepEqual(titles(s),['検証','片付け','横展開','見直し','AI の作業2件をまとめて頼む']);
+assert.deepEqual(ranks(s),['最優先','低','高','高','中']);
+assert.equal(s.lead,'残りの作業 2件（AI 2件）　ほかに追加の案 2件（やらなくてもよい）');
+// 回答の題：結果を言い切る1行目の見出しだけを使う
+assert.equal(headline('# 架空の直しを入れました\n\n本文'),'架空の直しを入れました');
+assert.equal(headline('## **架空の依頼** はまだ済んでいません（確認中）\n本文'),'架空の依頼 はまだ済んでいません（確認中）');
+for(const v of ['# 結論\n本文です。','## 架空の作業：結果\n','### 直しました\n','直しました。\n# 直しました','',null])assert.equal(headline(v),'',String(v));
 
 // 4. 決めることの表：1件なら選択肢がそのまま候補になり、おすすめが先頭。複数ならまとめて答えられる
 const table=rows=>'| ID | 決めること | 課題 | 選択肢 |\n|---|---|---|---|\n'+rows.join('\n');
@@ -116,7 +125,7 @@ assert.equal(nextStep({waiting:true,stopped:true,request:'架空の依頼'}).cho
 // 残りの作業も案もない報告：確かめて閉じるのが次の一手なので、「完了にする」を2番目に上げ、案内にもそう書く（2026-12-23）
 s=nextStep({reply:'終わりました。'});
 assert.deepEqual(titles(s).slice(0,2),['成果をチェックする','完了にする']);assert.equal(s.choices[1].rank,'高');
-assert.equal(s.lead,'回答に、残りの作業・次の案の書き込みはありませんでした。まずは「成果をチェックする」で結果を確かめ、よければ「完了にする」で閉じます。');
+assert.deepEqual([s.badge,s.lead],['あなたが確かめる番','残りの作業も次の案も書かれていません。「成果をチェックする」で結果を確かめ、よければ「完了にする」で閉じます。']);
 // 分からないときの逃げ道：候補に「説明してもらう」が入らなかったら help で返す（画面は下のボタンに出す）。完了したタスク・止まった回には出さない
 assert.equal(s.help?.title,'今の状態と次の案を説明してもらう');
 assert(s.help.text.includes('私が次にすることを1つと、ほかに選べる案を優先度の高い順に'));

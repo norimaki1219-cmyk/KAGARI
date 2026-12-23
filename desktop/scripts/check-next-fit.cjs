@@ -53,6 +53,9 @@ await size(1280,800);await open(C);await choices('1280×800');
 await shot('next-1280x800');
 const big=await allShown('1280×800');
 const rows=await ev("[...document.querySelectorAll('.next-choice')].map(b=>Math.round(b.getBoundingClientRect().height))");
+// だれの番かの札と、出どころの札（2026-12-23）：文字だけでなく色の付いた札で出す。追加の案は灰、残りの作業は橙
+assert.deepEqual(await ev("(()=>{const b=document.querySelector('.next-badge');return [b.textContent,b.dataset.tone]})()"),['あなたが選ぶ番','rest']);
+assert.deepEqual(await ev("[...document.querySelectorAll('.next-choice')].map(b=>b.querySelector('.choice-group')?.textContent||'')"),['追加の案','追加の案','追加の案','追加の案','']);
 assert(rows.slice(1).every(h=>h<=36),'候補の行が高すぎる '+JSON.stringify(rows));
 assert(await ev("[...document.querySelectorAll('.next-choice')].every(b=>b.title.includes('\\n'))"),'候補の説明の全文はツールチップで読める');
 assert.deepEqual(await cardAt(),[0,1,1,'再起動して、上下に分けた表示で候補が5つとも見えるかを見ます。いちばん確かな確認です。','済んだ（AI に知らせる）'],'1280×800：中身はいちばん上の行の下');
@@ -107,6 +110,8 @@ assert.equal(await now(),fitted+5,'人が動かしたあとは候補に合わせ
 await size(1280,800);await click('左右分割');await wait(300);await open(E);await open(C);await choices('左右分割');
 await shot('next-side');
 const side=await measure(),sideHidden=await hidden();
+// 5行が入りきらないときは、だれの番かの札を見える所に残す（2026-12-23）
+assert(await ev("(()=>{const b=document.querySelector('.next-badge').getBoundingClientRect(),r=document.querySelector('#task-inspector').getBoundingClientRect();return b.top>=r.top&&b.bottom<=r.bottom})()"),'左右分割：だれの番かの札が見える');
 assert(!sideHidden.includes(1)&&!sideHidden.includes('送る'),'左右分割：いちばん上の行と送るボタンは見える '+JSON.stringify({hidden:sideHidden,...side}));
 const cut=await ev("[...document.querySelectorAll('.next-choices strong')].filter(s=>s.scrollWidth>s.clientWidth+1||s.getBoundingClientRect().width<40).map(s=>s.textContent)");
 assert.deepEqual(cut,[],'狭い欄でも題は切らずに見せる');
