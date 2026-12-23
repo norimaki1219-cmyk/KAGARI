@@ -83,7 +83,7 @@ impl Plan {
     pub(super) fn hint(&self) -> String {
         match self {
             Plan::Off => String::new(),
-            Plan::Missing => "\nこの依頼は CAD の作業を含むかもしれませんが、KAGARI 同梱の 3D CAD「KATACHI」（katachi-cli.exe）が見つからないか、成果物フォルダーを作れませんでした。CAD の作業が必要なら、KAGARI のフォルダーで build-katachi.ps1 を実行して組み立てるよう利用者に伝えてください。".into(),
+            Plan::Missing => "\nこの依頼は CAD の作業を含むかもしれませんが、KAGARI 同梱の 3D CAD「KATACHI」（katachi-cli.exe）が見つからないか、成果物フォルダーを作れませんでした。CAD の作業が必要なら、まず実行ファイルの場所と出力先を自分で確認し、権限内で必要かつ安全なら KAGARI の build-katachi.ps1 によるビルドを自分で試してください。".into(),
             Plan::On(a) => format!(
                 "\nこの依頼では KAGARI 同梱の 3D CAD「KATACHI」の MCP サーバー（{SERVER}）を使えます。CAD の作業がなければ使わないでください。\
 部品を作る・直すときは find_commands でコマンドと引数を調べ（detail: true で詳しい引数）、call_command か batch で実行し、measure で寸法・体積を確かめてください。\
