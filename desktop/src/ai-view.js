@@ -147,7 +147,7 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
      result.append(activity('この読みで送る',async()=>{
       const sent=await invoke('ai_post',{thread:t.id,text,reading:d.reading});
       drafts.delete(t.id);await loadShelf();
-      status.textContent='送りました（#'+sent.n+'）'+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.proposal?'　登録の提案に出ました':'');
+      status.textContent='送りました（#'+sent.n+'）'+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.proposal?'　登録の提案に出ました':'')+(sent.repeated?'　前の送信で届いていました':'');
      },'send','primary'));
     },'check'),result);
    return box;
@@ -304,7 +304,7 @@ export function askFold({task,title,doc,btn,selector,invoke,msg,onSent}){
     const sent=await invoke('ai_ask',{task:task.key,place:st.place,title:st.title,text,reading:d.reading,pictures});
     Object.assign(st,{open:false,text:'',auto:'',checked:null,note:'',memo:'',pics:[],rest:0,force:false,title:title.trim().slice(0,100)});
     await onSent(sent,memo,pics); // 添えた文・付けた画像があれば、返信の欄から消してから描き直す
-    msg('送りました（新しいスレッド '+(sent.thread?.thread||'？')+' の #'+sent.n+'）'+(sent.images?'　画像 '+sent.images+'枚を付けました':'')+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.linkError?'　'+sent.linkError:''));
+    msg('送りました（新しいスレッド '+(sent.thread?.thread||'？')+' の #'+sent.n+'）'+(sent.images?'　画像 '+sent.images+'枚を付けました':'')+(sent.task?'　依頼 '+sent.task+' ができました':'')+(sent.linkError?'　'+sent.linkError:'')+(sent.repeated?'　前の送信で届いていました':''));
    },'send','primary'));
  }
  if(fold.open)paint();
