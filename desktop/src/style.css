@@ -347,3 +347,5 @@ body.pane-sizing{cursor:col-resize;user-select:none}
 .composer [hidden],.composer .recommend.same{display:none}
 .composer .send-row :is(button,select){min-height:34px}.composer .send-row button{font-size:14px;padding:5px 12px}
 .ai-pair .ai-copy-fold{margin-top:4px}
+/* 一覧の終わりの「完了 n件も表示」 */
+.done-note{margin:8px 0 12px;min-height:28px;padding:2px 10px;font-size:12px;color:#526173}
