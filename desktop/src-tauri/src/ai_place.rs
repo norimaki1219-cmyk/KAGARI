@@ -1,6 +1,8 @@
 //! progress の @ai（オーナーとエージェントが発言・依頼・語の提案を書く場所）への入口。
 //! ここではブラウザで開くだけで、鍵は扱わない。開ける先は BASE の下に限る。
 use super::*;
+#[path = "ai_send.rs"]
+mod ai_send;
 const BASE: &str = "https://progress.eda-edamap.workers.dev/#ai";
 fn word(s: &str) -> bool {
     !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -679,7 +681,11 @@ pub async fn ai_post(window: tauri::WebviewWindow, thread: String, text: String,
         if !now.ok || reading.is_empty() || now.reading != reading {
             return Err("検査の結果が、確かめたときと違います。もう一度「読みを確かめる」を押してください".to_string());
         }
-        digest_posted(&send("messages", body)?)
+        let print = ai_send::print_of(&[b"post", thread.as_bytes(), copy_of(&text)?.as_bytes()]);
+        let (raw, again) = ai_send::deliver(&print, &[], &body).map_err(Fail::text)?;
+        let mut done = digest_posted(&raw)?;
+        done["repeated"] = again.into();
+        Ok(done)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -713,8 +719,14 @@ pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, t
             return Err("新しいスレッドには前の発言がないので、^n（前の発言を指す書き方）は使えません".to_string());
         }
         // 1枚ずつ上げる。途中で止まったら、そこまでに上げた分を消して、発言は送らない。
-        let mut ids = Vec::new();
-        for (i, (kind, bytes)) in pictures.iter().enumerate() {
+        // 前に「送れたか分からない」で終わった同じ依頼の送り直しなら、そのとき上げた画像をそのまま使う。
+        let (place_title, copy) = (thread_title(&title)?, copy_of(&text)?);
+        let mut parts: Vec<&[u8]> = vec![b"ask", task.as_bytes(), place.as_bytes(), place_title.as_bytes(), copy.as_bytes()];
+        parts.extend(pictures.iter().map(|(_, bytes)| bytes.as_slice()));
+        let print = ai_send::print_of(&parts);
+        let before = ai_send::images_of(&print);
+        let mut ids = before.clone().unwrap_or_default();
+        for (i, (kind, bytes)) in pictures.iter().enumerate().filter(|_| before.is_none()) {
             match upload(kind, bytes) {
                 Ok(id) => ids.push(id),
                 Err(e) => {
@@ -723,8 +735,8 @@ pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, t
                 }
             }
         }
-        let raw = match send_raw("messages", new_thread_body(&place, &title, &text, &ids)?) {
-            Ok(raw) => raw,
+        let (raw, again) = match ai_send::deliver(&print, &ids, &new_thread_body(&place, &title, &text, &ids)?) {
+            Ok(sent) => sent,
             // 断られた＝発言は保存されていないので、上げた画像を消す。送れたか分からないときは消さない（付いているかもしれない）。
             Err(Fail::Refused(e)) => {
                 discard(&ids);
@@ -734,6 +746,7 @@ pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, t
         };
         let mut done = digest_posted(&raw)?;
         done["images"] = ids.len().into();
+        done["repeated"] = again.into();
         let tied = posted_thread(&raw).and_then(|link| {
             let all = linked(read_links()?, &task, link.clone())?;
             write_links(&all)?;
