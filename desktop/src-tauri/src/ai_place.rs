@@ -91,6 +91,11 @@ pub struct AiTask {
 fn clip(v: &serde_json::Value, max: usize) -> String {
     v.as_str().unwrap_or("").chars().take(max).collect()
 }
+/// 発言の読みと写しは切らない。主張ごとの根拠（［試して確かめた・100%］［未確認］など）は文の後ろに付くので、途中で切ると根拠だけが消える。
+/// 長さは @ai の側で決まっている（写しは 2000 文字まで）。
+fn full(v: &serde_json::Value) -> String {
+    v.as_str().unwrap_or("").to_string()
+}
 /// 応答から、画面に出す分だけを取り出す（数・自分宛ての最新3つの読み）。
 pub fn digest(raw: &str) -> Result<AiCounts, String> {
     let bad = || "@ai の応答を読み取れません".to_string();
@@ -110,7 +115,7 @@ pub fn digest(raw: &str) -> Result<AiCounts, String> {
                 return None;
             }
             let by = clip(&m["byLabel"], 40);
-            Some(AiNote { by: if by.is_empty() { clip(&m["by"], 40) } else { by }, reading: clip(&m["ja"], 200), place, thread, at: clip(&m["createdAt"], 40) })
+            Some(AiNote { by: if by.is_empty() { clip(&m["by"], 40) } else { by }, reading: full(&m["ja"]), place, thread, at: clip(&m["createdAt"], 40) })
         })
         .collect();
     let tasks = v["taskLinks"]
@@ -206,7 +211,7 @@ pub fn digest_messages(raw: &str) -> Result<serde_json::Value, String> {
         .map(|m| {
             let by = clip(&m["byLabel"], 40);
             serde_json::json!({"n": m["n"].as_u64().unwrap_or(0), "by": if by.is_empty() { clip(&m["by"], 40) } else { by }, "to": clip(&m["to"], 40), "act": clip(&m["act"], 12),
-                "reading": clip(&m["ja"], 600), "copy": clip(&m["text"], 1200), "warn": labels(&m["warn"]), "broken": clip(&m["broken"], 200), "task": clip(&m["taskId"], 40), "at": clip(&m["createdAt"], 40)})
+                "reading": full(&m["ja"]), "copy": full(&m["text"]), "warn": labels(&m["warn"]), "broken": clip(&m["broken"], 200), "task": clip(&m["taskId"], 40), "at": clip(&m["createdAt"], 40)})
         })
         .collect();
     let t = &v["thread"];
@@ -621,7 +626,7 @@ fn hints_of(v: &serde_json::Value) -> Vec<AiHint> {
 }
 /// 直しの写し：写しと読みの両方があるときだけ（読みのない直しは見せない）。
 fn fix_of(v: &serde_json::Value) -> Option<AiFix> {
-    let fix = AiFix { text: clip(&v["text"], 2100), reading: lines(&v["ja"], 4, 600).join(" ") };
+    let fix = AiFix { text: clip(&v["text"], 2100), reading: lines(&v["ja"], usize::MAX, usize::MAX).join(" ") };
     (!fix.text.is_empty() && !fix.reading.is_empty()).then_some(fix)
 }
 /// 送ると起きること（発言のほかに、依頼の表・登録の提案が動く場合）。
@@ -648,7 +653,7 @@ pub fn digest_check(raw: &str) -> Result<AiDraft, String> {
                 return Ok(AiDraft { reason: "1回に送る発言は1つです".into(), ..Default::default() });
             }
             let (u, text) = (&list[0], clip(&v["text"], 2100));
-            let reading = clip(&u["ja"], 600);
+            let reading = full(&u["ja"]);
             if reading.is_empty() || text.is_empty() {
                 return Err("@ai の応答を読み取れません".into());
             }
@@ -1050,6 +1055,22 @@ mod tests {
         assert_eq!(m["messages"][0], serde_json::json!({"n":1,"by":"Duet","to":"Owner","act":"say","reading":"確かめる。","copy":"say (ac.eye)","warn":["注意"],"broken":"","task":"","at":"t"}));
         assert_eq!(m["messages"][1]["broken"], "読めない語");
         assert!(digest_threads(r#"{"error":"need_view"}"#).is_err() && digest_messages("<html>").is_err());
+    }
+    #[test]
+    fn readings_and_copies_are_never_cut() {
+        // 根拠は主張の後ろに付く。長い発言でも、最後の主張の根拠まで残ること（600文字で切れて消えていた。2026-12-25）
+        let ja = format!("次の両方：1. {}［試して確かめた・100%］　2. {}［未確認］。", "架空の装置".repeat(200), "架空の部品".repeat(200));
+        let text = format!("#1 say and({} !test %100; ac.eye !unk)", "ac.eye ".repeat(280));
+        assert!(ja.chars().count() > 2000 && text.chars().count() > 1900);
+        let m = digest_messages(&serde_json::json!({"thread":{},"messages":[{"n":1,"by":"duet","ja":ja,"text":text}]}).to_string()).unwrap();
+        assert_eq!((m["messages"][0]["reading"].as_str(), m["messages"][0]["copy"].as_str()), (Some(ja.as_str()), Some(text.as_str())));
+        let c = digest(&serde_json::json!({"toMe":1,"unread":1,"openProposals":0,"toMeLatest":[{"thread":57,"place":"duet","by":"duet","ja":ja}]}).to_string()).unwrap();
+        assert_eq!(c.latest[0].reading, ja);
+        // 送る前の確かめ：見せる読みも、送る直前に比べる読みも、最後まで
+        let d = digest_check(&serde_json::json!({"ok":true,"text":text,"utterances":[{"act":"say","ja":ja}]}).to_string()).unwrap();
+        assert_eq!(d.reading, ja);
+        let fix = digest_check(&serde_json::json!({"ok":false,"reason":"x","suggest":{"text":text,"ja":[ja]}}).to_string()).unwrap().suggest.unwrap();
+        assert_eq!(fix.reading, ja);
     }
     #[test]
     fn digest_keeps_only_what_the_screen_shows() {
