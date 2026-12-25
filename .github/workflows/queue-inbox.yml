@@ -1,0 +1,48 @@
+name: Queue inbox
+
+# 回答からの分割登録・完了の知らせ（受け箱）を、画面が自分で取り込むことを、触った PR で実際に動かして確かめる。
+# 隔離した保存フォルダーと架空のデータだけを使う。鍵は使わない・外へ何も送らない。
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - src/desktop_ops.rs
+      - src/queue_import.rs
+      - src/queue_result.ps1
+      - src/task_status.rs
+      - desktop/src-tauri/src/main.rs
+      - desktop/scripts/check-queue-inbox.*
+      - .github/workflows/queue-inbox.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inbox:
+    name: Queue inbox (Windows)
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the web view
+        shell: powershell
+        working-directory: desktop
+        run: |
+          $ErrorActionPreference='Stop'
+          rustup target add wasm32-unknown-unknown; if($LASTEXITCODE){exit 1}
+          npm ci; if($LASTEXITCODE){exit 1}
+          cargo build --locked --release --target wasm32-unknown-unknown --manifest-path wasm/Cargo.toml; if($LASTEXITCODE){exit 1}
+          $null=New-Item -ItemType Directory src/generated -Force
+          Copy-Item wasm/target/wasm32-unknown-unknown/release/kagari_view.wasm src/generated/view.wasm
+          npm run build:web; if($LASTEXITCODE){exit 1}
+      - name: Build KAGARI
+        shell: powershell
+        working-directory: desktop/src-tauri
+        run: cargo build --locked --release
+      - name: Check the inbox and nearby screens
+        shell: powershell
+        run: .\desktop\scripts\check-all.ps1 -Name queue-inbox,run-glance,task-state,quick-add,parent-choices

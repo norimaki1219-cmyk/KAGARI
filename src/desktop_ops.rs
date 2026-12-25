@@ -6,6 +6,14 @@ fn change<T>(f:impl FnOnce(&mut App)->Result<T>)->Result<T>{
     let mut app=App::load()?;
     f(&mut app)
 }
+// 受け箱（queue-inbox）に届いた、回答からの分割登録・状態の変更・資料の登録を台帳に入れる。入れたら true。
+// 何も届いていなければ台帳は読まない（画面の自動の読み直しが、決まった間隔で呼ぶため）。
+pub fn collect_inbox()->Result<bool>{
+    let Ok(files)=fs::read_dir(state_path()?.with_file_name("queue-inbox")) else{return Ok(false)};
+    let waiting=files.flatten().any(|f|f.path().extension().is_some_and(|x|x=="queue"||x=="status"||x=="docs"));
+    if !waiting{return Ok(false)}
+    change(queue_import::collect)
+}
 // Claude Code の `/usage` を AI の応答なし（0 ターン）で動かし、CLI 自身の控え（.claude.json の cachedUsageUtilization）を新しくする。
 // 控えは通常の実行では新しくならない（2026-12-16 に確かめた：実行が続いても前日の値のまま）。
 // 返す値：0＝成功／1＝CLI が見つからない／2＝起動できない・失敗で終わった／3＝25秒で終わらず止めた（旧版 ui/Usage.cs と同じ）
