@@ -1,6 +1,7 @@
 // 改善提案：取得済みの記録から出す提案 → 下書きのタスク（まだ送らない）→ タスクの画面の「送信」で AI に依頼。
 // 提案の条件と文面は旧版（ui/ImprovementProposals.cs）と同じ。ここからは AI に送らない。
 import {usageProposals} from './usage-view.js';
+import {ideaCard,liveIdeas} from './news-ideas.js';
 const order=[0,4,1,2,3],labels=['未着手','作業中','確認待ち','完了','次の作業依頼待ち'];
 // counts：未着手・作業中・確認待ち・完了・次の作業依頼待ち。baseline：7日前の 未着手・作業中・確認待ち・完了（なければ null）
 export function localProposals(counts,baseline){
@@ -57,8 +58,8 @@ export async function proposalsView({body,status,doc,btn,selector,activity,field
  body.classList.add('proposals');
  body.append(doc('p','muted','取得済みの記録から出した改善案です。「改修の依頼内容を確認」で下書きのタスクを作ります（この画面からは AI に送りません。送るのはタスクの画面の「送信」です）。'));
  const scope=selector('提案の対象プロジェクト',space.projects.map(p=>[p,projName(p)]),project||space.projects[0]||'',()=>load());
- const local=doc('section','proposal-group'),shared=doc('section','proposal-group'),os=doc('section','proposal-group');
- body.append(field('対象プロジェクト',scope),local,shared,os);
+ const local=doc('section','proposal-group'),shared=doc('section','proposal-group'),os=doc('section','proposal-group'),news=doc('section','proposal-group');
+ body.append(field('対象プロジェクト',scope),local,shared,os,news);
  let root='',seq=0;
  function card(p,source,caption){
   const box=doc('article','proposal'),key=source.toLowerCase()+'\n'+p.title,name='KAGARI改修　'+p.title;
@@ -81,8 +82,17 @@ export async function proposalsView({body,status,doc,btn,selector,activity,field
   for(const p of result.items)section.append(card(p,source,draftScope));
   for(const n of result.notes)section.append(doc('p','muted',n));
  }
+ // AIニュースから出したアイデアのうち、選んでいるプロジェクトの物（出すのは「AIニュース → 改善アイデア」）
+ async function fillNews(target,token){
+  news.replaceChildren(doc('h3','','AIニュースから'));
+  try{
+   const rows=liveIdeas(await invoke('news_ideas')).filter(v=>v.project===target);if(token!==seq)return;
+   if(!rows.length)news.append(doc('p','muted','このプロジェクトのアイデアはまだありません。「AIニュース」の「改善アイデア」で出せます。'));
+   for(const v of rows)news.append(ideaCard(v,{doc,activity,invoke,space,projName,refresh,openTask,changed:()=>fillNews(target,token)}));
+  }catch(e){if(token===seq)news.append(doc('p','ai-error','AIニュースからのアイデアを読み取れませんでした：'+String(e)))}
+ }
  async function load(){
-  const token=++seq,target=scope.value;status.textContent='';
+  const token=++seq,target=scope.value;status.textContent='';fillNews(target,token);
   local.replaceChildren(doc('h3','','このプロジェクトのタスク実績'),doc('p','muted',target?'取得中…':'プロジェクトを選択するとタスク実績を確認できます。'));
   if(target){
    try{

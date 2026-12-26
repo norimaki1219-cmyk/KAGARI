@@ -2,6 +2,7 @@ import {jobsView} from './jobs-view.js';
 import {tell} from './alert-text.js';
 import {aiView} from './ai-view.js';
 import {proposalsView} from './proposals.js';
+import {ideasView} from './news-ideas.js';
 import {groupAlerts,feedSpan,ruleName,perRunFolder} from './guard-focus.js';
 // 検知の番号から決まる、調査タスクの id
 const guardKey=id=>'53484952414e5549'+BigInt(id).toString(16).padStart(16,'0');
@@ -101,14 +102,28 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
    const stamp=t=>{const d=new Date(t);return t&&!isNaN(d)?d.toLocaleString('ja-JP'):''};
    const count=doc('span','muted'),layout=doc('div','feed-layout'),list=doc('div','feed-list'),reader=doc('section','feed-reader');
    const filter=selector(news?'記事の分類':'重要度',[['','すべて'],...[...new Set(rows.map(kind))].map(k=>[k,k])],'',()=>paint());
-   const filters=doc('div','feed-filters');filters.append(filter,search,count);body.append(filters);
+   const filters=doc('div','feed-filters');filters.append(filter,search,count);
+    // 記事の一覧と、記事から出した改善アイデアを切り替える。どちらも作ったままにして、戻ったときに同じ所から続けられるようにする
+    const page=news?doc('div','news-page'):body,ideas=doc('div'),tabs=doc('div','news-tabs');let ideasReady=false;
+    if(news){
+     tabs.setAttribute('role','group');tabs.setAttribute('aria-label','ニュースの見せ方');
+     const [newsTab,ideaTab]=['記事','改善アイデア'].map((label,i)=>btn(label,()=>pick(i===1),undefined,'news-tab'));
+     const pick=on=>{page.hidden=on;ideas.hidden=!on;newsTab.setAttribute('aria-pressed',String(!on));ideaTab.setAttribute('aria-pressed',String(on));
+      if(on&&!ideasReady){ideasReady=true;ideasView({host:ideas,count:named,doc,btn,activity,invoke,space,projName,refresh,openTask:t=>{if(!host)dialog.close();openTask(t)},openNews}).catch(e=>{ideasReady=false;tell(status,String(e),true)})}};
+     const named=n=>{ideaTab.textContent='改善アイデア'+(n?'　'+n:'')};
+     const openNews=v=>{const hit=rows.find(r=>r.url===v.url&&r.title.split(/\s+/).join(' ').trim().slice(0,200)===v.news)||rows.find(r=>r.url===v.url);if(!hit)throw Error('元のニュースは、いまの一覧にありません');
+      pick(false);search.value='';filter.value='';unread.checked=pinnedOnly.checked=false;paint(hit);reader.scrollIntoView({block:'nearest'});buttons.find(b=>b.getAttribute('aria-pressed')==='true')?.scrollIntoView({block:'nearest'})};
+     tabs.append(newsTab,ideaTab);body.append(tabs,page,ideas);pick(false);
+     invoke('news_ideas').then(d=>{if(!ideasReady)named(d.ideas.filter(v=>!v.hidden).length)},()=>{});
+    }
+    page.append(filters);
    if(news){
     const controls=doc('div','map-controls'),check=doc('label'),pinCheck=doc('label');check.append(unread,unreadText);pinCheck.append(pinnedOnly,pinnedText);
     controls.append(check,pinCheck,activity('この分類を既読にする',async()=>{const keys=rows.filter(v=>!filter.value||kind(v)===filter.value).map(readKey);await api('news-read',{sources:keys});keys.forEach(k=>seen.add(k));paint()},'check'));
     const settings=doc('details','tool-record'),sources=doc('textarea'),paste=doc('textarea'),agent=selector('収集担当',[['dots','Dots'],['muse','Muse']],'dots',()=>{});sources.value=newsState.sources.join('\n');
     const config=doc('div','plan-editor');config.append(field('収集担当',agent),field('登録ソース（1行1件）',sources),activity('ソースを保存',async()=>{await api('news-sources',{sources:sources.value.split(/\r?\n/)});tell(status,'保存しました')},'plan'),activity('収集依頼をコピー',async()=>{await navigator.clipboard.writeText(await api('news-request',{key:agent.value}));tell(status,'コピーしました')},'document'),field('収集結果JSON',paste),activity('取り込む',async()=>{tell(status,await api('news-import',{key:agent.value,text:paste.value}));rows.splice(0,rows.length,...await invoke('tool_records',{kind:'news'}));paint()},'news'));settings.append(doc('summary','','収集設定・手動取り込み'),config);
     const history=doc('details','tool-record');history.append(doc('summary','','巡回履歴'));for(const h of newsState.history)history.append(doc('p','',[h.Key,h.status,h.count+'件',h.error].filter(Boolean).join('　')));
-    body.append(controls,settings,history)
+    page.append(controls,settings,history)
    }else{
     const services=await api('guard-services'),span=feedSpan(rows),clock=ms=>new Date(ms).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
     body.append(doc('small','muted',[...services,records.source,stamp(records.time)].filter(Boolean).join('　')));
@@ -120,7 +135,7 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
     shapes=groups;view='look';body.append(tabs);
     if(span?.full)body.append(doc('small','guard-span','ここに出るのは新しい'+rows.length+'件だけです（'+clock(span.from)+' から）。それより前の検知は、重要な物もこの一覧にはありません。'));
    }
-   layout.append(list,reader);body.append(layout);
+   layout.append(list,reader);page.append(layout);
    // 新着（まだ開いていない記事）とピンの数・印を、一覧を作り直さずに直す
    function refreshMarks(){
     const fresh=rows.filter(isNew),label=(text,n)=>n?text+'（新着 '+n+'）':text;
