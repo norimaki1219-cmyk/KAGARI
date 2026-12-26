@@ -144,7 +144,7 @@ header>button .ai-badge{position:absolute;top:4px;right:10px}
 .ai-notice{margin:0 0 10px;border-color:#b3261e;font-weight:700}
 .ai-news{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
 .ai-badge-help{margin:4px 0 8px;padding:6px 10px;border-left:3px solid #b3261e;background:#fdf3f2}.ai-badge-help p{margin:2px 0}
-.ai-note{border:1px solid var(--line);border-radius:5px;padding:8px 10px;margin:8px 0}.ai-note p{margin:2px 0 6px}
+.ai-note{border:1px solid var(--line);border-radius:5px;padding:8px 10px;margin:8px 0}.ai-note p{margin:2px 0 6px}.ai-marked{margin-left:8px;color:#1f6b3a;font-weight:700}
 .ai-error{color:#8c1d18;font-weight:700}
 /* エラー・止めた理由（alert-text.js の tell）。small・footer の薄い灰色より強くするため、クラスを2つ重ねる */
 .alert.alert{color:#b42318;font-weight:700;background:#fef3f2;border-left:3px solid #d92d20;border-radius:4px;padding:3px 8px;opacity:1;white-space:pre-line}
