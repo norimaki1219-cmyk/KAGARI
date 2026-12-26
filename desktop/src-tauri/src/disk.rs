@@ -1,5 +1,5 @@
 // C ドライブの空きを保つ（ホームの「C ドライブの空き」）。
-// 空きが目標を下回ったときだけ、作り直せる物（下の rules の4つ。古い物から）を、目標に届くまで消す。
+// 空きが目標を下回ったときだけ、作り直せる物（下の rules の5つ。古い物から）を、目標に届くまで消す。
 // ここにない物は消さない。大きいフォルダーは調べて見せるだけ（消すかどうかは人が決める）。
 // リンク（ジャンクションを含む）の先は、消さない・数えない。設定が読めないときは、自動では消さない。
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,8 @@ use std::{
 const GB: u64 = 1 << 30;
 const DAY: u64 = 24 * 60 * 60;
 const LOG_MAX: usize = 50;
+// 「作り直せるキャッシュのフォルダー」の印（CACHEDIR.TAG の決まった書き出し。cargo のビルド先などが付ける）
+const CACHE_TAG: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 static BUSY: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -75,6 +77,7 @@ enum Pick {
     Files,       // 直下のファイル
     Dumps,       // 直下の .dmp
     Installers,  // 32桁の16進のフォルダーの中の .exe
+    Caches,      // 直下か、その1つ下の、キャッシュの印のあるフォルダーを丸ごと
 }
 struct Rule {
     name: &'static str,
@@ -86,7 +89,9 @@ struct Item {
     rule: &'static str,
     path: PathBuf,
     bytes: u64,
+    files: usize,
     modified: SystemTime,
+    whole: Option<u64>, // フォルダーを丸ごと消す物は、古いと決める日数
 }
 fn rules(p: &Places) -> Vec<Rule> {
     vec![
@@ -94,6 +99,7 @@ fn rules(p: &Places) -> Vec<Rule> {
         Rule { name: "NVIDIA の古いインストーラー", dir: p.program_data.join("NVIDIA Corporation").join("Downloader"), days: 30, pick: Pick::Installers },
         Rule { name: "アプリの異常終了の記録", dir: p.local.join("CrashDumps"), days: 14, pick: Pick::Dumps },
         Rule { name: "古い一時ファイル", dir: p.local.join("Temp"), days: 7, pick: Pick::Files },
+        Rule { name: "古いビルドの中間物", dir: p.local.join("Temp"), days: 1, pick: Pick::Caches },
     ]
 }
 // 途中にリンクのない、ふつうのフォルダーか
@@ -114,12 +120,68 @@ fn old_files(dir: &Path, rule: &Rule, now: SystemTime, out: &mut Vec<Item>) {
             Pick::Files => true,
             Pick::Dumps => has_ext(&path, "dmp"),
             Pick::Installers => has_ext(&path, "exe"),
+            Pick::Caches => false,
         };
         // 日付が読めない・先の日付の物は、古いと決めない
         let Ok(modified) = meta.modified() else { continue };
         let old = now.duration_since(modified).is_ok_and(|age| age >= Duration::from_secs(rule.days * DAY));
         if wanted && old {
-            out.push(Item { rule: rule.name, path, bytes: meta.len(), modified });
+            out.push(Item { rule: rule.name, path, bytes: meta.len(), files: 1, modified, whole: None });
+        }
+    }
+}
+// キャッシュの印（CACHEDIR.TAG）のあるフォルダーか。印そのものがリンクなら、印と見ない
+fn tagged(dir: &Path) -> bool {
+    let tag = dir.join("CACHEDIR.TAG");
+    fs::symlink_metadata(&tag).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink()) && fs::read(&tag).is_ok_and(|b| b.starts_with(CACHE_TAG))
+}
+// フォルダーの中身がすべて days 日より前なら、大きさ・ファイル数・いちばん新しい日付。
+// 新しい物・リンク・読めない物が1つでもあれば None（使っているかもしれないので、古いと決めない）
+fn stale(dir: &Path, now: SystemTime, days: u64) -> Option<(u64, usize, SystemTime)> {
+    let (mut bytes, mut files, mut newest, mut stack) = (0u64, 0usize, UNIX_EPOCH, vec![dir.to_path_buf()]);
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(dir).ok()? {
+            let path = entry.ok()?.path();
+            let meta = fs::symlink_metadata(&path).ok()?;
+            if meta.file_type().is_symlink() {
+                return None;
+            }
+            if meta.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let modified = meta.modified().ok()?;
+            if !now.duration_since(modified).is_ok_and(|age| age >= Duration::from_secs(days * DAY)) {
+                return None;
+            }
+            bytes += meta.len();
+            files += 1;
+            newest = newest.max(modified);
+        }
+    }
+    Some((bytes, files, newest))
+}
+fn old_cache(dir: PathBuf, rule: &Rule, now: SystemTime, out: &mut Vec<Item>) {
+    if let Some((bytes, files, modified)) = stale(&dir, now, rule.days) {
+        out.push(Item { rule: rule.name, path: dir, bytes, files, modified, whole: Some(rule.days) });
+    }
+}
+// 直下のフォルダーに印があればそれを、なければ1つ下のフォルダーを見る（それより深くは探さない）
+fn old_caches(dir: &Path, rule: &Rule, now: SystemTime, out: &mut Vec<Item>) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let top = entry.path();
+        if !plain_dir(&top) {
+            continue;
+        }
+        if tagged(&top) {
+            old_cache(top, rule, now, out);
+            continue;
+        }
+        for sub in fs::read_dir(&top).into_iter().flatten().flatten() {
+            let sub = sub.path();
+            if plain_dir(&sub) && tagged(&sub) {
+                old_cache(sub, rule, now, out);
+            }
         }
     }
 }
@@ -129,14 +191,16 @@ fn candidates(p: &Places, now: SystemTime) -> Vec<Item> {
         if !plain_dir(&rule.dir) {
             continue;
         }
-        if !matches!(rule.pick, Pick::Installers) {
-            old_files(&rule.dir, &rule, now, &mut out);
-            continue;
-        }
-        for entry in fs::read_dir(&rule.dir).into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit()) && plain_dir(&entry.path()) {
-                old_files(&entry.path(), &rule, now, &mut out);
+        match rule.pick {
+            Pick::Files | Pick::Dumps => old_files(&rule.dir, &rule, now, &mut out),
+            Pick::Caches => old_caches(&rule.dir, &rule, now, &mut out),
+            Pick::Installers => {
+                for entry in fs::read_dir(&rule.dir).into_iter().flatten().flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit()) && plain_dir(&entry.path()) {
+                        old_files(&entry.path(), &rule, now, &mut out);
+                    }
+                }
             }
         }
     }
@@ -146,8 +210,15 @@ fn kinds(p: &Places, now: SystemTime) -> Vec<Kind> {
     let items = candidates(p, now);
     rules(p).iter().map(|r| {
         let own = items.iter().filter(|i| i.rule == r.name);
-        Kind { name: r.name, files: own.clone().count(), bytes: own.map(|i| i.bytes).sum() }
+        Kind { name: r.name, files: own.clone().map(|i| i.files).sum(), bytes: own.map(|i| i.bytes).sum() }
     }).filter(|k| k.files > 0).collect()
+}
+// フォルダーは、消す直前にもう一度確かめる（調べたあとにビルドが始まっていたら残す）
+fn remove(item: &Item, now: SystemTime) -> bool {
+    match item.whole {
+        Some(days) => stale(&item.path, now, days).is_some() && fs::remove_dir_all(&item.path).is_ok(),
+        None => fs::remove_file(&item.path).is_ok(),
+    }
 }
 // 種類の順、その中は古い順に、need に届くまで消す。使用中などで消せない物は飛ばして数える。
 fn sweep(p: &Places, now: SystemTime, need: u64, auto: bool) -> Vec<Record> {
@@ -161,13 +232,12 @@ fn sweep(p: &Places, now: SystemTime, need: u64, auto: bool) -> Vec<Record> {
             if done >= need {
                 break;
             }
-            match fs::remove_file(&item.path) {
-                Ok(()) => {
-                    done += item.bytes;
-                    r.files += 1;
-                    r.bytes += item.bytes;
-                }
-                Err(_) => r.failed += 1,
+            if remove(item, now) {
+                done += item.bytes;
+                r.files += item.files;
+                r.bytes += item.bytes;
+            } else {
+                r.failed += 1;
             }
         }
         if r.files + r.failed > 0 {
@@ -477,6 +547,57 @@ mod tests {
         assert!(gone.iter().all(|p| !p.exists()));
         assert!(kept.iter().all(|p| p.exists()), "{:?}", kept.iter().filter(|p| !p.exists()).collect::<Vec<_>>());
     }
+    fn tag(l: &Lab, dir: &Path, days: u64) -> PathBuf {
+        let path = put(l, dir.join("CACHEDIR.TAG"), 0, days);
+        fs::write(&path, [CACHE_TAG, b"\n# cargo"].concat()).unwrap();
+        fs::File::options().write(true).open(&path).unwrap().set_modified(l.now - Duration::from_secs(days * DAY + 60)).unwrap();
+        path
+    }
+    // ビルドの中間物：印のあるフォルダーを、中身がすべて1日より前のときだけ丸ごと消す
+    #[test]
+    fn old_build_folders_are_removed_whole_only_when_nothing_inside_is_fresh() {
+        let l = lab();
+        let temp = l.p.local.join("Temp");
+        let (top, nested) = (temp.join("a-target"), temp.join("work/target"));
+        tag(&l, &top, 3);
+        put(&l, top.join("debug/deps/x.rlib"), 100, 2);
+        tag(&l, &nested, 9);
+        put(&l, nested.join("release/app.exe"), 50, 9);
+        let source = put(&l, temp.join("work/src/main.rs"), 7, 9);
+        // 残す物：中に新しい物がある・印がない・印の中身がちがう・2つより深い
+        let busy = temp.join("busy-target");
+        tag(&l, &busy, 5);
+        put(&l, busy.join("old.o"), 10, 5);
+        let kept = [
+            put(&l, busy.join("debug/new.o"), 10, 0),
+            put(&l, temp.join("plain/old.bin"), 10, 99),
+            put(&l, temp.join("fake/CACHEDIR.TAG"), 10, 99),
+            put(&l, temp.join("fake/old.bin"), 10, 99),
+            tag(&l, &temp.join("x/y/deep"), 99),
+            source,
+        ];
+        let tags = 2 * (CACHE_TAG.len() as u64 + 8);
+        assert_eq!(kinds(&l.p, l.now).iter().map(|k| (k.name, k.files, k.bytes)).collect::<Vec<_>>(), [("古いビルドの中間物", 4, 150 + tags)]);
+        let log = sweep(&l.p, l.now, u64::MAX, true);
+        assert_eq!(log.iter().map(|r| (r.files, r.bytes, r.failed)).collect::<Vec<_>>(), [(4, 150 + tags, 0)]);
+        assert!(!top.exists() && !nested.exists());
+        assert!(kept.iter().all(|p| p.exists()), "{:?}", kept.iter().filter(|p| !p.exists()).collect::<Vec<_>>());
+    }
+    // 調べたあとに新しい物ができたフォルダーは、消さない
+    #[test]
+    fn a_build_folder_that_turned_fresh_is_kept() {
+        let l = lab();
+        let dir = l.p.local.join("Temp/t");
+        tag(&l, &dir, 3);
+        let old = put(&l, dir.join("a"), 10, 3);
+        let items = candidates(&l.p, l.now);
+        assert_eq!(items.len(), 1);
+        let fresh = put(&l, dir.join("b"), 10, 0);
+        assert!(!remove(&items[0], l.now));
+        assert!(old.exists() && fresh.exists());
+        fs::remove_file(fresh).unwrap();
+        assert!(remove(&items[0], l.now) && !dir.exists());
+    }
     #[test]
     fn stops_when_enough_is_freed_oldest_first() {
         let l = lab();
@@ -556,6 +677,14 @@ mod tests {
         link(dag(&l));
         link(l.p.local.join("Temp"));
         link(l.p.profile.join("linked"));
+        // 印のあるフォルダーそのもの・その中にリンクがあるときも、丸ごと消さない
+        let caches = l.p.program_data.join("caches");
+        tag(&l, &caches.join("inside"), 9);
+        link(caches.join("inside/linked"));
+        link(caches.join("whole"));
+        let mut found = vec![];
+        old_caches(&caches, &Rule { name: "x", dir: caches.clone(), days: 1, pick: Pick::Caches }, l.now, &mut found);
+        assert!(found.is_empty());
         assert!(candidates(&l.p, l.now).is_empty());
         assert!(sweep(&l.p, l.now, u64::MAX, true).is_empty());
         assert!(real.exists());
