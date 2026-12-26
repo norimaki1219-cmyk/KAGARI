@@ -53,7 +53,7 @@ assert((await text('.ai-counts')).startsWith('自分宛ての未読 4件　／�
 // 赤い数が何の数かの説明（合計・内訳・減り方）
 const help=await texts('.ai-badge-help p');
 assert.equal(help[0],'左のメニューの赤い数（5）は、自分宛ての未読 4件 と 決めていない提案 1件 の合計です。');
-assert(help[1].includes('「読んだ」を押すか、その発言に返事（re:^番号）を送ると減ります')&&help[1].includes('KAGARI で読んだだけでは減りません'),help[1]);
+assert(help[1].includes('「読んだ」を押すか、その発言に返事（re:^番号）を送ると減ります')&&help[1].includes('下に出ていない古い未読は、ブラウザの'),help[1]);
 assert(help[2].includes('「判断待ちの提案を開く」'),help[2]);
 assert.equal(await text('.ai-news .ai-note p'),reading);
 assert((await text('.ai-news .ai-note small')).startsWith('Duet　# duet'));
@@ -64,6 +64,40 @@ assert.equal(await openedUrl(),'https://progress.eda-edamap.workers.dev/#ai');
 assert.equal(await text('.feature-status'),'ブラウザで @ai を開きました');
 await click("判断待ちの提案を開く");
 assert.equal(await openedUrl(),'https://progress.eda-edamap.workers.dev/#ai?proposals=1');
+
+// 2a. 「読んだ」：押した発言の id だけを送り、数が減る。失敗したらボタンは残る（2026-12-24 オーナー決定 D2）
+const readFile=path.join(store,'ai-read.json'),log=path.join(store,'ai-sent.jsonl'),before=fs.readFileSync(summary,'utf8');
+const readSent=()=>fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').map(l=>JSON.parse(l)):[];
+const said=what=>until("document.querySelector('.feature-status')?.textContent==="+JSON.stringify(what),what);
+const readButton='.ai-news .ai-note [aria-label="読んだ"]';
+assert(await ev("!!document.querySelector("+JSON.stringify(readButton)+")"),'未読があるのに「読んだ」がありません');
+await click('読んだ');
+await said('読んだ印を付けられたか分かりません。「新着を更新」で確かめてください');
+assert(await ev("!document.querySelector("+JSON.stringify(readButton)+").disabled"),'失敗したら、もう一度押せる');
+assert.equal(await text('header button[data-ai] .ai-badge'),'5','失敗したら数は変わらない');
+fs.writeFileSync(readFile,JSON.stringify({ok:true,read:1,unread:3}));
+fs.writeFileSync(summary,JSON.stringify({...JSON.parse(before),unread:3}));
+await click('読んだ');
+await said('読んだ印を付けました（残りの未読 3件）');
+assert.equal(await text('header button[data-ai] .ai-badge'),'4');
+assert.equal(await text('.ai-news .ai-marked'),'読んだ印あり');
+assert(await ev("!document.querySelector("+JSON.stringify(readButton)+")"),'印を付けた発言に「読んだ」を残さない');
+assert.deepEqual(readSent(),[{path:'mentions/read',body:{ids:[9]}},{path:'mentions/read',body:{ids:[9]}}]);
+assert.equal(await ev("window.__TAURI__.core.invoke('ai_read',{id:'9,10'}).then(()=>'sent',e=>String(e))"),'発言の番号を確認してください');
+assert.equal(readSent().length,2,'形の違う番号は送らない');
+// もう印のある発言（read:0）は、そう伝える。開き直すと、未読が残っているあいだは「読んだ」が出る
+await click('ホーム');await until("!!document.querySelector('.ai-notice')",'ホームへ');await ev("document.querySelector('header button[data-ai]').click()");
+await until("!!document.querySelector("+JSON.stringify(readButton)+")",'開き直した新着');
+fs.writeFileSync(readFile,JSON.stringify({ok:true,read:0,unread:3}));
+await click('読んだ');
+await said('この発言には、もう読んだ印が付いています（残りの未読 3件）');
+fs.writeFileSync(summary,JSON.stringify({...JSON.parse(before),unread:0}));
+await click('新着を更新');
+await until("document.querySelector('.ai-counts')?.textContent.startsWith('自分宛ての未読 0件')",'未読 0');
+assert(await ev("!!document.querySelector('.ai-news .ai-note')&&!document.querySelector("+JSON.stringify(readButton)+")"),'未読 0 なら「読んだ」を出さない');
+fs.writeFileSync(summary,before);await click('新着を更新');
+await until("document.querySelector('.ai-counts')?.textContent.startsWith('自分宛ての未読 4件')",'元に戻す');
+fs.rmSync(log);
 
 // 2b. 読む：場所とスレッド、発言の読みと写し。読むだけの場所・0件・取得できないときを見分ける
 const count=sel=>ev('document.querySelectorAll('+JSON.stringify(sel)+').length');
@@ -216,5 +250,5 @@ await until("document.querySelector('.ai-error')?.textContent.startsWith('@ai �
 assert.equal(await ev("window.__TAURI__.core.invoke('open_ai',{target:'thread',place:'x&y=1',thread:'1'}).then(()=>'opened',e=>String(e))"),'場所の名前を確認してください');
 assert.equal(await ev("window.__TAURI__.core.invoke('open_ai',{target:'https://example.com'}).then(()=>'opened',e=>String(e))"),'開く先が不明です');
 assert(!fs.existsSync(opened));
-console.log('PASS @ai: counts on header/home/tools, page, latest reading, open thread/home/proposals, read threads/messages (read-only place, empty, failure, retry), write (check, reading changed, refused, unsure, sent), zero, failure keeps last, refusal');}finally{ws?.close();child.kill()}
+console.log('PASS @ai: counts on header/home/tools, page, latest reading, mark read, open thread/home/proposals, read threads/messages (read-only place, empty, failure, retry), write (check, reading changed, refused, unsure, sent), zero, failure keeps last, refusal');}finally{ws?.close();child.kill()}
 })().catch(e=>{console.error(e);process.exitCode=1});

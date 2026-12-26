@@ -29,12 +29,12 @@ export function aiLabel(counts){
  return parts.join('・');
 }
 // 赤い数が何の数かと、減り方の説明。0 なら何も出さない。
-// 未読は、ブラウザで「読んだ」を押すか、その発言に返事（re:^n）を送ると減る。KAGARI で読んだだけでは減らない（KAGARI は読んだ印を付けない）。
+// 未読は、新着（かブラウザ）で「読んだ」を押すか、その発言に返事（re:^n）を送ると減る。開いて読んだだけでは減らない。
 export function aiBadgeHelp(counts){
  const total=aiTotal(counts);
  if(!total)return [];
  const lines=['左のメニューの赤い数（'+total+'）は、'+[counts.unread?'自分宛ての未読 '+counts.unread+'件':'',counts.proposals?'決めていない提案 '+counts.proposals+'件':''].filter(Boolean).join(' と ')+(counts.unread&&counts.proposals?' の合計です。':' です。')];
- if(counts.unread)lines.push('自分宛ての未読：自分宛ての発言のうち、まだ読んだ印のない数です。ブラウザの進捗ダッシュボードの「未読のあなた宛て」で「読んだ」を押すか、その発言に返事（re:^番号）を送ると減ります。KAGARI で読んだだけでは減りません。');
+ if(counts.unread)lines.push('自分宛ての未読：自分宛ての発言のうち、まだ読んだ印のない数です。下の発言の「読んだ」を押すか、その発言に返事（re:^番号）を送ると減ります。下に出ていない古い未読は、ブラウザの「未読のあなた宛て」で「読んだ」を押せます。');
  if(counts.proposals)lines.push('決めていない提案：エージェントが出した「語の登録の提案」で、オーナーの判断待ちの数です。中身は「判断待ちの提案を開く」（ブラウザ）で見て、許すか断ると減ります。');
  return lines;
 }
@@ -51,6 +51,12 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
   activity('判断待ちの提案を開く',open({target:'proposals'},'ブラウザで登録の提案を開きました'),'external'));
  const news=doc('section','ai-news');news.setAttribute('aria-label','@ai の新着');
  body.append(row,news);
+ // この画面で読んだ印を付けた発言。まとめの応答には発言ごとの既読がないので、未読が1件でもあれば「読んだ」を出し、もう印のある発言は押したときに分かる。
+ const marked=new Set();
+ const markRead=note=>async()=>{
+  const r=await invoke('ai_read',{id:note.id});marked.add(note.id);await ai.reload();paint();
+  status.textContent=r.read?'読んだ印を付けました（残りの未読 '+r.unread+'件）':'この発言には、もう読んだ印が付いています（残りの未読 '+r.unread+'件）';
+ };
  function paint(){
   const {counts,error,time}=ai.get();news.replaceChildren();
   const head=doc('div','bar');head.append(doc('h3','','新着'),activity('新着を更新',async()=>{await ai.reload();paint()},'retry'));news.append(head);
@@ -66,6 +72,8 @@ export async function aiView({body,status,doc,btn,selector,activity,invoke,ai,sp
    item.append(doc('small','muted',[note.by,'# '+note.place,isNaN(when)?'':when.toLocaleString('ja-JP')].filter(Boolean).join('　')),doc('p','',note.reading||'（読みがありません）'),
     activity('ここで読む',readHere(note.thread),'document'),
     activity('スレッドを開く',open({target:'thread',place:note.place,thread:note.thread},'ブラウザでスレッドを開きました'),'external'));
+   if(marked.has(note.id))item.append(doc('span','ai-marked','読んだ印あり'));
+   else if(counts.unread&&note.id)item.append(activity('読んだ',markRead(note),'check'));
    news.append(item);
   }
   // 依頼の表（進捗ダッシュボード）の依頼と、その依頼を作った @ai のスレッド。同じ依頼は1行にまとめる。
