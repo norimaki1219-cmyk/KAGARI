@@ -21,8 +21,8 @@ const status=()=>text('#status');
 const statusIs=v=>until("document.querySelector('#status')?.textContent==="+q(v),'知らせ：'+v);
 const choose=(label,value)=>ev("(()=>{const s=document.querySelector('"+box+" select[aria-label=\""+label+"\"]');s.value="+q(value)+";s.dispatchEvent(new Event('change'))})()");
 const added=async title=>{await until("document.querySelector('#status')?.textContent.startsWith("+q('「'+title+'」を登録しました')+")",title+' の登録');assert(rowOf(title),title+' が台帳にある')};
-// 起動した直後は「計画」で絞った一覧なので、全タスクにする
-await until("!!document.querySelector('[aria-label=\"全プロジェクトの全タスクを表示\"]')",'起動した直後の一覧');await click('全プロジェクトの全タスクを表示');
+// 起動した直後は「計画」で絞った一覧なので、全フェーズの初めの一覧（未完了だけ・絞り込みは閉じている）にする
+await until("!!document.querySelector('[aria-label=\"全プロジェクトの全タスクを表示\"]')",'起動した直後の一覧');await click('タスク');
 await until('!!'+row('親の作業'),'一覧');
 
 // 1. 絞り込みを閉じたままで「タスクを登録」が見える。Ctrl+N で欄が開き、名前の欄にカーソルがある

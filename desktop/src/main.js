@@ -42,7 +42,12 @@ const app = document.querySelector('#app');
 let space, matchesPhase, current, turns = [], pickedGroup = '', pickedTurn = '', loadId = 0, historyError = '';
 let expandedTurns=null;
 let runTab='request', conversation=false, inspectorOpen=false;
-let stateFilter=-1,sessionFilter='*',detailFocus=false;
+// 状態の絞り込み。0〜4 は progressStates の番号。初めは未完了だけを出し、完了は「すべての状態」「完了」で見る
+const ALL=-1,OPEN=-2;
+let stateFilter=OPEN,sessionFilter='*',detailFocus=false;
+const stateLabel=()=>stateFilter===OPEN&&!runFilter?'未完了':progressStates[stateFilter];
+// 名指しで開くタスクが完了なら、一覧にも出るように「すべての状態」にする
+const filterFor=t=>t.state===3?ALL:OPEN;
 // いちばん新しい依頼の様子（run-glance.js）。runFilter は見出しの「実行中 n件」などで絞っている様子
 let runFilter='',glanceSig='',glanceDue=false,glanceRead=false;const glances=new Map();
 let mode = 'work', phase = 0, query = '', project = '', orientation = 'stack', projectPane = true, listPane = true;
@@ -128,13 +133,20 @@ function taskRoute(t){const i=mode==='work'&&phase>=0&&matchesPhase(phase,t.name
 function projName(p){return projectLabel(p)}
 function taskName(t){return t.title.replace(/^(計画|実行|チェック|改善)\s*[｜|]\s*/,'')||t.title}
 function inView(t){
- return (stateFilter<0||progressState(t)===stateFilter)&&(!runFilter||viewKind(glances.get(t.key))===runFilter)&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement));
+ // 見出しの札（実行中 n件 など）で絞っている間は、札の数と合うように完了も隠さない
+ return (stateFilter===ALL||(stateFilter===OPEN?!!runFilter||t.state!==3:progressState(t)===stateFilter))&&(!runFilter||viewKind(glances.get(t.key))===runFilter)&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement));
+}
+// 隠している完了の件数。今のプロジェクト・フェーズ・検索に合う物だけを数え、押すと完了も出す
+function doneNote(){
+ if(stateFilter!==OPEN||runFilter)return '';
+ const q=query.toLowerCase(),n=space.tasks.filter(t=>t.state===3&&(!project||t.project===project)&&(!q||t.title.toLowerCase().includes(q))&&(phase<0||matchesPhase(phase,t.named,t.linked,t.state,+t.improvement))).length;
+ return n?btn('完了 '+n+'件も表示',()=>{remember();stateFilter=ALL;reconcile()},'done','done-note'):'';
 }
 function emptyResults(host){
  const rows=space.tasks.filter(t=>!project||t.project===project);
  const count=rows.filter(inView).length;
  const scope=project?projName(project):'全プロジェクト';
- const category=[phases[phase],progressStates[stateFilter],KINDS[runFilter]?.[1]].filter(Boolean).join('・')||'すべてのタスク';
+ const category=[phases[phase],stateLabel(),KINDS[runFilter]?.[1]].filter(Boolean).join('・')||'すべてのタスク';
  const title=!rows.length?scope+'の登録タスクは0件です':count?'「'+query+'」に一致するタスクはありません':scope+'の'+category+'は0件です';
  host.append(doc('h2','empty',title));
  if(rows.length){
@@ -143,7 +155,7 @@ function emptyResults(host){
  }
  const actions=doc('div','empty-actions');
  if(query&&count)actions.append(btn('検索を解除',()=>{remember();query='';reconcile()},'search'));
- if(rows.length&&(stateFilter>=0||phase>=0||runFilter))actions.append(btn(scope+'の全タスクを表示',()=>{remember();stateFilter=-1;runFilter='';setPhase(-1,false)},'tasks','primary'));
+ if(rows.length&&(stateFilter!==ALL||phase>=0||runFilter))actions.append(btn(scope+'の全タスクを表示',()=>{remember();setPhase(-1,{save:false,state:ALL})},'tasks','primary'));
  if(project&&stateFilter===2&&space.tasks.some(t=>t.state===2&&t.project!==project))actions.append(btn('全プロジェクトの確認待ちを表示',()=>{remember();project='';phase=-1;query='';reconcile()},'review'));
  host.append(actions,elsewhere());
 }
@@ -160,7 +172,8 @@ function elsewhere(){
  const hits=elsewhereHits();if(!hits.length)return '';
  const total=hits.reduce((n,h)=>n+h.count,0),box=doc('section','elsewhere');box.setAttribute('aria-label','ほかのプロジェクトの検索結果');
  box.append(doc('strong','elsewhere-title',total?'ほかのプロジェクトに '+total+'件あります':'名前が一致するプロジェクトがあります'));
- const go=(target,keep)=>{remember();project=target;stateFilter=-1;runFilter='';phase=-1;if(!keep)query='';closedMatches.clear();reconcile()};
+ // 件数は完了も数えているので、件数を押した先では完了も出す
+ const go=(target,keep)=>{remember();project=target;stateFilter=keep?ALL:OPEN;runFilter='';phase=-1;if(!keep)query='';closedMatches.clear();reconcile()};
  for(const h of hits){
   const name=projName(h.project),label=h.count?name+' の '+h.count+'件を表示':'プロジェクト '+name+' を開く';
   const b=btn(label,()=>go(h.project,h.count>0),'folder','elsewhere-go');
@@ -250,13 +263,15 @@ function keepDetail(first){
  };
 }
 function reconcile(){const rows=visibleTasks();return choose(rows.find(t=>t.key===current?.key)||rows[0])}
-function setPhase(i,save=true){if(save&&(mode!=='work'||phase!==i||stateFilter>=0||runFilter||query))remember();stateFilter=-1;runFilter='';phase=i;mode='work';query='';reconcile()}
+// 読み直しで選ぶタスク。見ている間にほかの所で完了になっても、読んでいる詳細を閉じない（一覧からは外れる）
+function keptTask(){const rows=visibleTasks();return rows.find(t=>t.key===current?.key)||stateFilter===OPEN&&space.tasks.find(t=>t.key===current?.key&&t.state===3)||rows[0]}
+function setPhase(i,{save=true,state=OPEN}={}){if(save&&(mode!=='work'||phase!==i||stateFilter!==state||runFilter||query))remember();stateFilter=state;runFilter='';phase=i;mode='work';query='';reconcile()}
 function graphButton(name,role,action,active=false){
   const b=btn(name,action,role,'node'+(active?' selected':''));
   b.title=name;return b;
 }
 function followTask(target){
- remember();stateFilter=-1;runFilter='';query='';if(project)project=target.project;
+ remember();stateFilter=filterFor(target);runFilter='';query='';if(project)project=target.project;
  const fits=i=>matchesPhase(i,target.named,target.linked,target.state,+target.improvement);
  if(mode!=='work'||!fits(phase)){
   const eligible=[target.named,1,2,3,0].find(i=>i>=0&&fits(i));mode='work';phase=eligible??Math.max(0,target.named);
@@ -635,9 +650,9 @@ function drawDetail(){
 let records=[], kpiIssue='';
 function phaseBar(tasks){
  const nav=doc('nav','cycle');nav.setAttribute('aria-label','PDCAサイクル');
- if(mode==='work')nav.append(btn('全タスク',()=>setPhase(-1),'tasks',phase<0&&stateFilter<0&&!query?'active':''));
+ if(mode==='work')nav.append(btn('全タスク',()=>setPhase(-1,{state:ALL}),'tasks',phase<0&&stateFilter===ALL&&!query?'active':''));
  phases.forEach((label,i)=>{
-  const count=tasks.filter(t=>matchesPhase(i,t.named,t.linked,t.state,+t.improvement)).length;
+  const count=tasks.filter(t=>t.state!==3&&matchesPhase(i,t.named,t.linked,t.state,+t.improvement)).length;
   const b=btn(label,()=>setPhase(i),null,mode==='work'&&phase===i?'active':'');
   b.prepend(doc('b','letter','PDCA'[i]));b.append(doc('small','',count+'件'));
   if(mode==='overview'){b.classList.add('phase-card');b.prepend(icon(['plan','execute','check','improve'][i]))}nav.append(b);
@@ -661,7 +676,7 @@ async function homeTask(task,tab){
  try{space=await invoke('workspace')}catch(e){msg(String(e),true);return}
  const now=space.tasks.find(t=>t.key===task.key);
  if(!now||now.state!==task.state){reasons.delete(task.key);render();msg('タスクが更新されていたので、ホームを新しくしました');return}
- remember();mode='work';stateFilter=now.state===2?2:-1;runFilter='';phase=-1;query='';choose(now,{runTab:tab});
+ remember();mode='work';stateFilter=now.state===2?2:filterFor(now);runFilter='';phase=-1;query='';choose(now,{runTab:tab});
 }
 function statusChart(tasks){
  const chart=doc('section','card status-chart');const counts=progressStates.map((_,i)=>tasks.filter(t=>progressState(t)===i).length);
@@ -724,7 +739,7 @@ function nextWork(tasks){
  const fallback=()=>{
   if(active.length)show(active[0],'作業中','途中経過を確認',()=>homeTask(active[0],'progress'));
   else if(candidates.length)show(candidates[0],'未着手','依頼内容を確認',()=>homeTask(candidates[0],'request'));
-  else if(tasks.length)show(null,'完了したタスクの成果を振り返る','タスク一覧を開く',()=>setPhase(-1));
+  else if(tasks.length)show(null,'完了したタスクの成果を振り返る','タスク一覧を開く',()=>setPhase(-1,{state:3}));
   else show(null,'最初のタスクを登録する','タスクを登録',()=>openTool('work'));
  };
  fallback();
@@ -746,10 +761,10 @@ function overview(){
  const asking=tasks.filter(t=>glances.get(t.key)?.kind==='approval'),pending=tasks.filter(t=>t.state===2&&!asking.includes(t));
  const queue=doc('section','card home-queue'),queueHead=doc('div','bar');
  const review=btn('確認待ち '+pending.length+'件を開く',()=>{remember();mode='work';stateFilter=2;runFilter='';phase=-1;query='';reconcile()},'review');
- const approve=btn('承認待ち '+asking.length+'件を開く',()=>{remember();mode='work';stateFilter=-1;runFilter='approval';phase=-1;query='';reconcile()},'review');
+ const approve=btn('承認待ち '+asking.length+'件を開く',()=>{remember();mode='work';stateFilter=OPEN;runFilter='approval';phase=-1;query='';reconcile()},'review');
  // 回答の中で、あなたの返事を待っているもの（状態は作業中のままのことが多い）。数だけ出し、押すとその一覧を開く
  const unanswered=tasks.filter(t=>viewKind(glances.get(t.key))==='waiting');
- const answer=btn('あなたの回答待ち '+unanswered.length+'件を開く',()=>{remember();mode='work';stateFilter=-1;runFilter='waiting';phase=-1;query='';reconcile()},'reply');
+ const answer=btn('あなたの回答待ち '+unanswered.length+'件を開く',()=>{remember();mode='work';stateFilter=OPEN;runFilter='waiting';phase=-1;query='';reconcile()},'reply');
  const waiting=asking.length+pending.length;
  queueHead.append(doc('h3','','確認待ち'+(waiting?' '+waiting+'件':'')));if(asking.length)queueHead.append(approve);if(unanswered.length)queueHead.append(answer);if(pending.length)queueHead.append(review);queue.append(queueHead);
  for(const task of asking){
@@ -791,7 +806,7 @@ function navigate(id){
  if(id!=='work'){++loadId;render();return}
  const saved=positions.get(id);
  query='';
- if(id==='work'){phase=-1;stateFilter=-1;runFilter=''}
+ if(id==='work'){phase=-1;stateFilter=OPEN;runFilter=''}
  const rows=visibleTasks();choose(rows.find(t=>t.key===saved?.key)||rows[0]);
 }
 const closedTasks=new Set(), closedMatches=new Set();
@@ -840,7 +855,7 @@ const oldTaskNote='番号のない旧版の形のタスクは、ここでは変�
 const stateGlyphs=['pending','working','review','done'];
 // 一覧から外れる行の次に選ぶ行（同じ並びの次の行。最後の行なら1つ前）。
 function nextRow(order,key){const i=order.indexOf(key);const k=order[i+1]??order[i-1];return space.tasks.find(v=>v.key===k)}
-function shownCategory(){return [phases[phase],progressStates[stateFilter],KINDS[runFilter]?.[1]].filter(Boolean).join('・')}
+function shownCategory(){return [phases[phase],stateLabel(),KINDS[runFilter]?.[1]].filter(Boolean).join('・')}
 async function changeState(t,next){
  if(t.key.startsWith('old-')){msg(oldTaskNote);return}
  const before=t.state;if(next===before)return;
@@ -934,7 +949,7 @@ function chooseParent(task){
  app.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();search.focus();
 }
 function openRecord(task,run,tab){
- remember();mode='work';project=task.project;query='';stateFilter=-1;runFilter='';
+ remember();mode='work';project=task.project;query='';stateFilter=filterFor(task);runFilter='';
  if(phase<0||!matchesPhase(phase,task.named,task.linked,task.state,+task.improvement)){
   phase=[task.named,1,0,2,3].find(i=>i>=0&&matchesPhase(i,task.named,task.linked,task.state,+task.improvement))??-1;
  }
@@ -1054,7 +1069,7 @@ function render(){
    const b=btn(label,action,k,'',true);b.setAttribute('aria-pressed',pressed);layout.append(b);
   }header.insertBefore(layout,reload);
   const main=doc('main','workspace');app.append(main);
-  if(projectPane&&!detailFocus){const tree=projectTree({projects:space.projects,selected:project,doc,btn,icon,onAdd:addProject,onSelect:p=>{remember();project=p;stateFilter=-1;runFilter='';query='';reconcile()}});main.append(tree,paneSizer({doc,pane:tree,label:'プロジェクト一覧の幅',min:100,width:projectWidth,onChange:v=>{projectWidth=v;keepLayout()}}))}
+  if(projectPane&&!detailFocus){const tree=projectTree({projects:space.projects,selected:project,doc,btn,icon,onAdd:addProject,onSelect:p=>{remember();project=p;stateFilter=OPEN;runFilter='';query='';reconcile()}});main.append(tree,paneSizer({doc,pane:tree,label:'プロジェクト一覧の幅',min:100,width:projectWidth,onChange:v=>{projectWidth=v;keepLayout()}}))}
   if(listPane&&!detailFocus){
    const list=doc('section','tasklist');const filter=doc('input');filter.type='search';filter.placeholder='タスクを検索';filter.setAttribute('aria-label',filter.placeholder);filter.value=query;
    let composing=false;
@@ -1065,7 +1080,7 @@ function render(){
    const adder=btn('タスクを登録',()=>{if(quick.open)closeQuick();else startQuick()},'tasks','quick-open');adder.setAttribute('aria-expanded',String(quick.open));adder.title='タスクを登録（Ctrl+N）';
    bar.append(doc('h2','','タスク一覧'),doc('small','count',rows.length+'件'),adder);const runCounts=doc('div','run-counts');
    const adderBox=quick.open&&space.projects.length?quickBox({space,doc,btn,selector,projName,parentsFor,invoke,added:quickAdded,close:closeQuick}):'';
-   const filters=doc('details','task-filters');filters.open=!!query||stateFilter>=0;filters.append(doc('summary','','絞り込み'),btn('全タスク',()=>setPhase(-1),'tasks'),selector('状態',[['-1','すべての状態'],...progressStates.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);runFilter='';reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,runCounts,adderBox,strip,filters,elsewhere(),taskRows(rows));
+   const filters=doc('details','task-filters');filters.open=!!query||stateFilter!==OPEN;filters.append(doc('summary','','絞り込み'),btn('全タスク',()=>setPhase(-1,{state:ALL}),'tasks'),selector('状態',[[String(OPEN),'未完了'],[String(ALL),'すべての状態'],...progressStates.map((v,i)=>[String(i),v])],String(stateFilter),v=>{remember();stateFilter=Number(v);runFilter='';reconcile()}),filter);strip.firstElementChild.remove();list.append(bar,runCounts,adderBox,strip,filters,elsewhere(),taskRows(rows),doneNote());
    main.append(list,paneSizer({doc,pane:list,label:'タスク一覧の幅',min:180,width:listWidth,onChange:v=>{listWidth=v;keepLayout()}}))
   }
   const detail=doc('section','detail');detail.id='detail';main.append(detail);drawDetail();
@@ -1083,7 +1098,7 @@ function render(){
  if(mode==='modules')crumb('モジュール');
  if(mode==='work'){
   const scope=project||current?.project||'';
-  const openList=i=>{remember();project=scope;phase=i;stateFilter=-1;runFilter='';query='';listPane=true;reconcile()};
+  const openList=i=>{remember();project=scope;phase=i;stateFilter=OPEN;runFilter='';query='';listPane=true;reconcile()};
   crumb(scope?projName(scope):'全プロジェクト',()=>openList(-1));
   crumb(phases[phase]||'全フェーズ',current?()=>openList(phase):null);
   
@@ -1106,7 +1121,7 @@ async function addProject(){
   const folder=await invoke('pick_project_folder');if(!folder)return;
   const [path,added]=await invoke('register_project',{folder});
   remember();await refresh();
-  if(space.projects.includes(path)){project=path;stateFilter=-1;runFilter='';query='';if(mode==='work')await reconcile();else render()}
+  if(space.projects.includes(path)){project=path;stateFilter=OPEN;runFilter='';query='';if(mode==='work')await reconcile();else render()}
   msg('「'+projName(path)+'」'+(added?'を登録しました。タスクは「タスクを登録」から足せます':'はすでに登録してあります'));
   app.querySelector('.projects button.active')?.focus();
  }catch(e){msg(String(e),true)}finally{addingProject=false}
@@ -1192,7 +1207,7 @@ async function softRefresh(){
  if(mode==='overview')render();
  else{
   const view={sessionFilter,pickedGroup,pickedTurn,runTab,conversation,expandedKeys:expandedTurns?[...expandedTurns]:null,inspectorOpen};
-  const rows=visibleTasks(),task=rows.find(t=>t.key===current?.key)||rows[0];
+  const task=keptTask();
   await choose(task,task&&task.key===current?.key&&turns.length?view:undefined);
  }
  restore();for(const ms of [300,800,1600])setTimeout(restore,ms); // 途中経過の中の折りたたみは、読み込みのあとに出る
@@ -1226,7 +1241,7 @@ async function refresh(){try{
  loadAi();
  await loadSpace();
  try{await loadGlance();glanceDue=false}catch{}
- if(mode!=='work')render();else await reconcile()}catch(e){app.replaceChildren(doc('p','',String(e)),btn('再試行',refresh,'retry'))}}
+ if(mode!=='work')render();else await choose(keptTask())}catch(e){app.replaceChildren(doc('p','',String(e)),btn('再試行',refresh,'retry'))}}
 async function start(){const result=await fetch(wasmUrl);if(!result.ok)throw Error('表示エンジンを読み込めません');const {instance}=await WebAssembly.instantiate(await result.arrayBuffer());matchesPhase=instance.exports.visible_in_phase;
  {const v=savedLayout();if(v){if(typeof v.project==='string')project=v.project;if(typeof v.projectPane==='boolean')projectPane=v.projectPane;if(typeof v.listPane==='boolean')listPane=v.listPane;if(v.orientation==='stack'||v.orientation==='side')orientation=v.orientation;projectWidth=savedWidth(v.projectWidth);listWidth=savedWidth(v.listWidth)}}
  await refresh();

@@ -167,16 +167,28 @@ await status('Duet は「# 全体」を読めないので、ここでは依頼�
 fs.rmSync(postFile);
 await click("この読みで送る");
 await status('送れたか分かりません。「スレッドを更新」で確かめてから、送り直してください');
+// 送信ID：結果が分からなければ、自分では送り直さず番号で引く。人が送り直すと同じ番号になる（二重にならない）
+const mails=()=>sent().filter(s=>s.path==='messages');
+assert.equal(mails().length,2,'自分では送り直さない');
+const [refusedId,lostId]=mails().map(s=>s.body.sendId);
+assert(/^[0-9a-f]{32}$/.test(lostId)&&refusedId!==lostId,'断られた送信とは別の番号');
+assert.deepEqual(sent().at(-1),{path:'sends',id:lostId},'番号で引く');
+const sendsFile=path.join(store,'ai-sends.json');
+fs.writeFileSync(sendsFile,JSON.stringify({error:'not_found',message:'x'}));
+await click("この読みで送る");
+await status('@ai に届いていませんでした（保存されていません）。もう一度「この読みで送る」を押してください');
+assert.equal(mails().at(-1).body.sendId,lostId,'届いていなければ、同じ番号で送り直せる');
+fs.rmSync(sendsFile);
 assert.equal(await ev("document.querySelector('.ai-write textarea').value"),draft,'送れなかった写しは残す');
 // 送る
-fs.writeFileSync(postFile,JSON.stringify({ok:true,message:{n:3,ja:draftReading},thread:{id:57},task:{id:'t-261211-009',title:'x'},proposal:null}));
+fs.writeFileSync(postFile,JSON.stringify({ok:true,message:{n:3,ja:draftReading},thread:{id:57},task:{id:'t-261211-009',title:'x'},proposal:null,repeated:true}));
 await click("この読みで送る");
-await status('送りました（#3）　依頼 t-261211-009 ができました');
-assert.deepEqual(sent().at(-1),{path:'messages',body:{text:'#1 '+draft,thread:57}});
+await status('送りました（#3）　依頼 t-261211-009 ができました　前の送信で届いていました');
+assert.deepEqual(sent().at(-1),{path:'messages',body:{text:'#1 '+draft,thread:57,sendId:lostId}});
 await until("document.querySelector('.ai-write textarea')?.value===''",'送ったあとは欄が空');
 assert.equal(await ev("window.__TAURI__.core.invoke('ai_post',{thread:'57&place=all',text:'say (ac.eye)',reading:'x'}).then(()=>'sent',e=>String(e))"),'スレッドの番号を確認してください');
 assert.equal(await ev("window.__TAURI__.core.invoke('ai_post',{thread:'57',text:"+JSON.stringify(draft)+",reading:''}).then(()=>'sent',e=>String(e))"),'検査の結果が、確かめたときと違います。もう一度「読みを確かめる」を押してください');
-assert.equal(sent().filter(s=>s.path==='messages').length,3,'送る本文が出たのは、断られた・分からない・送れたの3回だけ');
+assert.equal(sent().filter(s=>s.path==='messages').length,4,'送る本文が出たのは、断られた・分からない・届いていない・送れたの4回だけ');
 
 await choose('all');
 await until("document.querySelector('.ai-read .ai-place')?.textContent.includes('（この場所は読むだけです）')",'読むだけの場所');
