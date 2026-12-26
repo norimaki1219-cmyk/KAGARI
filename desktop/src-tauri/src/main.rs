@@ -798,7 +798,7 @@ fn main() {
             model_pane::model_bounds,tools_view::feed_action,tools_view::take_activation,tools_view::tool_records,tools_view::guard_task,tools_view::create_task,tools_view::attach_task,
             usage::usage_limits,
             disk::disk_state,disk::disk_setting,disk::disk_watch,disk::disk_clean,disk::disk_big,disk::disk_open,
-            proposals::proposal_facts,proposals::propose_task,materials::task_materials,materials::material_candidates,materials::material_text,materials::material_open,materials::open_cad,
+            proposals::proposal_facts,proposals::propose_task,news_ideas::news_ideas,news_ideas::make_news_ideas,news_ideas::mark_news_idea,materials::task_materials,materials::material_candidates,materials::material_text,materials::material_open,materials::open_cad,
             ai_place::open_ai,ai_place::ai_counts,ai_place::ai_threads,ai_place::ai_messages,ai_place::ai_links,ai_place::ai_link,ai_place::ai_unlink,ai_place::ai_check,ai_place::ai_post,ai_place::ai_read,ai_place::ai_template,ai_place::ai_note_rest,ai_place::ai_ask,
             document_map::document_map,tools_view::save_period,tools_view::task_files,tools_view::start_shell,tools_view::project_graph,tools_view::project_document,tools_view::save_graph,
             attachment
@@ -810,6 +810,7 @@ fn main() {
 mod ai_place;
 mod choices;
 mod proposals;
+mod news_ideas;
 mod usage;
 mod disk;
 mod materials;
