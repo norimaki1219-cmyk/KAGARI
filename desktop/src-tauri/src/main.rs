@@ -795,7 +795,7 @@ fn main() {
             run_review::inspect_run,
             run_review::save_review,
             run_review::move_conversation,
-            browser::browser_open,browser::browser_bounds,browser::browser_act,browser::browser_close,browser::browser_outside,
+            browser::browser_open,browser::browser_bounds,browser::browser_act,browser::browser_leave,browser::browser_close,browser::browser_outside,
             model_pane::model_bounds,tools_view::feed_action,tools_view::take_activation,tools_view::tool_records,tools_view::guard_task,tools_view::create_task,tools_view::attach_task,
             usage::usage_limits,
             disk::disk_state,disk::disk_setting,disk::disk_watch,disk::disk_clean,disk::disk_big,disk::disk_open,

@@ -1,7 +1,7 @@
 //! KAGARI の中で使うブラウザ。メモリを増やさないための決まり：
 //! ・KAGARI の画面と同じ WebView2 の環境を使う（ブラウザ本体・GPU・通信のプロセスを増やさない。増えるのはページの描画だけ）
 //! ・ページは1枚だけ。新しい窓・タブを求められたら、同じ1枚で開く
-//! ・開くまで何も作らない。ブラウザのページを離れたら破棄する。隠れているあいだは止める
+//! ・開くまで何も作らない。ブラウザの画面を離れても、続きから使えるように残す。隠れているあいだは止め、離れているあいだは音も消す
 //! ここで開くページは Tauri を通さずに作るので、KAGARI の命令（invoke）は届かない。
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -30,6 +30,8 @@ thread_local! {
     // 作っている途中に閉じた・開き直したことを見分ける番号
     static TURN: Cell<u64> = const { Cell::new(0) };
     static PLACE: Cell<Option<[i32; 4]>> = const { Cell::new(None) };
+    // ブラウザの画面を離れているか
+    static AWAY: Cell<bool> = const { Cell::new(false) };
 }
 
 /// 入力された文字を、開いてよいアドレスにする。http・https だけ。KAGARI 自身の画面のアドレスは開かない。
@@ -90,6 +92,10 @@ fn report(app: &AppHandle, web: &ICoreWebView2, loading: Option<bool>) {
 fn fail(app: &AppHandle, text: &str) {
     let _ = app.emit("browser-state", serde_json::json!({ "error": text }));
 }
+/// ページを作れなかった（gone：残っているページは無い）
+fn not_made(app: &AppHandle, text: &str) {
+    let _ = app.emit("browser-state", serde_json::json!({ "error": text, "gone": true }));
+}
 /// 破棄する。画面のスレッドで呼ぶ。
 pub fn release() {
     TURN.set(TURN.get() + 1);
@@ -103,6 +109,12 @@ pub fn release() {
         }
     }
 }
+/// 隠れているあいだはページを止め、メモリを返させる
+fn rest(web: &ICoreWebView2) {
+    if let Ok(web) = web.cast::<ICoreWebView2_3>() {
+        let _ = unsafe { web.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())))) };
+    }
+}
 fn arrange() {
     let Some((host, controller, web)) =
         VIEW.with_borrow(|v| v.as_ref().map(|v| (v.host, v.controller.clone(), v.web.clone())))
@@ -110,6 +122,9 @@ fn arrange() {
         return;
     };
     unsafe {
+        if let Ok(web) = web.cast::<ICoreWebView2_8>() {
+            let _ = web.SetIsMuted(AWAY.get());
+        }
         if let Some([x, y, w, h]) = PLACE.get() {
             if let Ok(web) = web.cast::<ICoreWebView2_3>() {
                 let _ = web.Resume();
@@ -120,10 +135,7 @@ fn arrange() {
         } else {
             let _ = controller.SetIsVisible(false);
             let _ = ShowWindow(host, SW_HIDE);
-            // 隠れているあいだはページを止め、メモリを返させる
-            if let Ok(web) = web.cast::<ICoreWebView2_3>() {
-                let _ = web.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))));
-            }
+            rest(&web);
         }
     }
 }
@@ -159,6 +171,10 @@ unsafe fn prepare(app: &AppHandle, web: &ICoreWebView2) -> windows::core::Result
         &NavigationCompletedEventHandler::create(Box::new(move |web, _| {
             if let Some(web) = web {
                 report(&a, &web, Some(false));
+                // 読み込みの途中で離れたページは、読み終えたところで止める
+                if AWAY.get() {
+                    rest(&web);
+                }
             }
             Ok(())
         })),
@@ -237,7 +253,7 @@ fn start(app: AppHandle, parent: HWND, environment: ICoreWebView2Environment, ur
         )
     };
     let Ok(host) = made else {
-        fail(&app, "ブラウザの置き場所を作れませんでした");
+        not_made(&app, "ブラウザの置き場所を作れませんでした");
         return;
     };
     let a = app.clone();
@@ -257,7 +273,9 @@ fn start(app: AppHandle, parent: HWND, environment: ICoreWebView2Environment, ur
             VIEW.set(Some(View { host, controller: controller.clone(), web: web.clone() }));
             arrange();
             web.Navigate(&HSTRING::from(url))?;
-            let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            if !AWAY.get() {
+                let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            }
             Ok(())
         });
         if done.is_err() {
@@ -266,13 +284,13 @@ fn start(app: AppHandle, parent: HWND, environment: ICoreWebView2Environment, ur
             } else {
                 let _ = unsafe { DestroyWindow(host) };
             }
-            fail(&a, "ブラウザを開けませんでした");
+            not_made(&a, "ブラウザを開けませんでした");
         }
         Ok(())
     }));
     if unsafe { environment.CreateCoreWebView2Controller(host, &handler) }.is_err() {
         let _ = unsafe { DestroyWindow(host) };
-        fail(&app, "ブラウザを開けませんでした");
+        not_made(&app, "ブラウザを開けませんでした");
     }
 }
 
@@ -293,9 +311,28 @@ pub fn browser_bounds(window: WebviewWindow, rect: Option<[i32; 4]>) -> Result<(
     let rect = rect.map(|[x, y, w, h]| [x, y, w.max(1), h.max(1)]);
     window
         .run_on_main_thread(move || {
+            let returned = rect.is_some() && AWAY.replace(false);
             if PLACE.replace(rect) != rect {
                 arrange();
             }
+            // 戻ったら、すぐ続きを操作できるようにする
+            if returned {
+                if let Some(c) = VIEW.with_borrow(|v| v.as_ref().map(|v| v.controller.clone())) {
+                    let _ = unsafe { c.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
+                }
+            }
+        })
+        .map_err(|e| e.to_string())
+}
+/// ブラウザの画面を離れる。ページは残し、隠して止める。
+#[tauri::command]
+pub fn browser_leave(window: WebviewWindow) -> Result<(), String> {
+    main_only(&window)?;
+    window
+        .run_on_main_thread(|| {
+            AWAY.set(true);
+            PLACE.set(None);
+            arrange();
         })
         .map_err(|e| e.to_string())
 }
