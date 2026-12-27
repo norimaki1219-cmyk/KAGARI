@@ -64,9 +64,6 @@ assert.equal(await openedUrl(),'https://progress.eda-edamap.workers.dev/#ai');
 assert.equal(await text('.feature-status'),'ブラウザで @ai を開きました');
 await click("判断待ちの提案を開く");
 assert.equal(await openedUrl(),'https://progress.eda-edamap.workers.dev/#ai?proposals=1');
-// 左のメニューのゲーム：画面は切り替えず、決まった URL だけを開く
-await click('ふわふわキャッチを開く');
-assert.equal(await openedUrl(),'https://fuwafuwa-catch.eda-edamap.workers.dev/');
 
 // 2a. 「読んだ」：押した発言の id だけを送り、数が減る。失敗したらボタンは残る（2026-12-24 オーナー決定 D2）
 const readFile=path.join(store,'ai-read.json'),log=path.join(store,'ai-sent.jsonl'),before=fs.readFileSync(summary,'utf8');

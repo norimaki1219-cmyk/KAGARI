@@ -1,18 +1,15 @@
 //! progress の @ai（オーナーとエージェントが発言・依頼・語の提案を書く場所）への入口。
-//! ここではブラウザで開くだけで、鍵は扱わない。開ける先は BASE の下と GAME に限る。
+//! ここではブラウザで開くだけで、鍵は扱わない。開ける先は BASE の下に限る。
 use super::*;
 #[path = "ai_send.rs"]
 mod ai_send;
 const BASE: &str = "https://progress.eda-edamap.workers.dev/#ai";
-/// 左のメニューから開くゲーム「ふわふわキャッチ」。
-const GAME: &str = "https://fuwafuwa-catch.eda-edamap.workers.dev/";
 fn word(s: &str) -> bool {
     !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 pub fn address(target: &str, place: &str, thread: &str) -> Result<String, String> {
     match target {
         "home" => Ok(BASE.into()),
-        "game" => Ok(GAME.into()),
         "proposals" => Ok(format!("{BASE}?proposals=1")),
         "thread" => {
             if !word(place) {
@@ -1136,7 +1133,6 @@ mod tests {
     #[test]
     fn fixed_targets() {
         assert_eq!(address("home", "", "").unwrap(), "https://progress.eda-edamap.workers.dev/#ai");
-        assert_eq!(address("game", "", "").unwrap(), "https://fuwafuwa-catch.eda-edamap.workers.dev/");
         assert_eq!(address("proposals", "", "").unwrap(), "https://progress.eda-edamap.workers.dev/#ai?proposals=1");
         assert_eq!(address("thread", "duet", "57").unwrap(), "https://progress.eda-edamap.workers.dev/#ai?place=duet&thread=57");
     }
