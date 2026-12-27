@@ -349,3 +349,4 @@ body.pane-sizing{cursor:col-resize;user-select:none}
 .ai-pair .ai-copy-fold{margin-top:4px}
 /* 一覧の終わりの「完了 n件も表示」 */
 .done-note{margin:8px 0 12px;min-height:28px;padding:2px 10px;font-size:12px;color:#526173}
+.feature-page.browser-page{display:flex;flex-direction:column;gap:6px;overflow:hidden;padding:8px 12px}.browser-bar{display:flex;gap:6px;align-items:center}.browser-bar input{flex:1;min-width:0}.browser-bar .flip svg{transform:scaleX(-1)}.browser-area{flex:1;min-height:0;border:1px solid var(--line)}.browser-page .feature-status{box-sizing:border-box;flex:none;height:26px;margin:0;padding-block:0;overflow:hidden;white-space:nowrap}

@@ -780,7 +780,7 @@ fn main() {
                 let _ = w.set_focus();
             }
         }))
-        .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release()}})
+        .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release();browser::release()}})
         .invoke_handler(tauri::generate_handler![
             workspace,build_info,run_glances,run_replies,approvals,answer_approval,move_task,set_task_project,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
             week_plan,
@@ -795,6 +795,7 @@ fn main() {
             run_review::inspect_run,
             run_review::save_review,
             run_review::move_conversation,
+            browser::browser_open,browser::browser_bounds,browser::browser_act,browser::browser_close,browser::browser_outside,
             model_pane::model_bounds,tools_view::feed_action,tools_view::take_activation,tools_view::tool_records,tools_view::guard_task,tools_view::create_task,tools_view::attach_task,
             usage::usage_limits,
             disk::disk_state,disk::disk_setting,disk::disk_watch,disk::disk_clean,disk::disk_big,disk::disk_open,
@@ -808,6 +809,7 @@ fn main() {
 }
 
 mod ai_place;
+mod browser;
 mod choices;
 mod proposals;
 mod usage;
