@@ -25,6 +25,31 @@ pub fn refresh_claude_usage()->i32{
         }
     }
 }
+// Claude Code に文を1つ渡して、答え（CLI の JSON のまま）をもらう（タスクも履歴も作らない）。道具・MCP・設定は使わせないので、読み書きや実行はできない。
+// 答えが来ない・失敗のときは、画面に出す理由を返す。
+pub fn ask_claude(prompt:&str,model:&str,seconds:u64)->std::result::Result<String,String>{
+    use std::{io::{Read,Write},process::Stdio,time::{Duration,Instant}};
+    let cli=client::find(1).map_err(|_|"Claude Code の CLI が見つかりません")?;
+    let mut child=Command::new(cli)
+        .args(["-p","--output-format","json","--no-session-persistence","--tools","","--strict-mcp-config","--setting-sources","","--model",model])
+        .current_dir(std::env::temp_dir()).creation_flags(0x08000000)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e|format!("Claude Code を起動できません：{e}"))?;
+    // 書き込みと読み取りは別の流れで行う（片方の管が詰まって止まらないように）
+    let (mut stdin,mut stdout)=(child.stdin.take().ok_or("Claude Code に渡せません")?,child.stdout.take().ok_or("Claude Code から読めません")?);
+    let text=prompt.to_string();
+    std::thread::spawn(move||{let _=stdin.write_all(text.as_bytes());});
+    let reader=std::thread::spawn(move||{let mut out=Vec::new();let _=stdout.read_to_end(&mut out);out});
+    let start=Instant::now();
+    loop {
+        match child.try_wait(){
+            Ok(Some(_))=>break,
+            Ok(None) if start.elapsed()<Duration::from_secs(seconds)=>std::thread::sleep(Duration::from_millis(100)),
+            _=>{let _=child.kill();let _=child.wait();return Err(format!("Claude Code の答えが {seconds} 秒で届きませんでした"));}
+        }
+    }
+    let out=reader.join().map_err(|_|"Claude Code の答えを読めません")?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
 // parent は親にするタスク（なければ最上位）。登録と親の設定は1回の保存で行う（登録だけ成功して親が付かない、を作らない）。
 // 親は「親タスクを変更」と同じ決まり（同じプロジェクトのタスク）。合わなければ何も足さない。
 // more は登録のときに入れる（期限・完了条件・ピン）。形の決まりは編集（edit_task・set_pin）と同じで、合わなければ何も足さない。
