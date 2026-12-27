@@ -1,5 +1,5 @@
 // KAGARI の中のブラウザの検証。隔離した保存フォルダーと、この PC の中だけの見本ページを使う。
-// 見るもの：開くまで作らない・1枚だけ・離れたら消える・隠れたら止まる・KAGARI の命令が届かない・http(s) 以外を開かない。
+// 見るもの：開くまで作らない・1枚だけ・離れても読み直さずに続きから出る・隠れたら止まる・KAGARI の命令が届かない・http(s) 以外を開かない。
 const http=require('node:http');
 const {launch,taskRow,writeSpace,wait,assert,fs,path}=require('./harness.cjs');
 (async()=>{
@@ -68,12 +68,22 @@ await wait(1000);assert.ok(await ticks()-from>ran,'閉じても動き出さな�
 await click('いつものブラウザで開く');
 const out=path.join(store,'opened-url.txt');for(let i=0;i<50&&!fs.existsSync(out);i++)await wait(100);
 assert.equal(fs.readFileSync(out,'utf8'),base+'/a');
-// 10. 離れたら破棄し、戻ったら最後のアドレスを開く
-await click('ホーム');await count(0,'離れたら0枚');
-const before=hits['/a'];await click('ブラウザ');await count(1,'戻ると1枚');await until(address+"==="+JSON.stringify(base+'/a'),'最後のアドレス');
-for(let i=0;i<50&&hits['/a']===before;i++)await wait(100);assert.ok(hits['/a']>before);
-// 11. 開いてすぐ離れても残らない
-await click('ホーム');await count(0,'0枚');await click('ブラウザ');await click('ホーム');await wait(2000);await count(0,'すぐ離れても0枚');
+// 10. サイドメニューで離れると隠れて止まり、戻ると読み直さずに続きから出る（2026-12-27 オーナーの依頼）
+const reads=hits['/a'],left=await ticks();
+for(const other of ['ホーム','AIニュース']){
+ await click(other);await until("!document.querySelector('.browser-page')",other);await wait(4000);
+ await click('ブラウザ');
+ await until(address+"==="+JSON.stringify(base+'/a')+"&&document.querySelector('.browser-area').title==='見本 /a'&&!document.querySelector('[aria-label=\"次のページ\"]').disabled",'続きのアドレス・題・ボタン');
+}
+const stayed=await ticks()-left;
+assert.equal(await inPage((_,run)=>run('window.mark')),1,'戻ったらページが読み直しになった');assert.equal(hits['/a'],reads,'戻ったら読みに行った');
+assert.ok(stayed>=0&&stayed<90,'離れているあいだも動いていた（50ミリ秒ごとの数え '+stayed+'）');
+await wait(1000);assert.ok(await ticks()-left>stayed,'戻っても動き出さない');
+await inPage(async(_,run)=>{let size;for(let i=0;i<50&&(size=await run("innerWidth+','+innerHeight"))!==area;i++)await wait(100);assert.equal(size,area,'戻ったあとの大きさ')});
+// 11. 開いてすぐ離れても1枚のまま。戻ると、そのページが読み直さずに出る
+await type(base+'/c');await click('ホーム');await wait(2000);assert.equal((await pages()).length,1,'すぐ離れても1枚');assert.equal(hits['/c'],1);
+await click('ブラウザ');await until(address+"==="+JSON.stringify(base+'/c')+"&&document.querySelector('.browser-area').title==='見本 /c'",'離れているあいだに開いたページ');
+assert.equal(hits['/c'],1,'戻ったら読みに行った');
 if(process.env.KAGARI_BROWSER_MORE)await require(process.env.KAGARI_BROWSER_MORE)({k,pages,inPage,count,type,base,wait,rootDir});
 console.log('KAGARI の中のブラウザの検証：PASS');
 }finally{k.close();server.close()}
