@@ -1057,6 +1057,8 @@ function render(){
   // 同梱の 3D CAD「KATACHI」のショートカット（@ai の上）。画面を切り替えず、KATACHI を別の窓で起動する。
   if(route==='ai')header.append(btn('KATACHI（3D CAD）を開く',()=>invoke('open_cad').then(()=>msg('KATACHI（3D CAD）を開きました'),e=>msg(String(e),true)),'cad','',true));
   const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');if(route==='ai')b.dataset.ai='';header.append(b)}
+ // ゲーム「ふわふわキャッチ」のショートカット。画面を切り替えず、いつものブラウザで開く。
+ header.append(btn('ふわふわキャッチを開く',()=>invoke('open_ai',{target:'game'}).then(()=>msg('ブラウザでふわふわキャッチを開きました'),e=>msg(String(e),true)),'game','',true));
  const reload=btn('更新',()=>refresh(),'retry','',true);reload.classList.add('reload');header.append(reload);app.append(header);
  if(mode.startsWith('tool/')){const host=doc('main','tools feature-page');app.append(host);mountTool(mode.slice(5),host)}
  else if(mode==='modules'){app.append(modulePage({space,view:moduleView,doc,btn,icon,selector,invoke,projName,taskName,markdown,openTask:t=>openRecord(t,'','request')}))}
