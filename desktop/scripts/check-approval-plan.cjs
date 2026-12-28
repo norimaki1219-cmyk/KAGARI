@@ -23,8 +23,6 @@ function summary(items,dir){
 const PROMPT_LIMIT=120000,WORKER_LIMIT=300000,CLEANUP_LIMIT=60000;
 
 async function answer(items,decision){
- // 不正な計画は承認を出さずに終了する。
- if(!decision)return;
  let file;
  for(const end=Date.now()+PROMPT_LIMIT;!file&&Date.now()<end;){
   await wait(25);
@@ -33,20 +31,16 @@ async function answer(items,decision){
  assert.ok(file,'承認が出なかった');
  const text=fs.readFileSync(file,'utf8');
  assert.equal(text,summary(items,process.cwd()));
- await reply(file,decision+text);
-}
-function reply(file,message){
- return new Promise((resolve,reject)=>{
-  const pipe=net.connect('\\\\.\\pipe\\kagari-'+file.slice(0,-8),()=>pipe.end(message));
+ // 答えずに、承認待ちのまま CLI が落ちる
+ if(decision==='gone'){fs.writeSync(2,'架空の CLI が落ちた理由\n');process.exit(3)}
+ await new Promise((resolve,reject)=>{
+  const pipe=net.connect('\\\\.\\pipe\\kagari-'+file.slice(0,-8),()=>pipe.end(decision+text));
   pipe.once('error',reject).once('close',resolve);
  });
 }
-// 架空の CLI の側で検証に失敗したら、理由を残し、出ている承認を断って Worker を終わらせる（答えを待ち続けて、理由が時間切れに化けるため）。
-async function giveUp(e){
+// 架空の CLI の側で検証に失敗したら、理由を残して終わる（Worker は CLI が終わったのを見て、待つのをやめる）。
+function giveUp(e){
  fs.writeFileSync('cli-error.txt',e.stack);
- for(const file of fs.readdirSync('.').filter(name=>name.endsWith('.pending')))await reply(file,'X').catch(()=>{});
- // Worker が相手（この node）を確かめてから答えを読み終えるまで残る
- for(const end=Date.now()+PROMPT_LIMIT;Date.now()<end&&fs.readdirSync('.').some(name=>name.endsWith('.pending'));)await wait(25);
  process.exit(1);
 }
 
@@ -58,8 +52,11 @@ async function fakeCli(){
  const session_id='test-session',cwd=process.cwd();
  async function review(commands){
   send({type:'result',session_id,result:'```kagari-command-plan\n'+JSON.stringify(commands)+'\n```'});
-  await answer(commands,decision);
+  // 不正な計画は承認を出さずに終了する。
+  if(decision)await answer(commands,decision);
   if(decision==='A')assert.equal((await receive()).type,'user');
+  // 本物の CLI と同じく、断られても入力が閉じられるまで残る
+  else assert.ok((await input.next()).done);
  }
  let call=0;
  async function request(item,expected){
@@ -112,7 +109,7 @@ function check(items,decision,problem,changes=[]){
   const files=fs.readdirSync(cwd);
   assert.ok(!files.some(f=>f.endsWith('.pending')));
   const records=files.filter(f=>f.startsWith('human-decision-')).sort();
-  const batches=decision?[items]:[];
+  const batches=decision==='A'||decision==='D'?[items]:[];
   if(changes.length)batches.push(changes);
   assert.equal(records.length,batches.length);
   for(const [i,batch] of batches.entries()){
@@ -128,8 +125,9 @@ else{
  const items=plan(4);
  check(items,'A',null,[{...items[0],timeout:1},{...items[1],command:'echo changed'}]);
  check(plan(2),'D',/利用者が事前計画を拒否/);
+ check(plan(2),'gone',/^承認を待っている間に、AI の CLI が終了しました。.*\r?\n架空の CLI が落ちた理由\r?\nCLI exit 3\r?\n$/);
  for(const items of [[],plan(33),plan(1)[0]])check(items,null,/1～32件/);
  check([plan(1)],null,/表示できない操作/);
  check([...plan(1),{...plan(2)[1],timeout:0}],null,/タイムアウト値が不正/);
- console.log('コマンド計画の一括承認・拒否・件数・入力の検証：成功');
+ console.log('コマンド計画の一括承認・拒否・承認待ち中の CLI の終了・件数・入力の検証：成功');
 }
