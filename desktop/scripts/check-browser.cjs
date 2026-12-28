@@ -7,7 +7,9 @@ const rootDir=path.resolve(process.argv[2]),project=path.join(rootDir,'project')
 writeSpace(rootDir,project,[taskRow({project,title:'ブラウザの仕事',id:'c'.repeat(32)})]);
 const hits={};
 const server=http.createServer((q,r)=>{hits[q.url]=(hits[q.url]||0)+1;r.writeHead(200,{'content-type':'text/html; charset=utf-8'});
- r.end('<title>見本 '+q.url+'</title><body style="margin:0"><a id="new" target="_blank" href="/b" style="display:block;height:200px">次</a><script>window.n=0;setInterval(()=>window.n++,50)</script>')});
+ r.write('<title>見本 '+q.url+'</title><body style="margin:0"><a id="new" target="_blank" href="/b" style="display:block;height:200px">次</a><script>window.n=0;setInterval(()=>window.n++,50)</script>');
+ // /slow は、読み込みが3秒終わらないページ
+ setTimeout(()=>r.end(),q.url==='/slow'?3000:0)});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const base='http://127.0.0.1:'+server.address().port;
 const k=await launch(rootDir,PORT);
@@ -84,6 +86,13 @@ await inPage(async(_,run)=>{let size;for(let i=0;i<50&&(size=await run("innerWid
 await type(base+'/c');await click('ホーム');await wait(2000);assert.equal((await pages()).length,1,'すぐ離れても1枚');assert.equal(hits['/c'],1);
 await click('ブラウザ');await until(address+"==="+JSON.stringify(base+'/c')+"&&document.querySelector('.browser-area').title==='見本 /c'",'離れているあいだに開いたページ');
 assert.equal(hits['/c'],1,'戻ったら読みに行った');
+// 12. 読み込み中に開けないアドレスを入れたら、読み込みが終わっても理由の文が残り、次に開くと消える
+const done=()=>inPage((_,run)=>run('document.readyState'));
+await type(base+'/slow');await until(said+"==='読み込み中…'",'読み込み中の文');await type('file:///C:/');
+await until(said+"==='開けるのは http・https のページだけです'",'読み込み中のエラー');assert.notEqual(await done(),'complete','読み込みが先に終わった');
+for(let i=0;i<100&&await done()!=='complete';i++)await wait(100);assert.equal(await done(),'complete');await wait(500);
+assert.equal(await ev(said),'開けるのは http・https のページだけです','読み込みが終わったらエラーの文が消えた');
+await type(base+'/d');await until(address+"==="+JSON.stringify(base+'/d')+"&&"+said+"===''",'次に開くと文が消える');
 if(process.env.KAGARI_BROWSER_MORE)await require(process.env.KAGARI_BROWSER_MORE)({k,pages,inPage,count,type,base,wait,rootDir});
 console.log('KAGARI の中のブラウザの検証：PASS');
 }finally{k.close();server.close()}
