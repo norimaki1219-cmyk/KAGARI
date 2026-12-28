@@ -1060,6 +1060,8 @@ function render(){
   const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');if(route==='ai')b.dataset.ai='';header.append(b)}
  // ゲーム「ふわふわキャッチ」のショートカット。KAGARI の中のブラウザで開く。
  header.append(btn('ふわふわキャッチを開く',()=>{browse(GAME);openTool('browser')},'game','',true));
+ // ゲーム「CHROMARCH」のショートカット。最新の本編を別の窓で起動する（chromarch.rs）。
+ header.append(btn('CHROMARCH を起動',()=>invoke('open_chromarch').then(text=>msg(text),e=>msg(String(e),true)),'execute','',true));
  const reload=btn('更新',()=>refresh(),'retry','',true);reload.classList.add('reload');header.append(reload);app.append(header);
  if(mode==='tool/browser'){const page=doc('main','tools feature-page');app.append(page);browserView({page,doc,btn,invoke})}
  else if(mode.startsWith('tool/')){const host=doc('main','tools feature-page');app.append(host);mountTool(mode.slice(5),host)}
