@@ -19,11 +19,21 @@ if(!$all){throw '回す検証がありません'}
 if($List){$all; return}
 # この回だけの一時フォルダーを作り、その中で回す（各検証の kg-* はこの中にできる）。
 # 後片付けで止める・消すのは、この中の物だけ。同じ時に回しているほかの検証（ほかのセッション）と、ふだんの KAGARI には触れない（2026-12-19）。
+# 置き場所は %LOCALAPPDATA%\Temp（Windows の入っているドライブ）。%TEMP% を遅いドライブへ移したPCで、そのドライブが詰まると
+# 画面が出るまで1分近くかかり、不具合と見分けられなかったため（2026-12-28）。そこに作れないときだけ %TEMP% を使う。
 $temp=$env:TEMP; $tmp=$env:TMP
-$run=Join-Path $temp ('kgrun-'+[guid]::NewGuid().ToString('N').Substring(0,8))
-$null=New-Item -ItemType Directory $run
+$places=[string[]]@($(if($env:LOCALAPPDATA){Join-Path $env:LOCALAPPDATA 'Temp'}),$temp | Where-Object { $_ })
+$run=$null
+foreach($place in $places){
+ if(!(Test-Path -LiteralPath $place -PathType Container)){continue}
+ $made=Join-Path $place ('kgrun-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+ try{ $null=New-Item -ItemType Directory $made -ErrorAction Stop; $run=$made; break }catch{ "注意：$place に検証用のフォルダーを作れません：$($_.Exception.Message)" }
+}
+if(!$run){throw "検証用のフォルダーを作れる場所がありません：$($places -join '・')"}
+"検証の置き場所：$run"
 # 通知の起動先（kagari-task）は、検証の中の送信が検証用の EXE に書き換える。終わったら元に戻す。
 # 元の値は、検証用でない値を見たときに控える（控えは回をまたいで共有する。重なって回しても、最後に終わった回が元へ戻せる）。
+# 控えの場所は %TEMP% のまま変えない（置き場所を変える前の版を回しているほかのセッションとも共有するため）。
 $key=if($env:KAGARI_CHECK_PROTOCOL_KEY){$env:KAGARI_CHECK_PROTOCOL_KEY}else{'HKCU:\Software\Classes\kagari-task\shell\open\command'}
 $memo=Join-Path $temp ('kagari-check-protocol-'+($key -replace '[^A-Za-z0-9]','_')+'.txt')
 function Get-Launch{ $item=Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue; if($item){ $item.'(default)' } }
