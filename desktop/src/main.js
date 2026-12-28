@@ -1,5 +1,6 @@
 import {modulePage} from './modules.js';
 import {toolDialog} from './tool-dialog.js';
+import {browserView,browse,GAME} from './browser-view.js';
 import {aiLabel,aiTotal,askFold,askFor} from './ai-view.js';
 import {materialsFold} from './materials-view.js';
 import {projectTree,projectLabel,savedLayout,saveLayout} from './project-tree.js';
@@ -36,7 +37,7 @@ const tools = [
   ['news','news','AIニュース','記事・収集・タスク化'],['jobs','jobs','生成AI案件','募集・巡回'],
   ['guard','guard','SHIRANUI','監視・判断・調査'],['culture','culture','モデル培養','モデル・観測室'],
   ['skills','skills','スキル','定義・取り込み・設定'],['ai','ai','@ai','発言・依頼・提案'],
-  ['proposals','improve','改善提案','記録からの提案・下書き']
+  ['proposals','improve','改善提案','記録からの提案・下書き'],['browser','browser','ブラウザ','ページを KAGARI の中で開く']
 ];
 const app = document.querySelector('#app');
 let space, matchesPhase, current, turns = [], pickedGroup = '', pickedTurn = '', loadId = 0, historyError = '';
@@ -1053,12 +1054,17 @@ function render(){
    const b=btn(title,()=>id==='modules'?showModules():navigate(id),k,mode===id?'active':'',true);b.setAttribute('aria-current',mode===id?'page':'false');header.append(b);
  }
  
- for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan','ai'].includes(item[0]))){
+ for(const [route,glyph,label] of tools.filter(item=>['terminal','culture','guard','news','jobs','plan','ai','browser'].includes(item[0]))){
   // 同梱の 3D CAD「KATACHI」のショートカット（@ai の上）。画面を切り替えず、KATACHI を別の窓で起動する。
   if(route==='ai')header.append(btn('KATACHI（3D CAD）を開く',()=>invoke('open_cad').then(()=>msg('KATACHI（3D CAD）を開きました'),e=>msg(String(e),true)),'cad','',true));
   const active=mode==='tool/'+route;const b=btn(label,()=>openTool(route),glyph,active?'active':'',true);b.setAttribute('aria-current',active?'page':'false');if(route==='ai')b.dataset.ai='';header.append(b)}
+ // ゲーム「ふわふわキャッチ」のショートカット。KAGARI の中のブラウザで開く。
+ header.append(btn('ふわふわキャッチを開く',()=>{browse(GAME);openTool('browser')},'game','',true));
+ // ゲーム「CHROMARCH」のショートカット。最新の本編を別の窓で起動する（chromarch.rs）。
+ header.append(btn('CHROMARCH を起動',()=>invoke('open_chromarch').then(text=>msg(text),e=>msg(String(e),true)),'execute','',true));
  const reload=btn('更新',()=>refresh(),'retry','',true);reload.classList.add('reload');header.append(reload);app.append(header);
- if(mode.startsWith('tool/')){const host=doc('main','tools feature-page');app.append(host);mountTool(mode.slice(5),host)}
+ if(mode==='tool/browser'){const page=doc('main','tools feature-page');app.append(page);browserView({page,doc,btn,invoke})}
+ else if(mode.startsWith('tool/')){const host=doc('main','tools feature-page');app.append(host);mountTool(mode.slice(5),host)}
  else if(mode==='modules'){app.append(modulePage({space,view:moduleView,doc,btn,icon,selector,invoke,projName,taskName,markdown,openTask:t=>openRecord(t,'','request')}))}
  else if(mode==='overview'){app.append(overview())}else{
   const strip=phaseBar(space.tasks.filter(t=>!project||t.project===project));
@@ -1241,8 +1247,10 @@ async function refresh(){try{
  loadAi();
  await loadSpace();
  try{await loadGlance();glanceDue=false}catch{}
- if(mode!=='work')render();else await choose(keptTask())}catch(e){app.replaceChildren(doc('p','',String(e)),btn('再試行',refresh,'retry'))}}
-async function start(){const result=await fetch(wasmUrl);if(!result.ok)throw Error('表示エンジンを読み込めません');const {instance}=await WebAssembly.instantiate(await result.arrayBuffer());matchesPhase=instance.exports.visible_in_phase;
+ // ブラウザの画面は、描き直すとページが読み直しになるので、数だけ差し替える
+ if(mode==='tool/browser'&&app.querySelector('.browser-page')){paintAi();paintGlance()}
+ else if(mode!=='work')render();else await choose(keptTask())}catch(e){app.replaceChildren(doc('p','',String(e)),btn('再試行',refresh,'retry'))}}
+async function start(){invoke('browser_close').catch(()=>{});const result=await fetch(wasmUrl);if(!result.ok)throw Error('表示エンジンを読み込めません');const {instance}=await WebAssembly.instantiate(await result.arrayBuffer());matchesPhase=instance.exports.visible_in_phase;
  {const v=savedLayout();if(v){if(typeof v.project==='string')project=v.project;if(typeof v.projectPane==='boolean')projectPane=v.projectPane;if(typeof v.listPane==='boolean')listPane=v.listPane;if(v.orientation==='stack'||v.orientation==='side')orientation=v.orientation;projectWidth=savedWidth(v.projectWidth);listWidth=savedWidth(v.listWidth)}}
  await refresh();
  async function activate(){const key=await invoke('take_activation');if(!key)return;

@@ -110,7 +110,7 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
     const history=doc('details','tool-record');history.append(doc('summary','','巡回履歴'));for(const h of newsState.history)history.append(doc('p','',[h.Key,h.status,h.count+'件',h.error].filter(Boolean).join('　')));
     body.append(controls,settings,history)
    }else{
-    const services=await api('guard-services'),span=feedSpan(rows),clock=ms=>new Date(ms).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+    const services=await api('guard-services'),span=feedSpan(rows,records.scope),sent=span?.sent,clock=ms=>new Date(ms).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
     body.append(doc('small','muted',[...services,records.source,stamp(records.time)].filter(Boolean).join('　')));
     // 開いたときは「確認する」だけを、同じ動きを1行にまとめて出す。「すべて」は、まとめない元の一覧
     const groups=groupAlerts(rows),tabs=doc('div','guard-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label','検知の見せ方');
@@ -118,7 +118,8 @@ export async function toolDialog(route,{host,space,project,current,doc,btn,selec
      const b=btn(label,()=>{view=id;paint()},undefined,'guard-tab');b.dataset.view=id;b.append(doc('strong','',String(part?part.length:rows.length)),doc('small','',part?'種類（'+part.reduce((n,g)=>n+g.items.length,0)+'件）':'件'));tabs.append(b);
     }
     shapes=groups;view='look';body.append(tabs);
-    if(span?.full)body.append(doc('small','guard-span','ここに出るのは新しい'+rows.length+'件だけです（'+clock(span.from)+' から）。それより前の検知は、重要な物もこの一覧にはありません。'));
+    if(sent)body.append(doc('small',sent.cut?'guard-span':'muted guard-scope',sent.text));
+    else if(span?.full)body.append(doc('small','guard-span','ここに出るのは新しい'+rows.length+'件だけです（'+clock(span.from)+' から）。それより前の検知は、重要な物もこの一覧にはありません。'));
    }
    layout.append(list,reader);body.append(layout);
    // 新着（まだ開いていない記事）とピンの数・印を、一覧を作り直さずに直す
