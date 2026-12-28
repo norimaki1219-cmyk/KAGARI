@@ -42,14 +42,14 @@ fn read_json(path:PathBuf)->Result<Value,String>{
 fn guard_records()->Result<Value,String>{
     let shared=std::env::var_os("ProgramData").map(PathBuf::from);
     if let Some(feed)=shared.and_then(|p|read_json(p.join("LocalGuardAI/alert-feed.json")).ok()) {
-        if feed["alerts"].is_array(){return Ok(json!({"source":"監視フィード","time":feed["generatedUtc"],"alerts":feed["alerts"]}))}
+        if feed["alerts"].is_array(){return Ok(json!({"source":"監視フィード","time":feed["generatedUtc"],"scope":feed["scope"],"alerts":feed["alerts"]}))}
     }
     let dir=std::env::var_os("LOCALAPPDATA").ok_or("ユーザーの履歴フォルダーが見つかりません")?;
     let html=fs::read_to_string(PathBuf::from(dir).join("LocalGuardAI/alerts.html")).map_err(|_|"監視フィードと保存履歴を読み込めません。SHIRANUIの履歴同期を確認してください。")?;
     let payload=html.split_once("<script id=\"alert-data\" type=\"application/json\">").and_then(|(_,s)|s.split_once("</script>")).ok_or("保存履歴のデータが見つかりません")?.0;
     let data:Value=serde_json::from_str(payload).map_err(|_|"保存履歴を解析できません")?;
     if !data["alerts"].is_array(){return Err("保存履歴のアラート一覧を読み込めません".into())}
-    Ok(json!({"source":"保存履歴","time":data["generatedUtc"],"alerts":data["alerts"]}))
+    Ok(json!({"source":"保存履歴","time":data["generatedUtc"],"scope":data["scope"],"alerts":data["alerts"]}))
 }
 // 検知1件から、調査タスクの（番号・名前・検知記録）を作る。並びは旧版と同じ：最終検知　重要度　ルール／理由／ファイル。
 pub fn guard_note(v:&Value)->Option<(u64,String,String)>{
