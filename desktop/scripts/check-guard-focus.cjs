@@ -40,7 +40,7 @@ assert.equal(await text('.feed-reader h3'),'wscript.exe');
 // 高い検知の行は、ほかの行と違う色で出る
 const color=label=>ev("getComputedStyle([...document.querySelectorAll('.guard-row')].find(b=>b.getAttribute('aria-label').startsWith("+q(label)+"))).borderLeftColor");
 assert.notEqual(await color('高'),await color('注意'));
-// 200件の上限に当たっていることを、いつからの記録かと一緒に知らせる
+// 件数のない古い書き出しでは、200件の上限に当たっていることを、いつからの記録かと一緒に知らせる
 assert((await text('.guard-span')).includes('新しい200件だけ'));
 
 // 2. まとめた中身は1件も消えない。場所も全部見える。一時フォルダーの物には「問題なし」で減ると書かない
@@ -73,7 +73,18 @@ write([{...rows[0],verdict:'benign'}]);await open();assert.equal((await names())
 // 6. 確認する物がなければ、そう言う（空の一覧で終わらせない）
 write(rows.slice(-3));await open();
 assert.equal(await text('.feed-reader'),'確認が必要な検知はありません。');assert.equal(await ev("!!document.querySelector('.guard-span')"),false);
+// 7. 段ごとの件数がある書き出しでは、SHIRANUI の履歴の足元と同じ文で出す（「新しい200件だけ」とは言わない）
+const reopen=async(list,scope)=>{fs.writeFileSync(feed,JSON.stringify({generatedUtc:'2026-12-11T12:30:00Z',scope,alerts:list}));await click('ホーム');await until("!document.querySelector('.guard-tab')",'検知の画面を離れる');await open()};
+const scope={important:{shown:2,total:2},medium:{shown:34,total:1234},low:{shown:164,total:5678}};
+await reopen(rows,scope);
+assert.equal(await text('.guard-span'),'保存している記録のうち、新しい順に 緊急・高・要確認 2 / 2件、注意 34 / 1,234件、低 164 / 5,678件 を表示。');
+assert.equal((await text('body')).includes('新しい200件だけ'),false);
+// 全部出ているときも件数は出すが、注意の色にはしない。形の合わない件数は使わず、これまでの知らせに戻る
+await reopen(rows,{important:{shown:2,total:2},medium:{shown:34,total:34},low:{shown:164,total:164}});
+assert.equal(await ev("!!document.querySelector('.guard-span')"),false);assert((await text('.guard-scope')).includes('低 164 / 164件'));
+await reopen(rows,{important:{shown:3,total:2},medium:{shown:34,total:34}});
+assert.equal(await ev("!!document.querySelector('.guard-scope')"),false);assert((await text('.guard-span')).includes('新しい200件だけ'));
 assert.deepEqual(fs.readdirSync(path.dirname(feed)),['alert-feed.json']);
-console.log('PASS guard-focus: '+JSON.parse(before).alerts.length+' alerts -> 6 rows to check, highest first, nothing dropped, low kept apart, unknown/suspicious shown, 200 limit told, task reused');
+console.log('PASS guard-focus: '+JSON.parse(before).alerts.length+' alerts -> 6 rows to check, highest first, nothing dropped, low kept apart, unknown/suspicious shown, counts per level told (200 limit for old feeds), task reused');
 }finally{k.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

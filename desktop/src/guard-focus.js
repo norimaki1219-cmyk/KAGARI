@@ -30,9 +30,18 @@ export function groupAlerts(rows){
   return {items,latest:items[0],top,look:needsLook(items[0]),count:items.reduce((n,v)=>n+(v.occurrences||1),0),parent:parent(items[0])};
  }).sort((a,b)=>level(b.top)-level(a.top)||(b.top.score||0)-(a.top.score||0)||time(b.latest)-time(a.latest));
 }
-// 渡された検知がいつからの物か（SHIRANUI は新しい200件だけを書き出すので、それより前は一覧に出ない）
+// SHIRANUI が保存している検知のうち、段ごとに何件がここに来ているか（書き出しの scope。文は SHIRANUI の履歴の足元と同じ）。
+// 件数のない古い書き出し・形の合わない物は null
+const TIERS=[['important','緊急・高・要確認'],['medium','注意'],['low','低']];
+export function feedScope(scope){
+ const tiers=TIERS.map(([key,label])=>({label,shown:scope?.[key]?.shown,total:scope?.[key]?.total}));
+ if(!tiers.every(t=>Number.isInteger(t.shown)&&Number.isInteger(t.total)&&t.shown>=0&&t.total>=t.shown))return null;
+ const n=v=>v.toLocaleString('ja-JP');
+ return {text:'保存している記録のうち、新しい順に '+tiers.map(t=>t.label+' '+n(t.shown)+' / '+n(t.total)+'件').join('、')+' を表示。',cut:tiers.some(t=>t.shown<t.total)};
+}
+// 渡された検知がいつからの物か。full は、件数のない古い書き出し（新しい200件だけ）の上限に当たっているか
 export const FEED_LIMIT=200;
-export function feedSpan(rows){
+export function feedSpan(rows,scope){
  const times=rows.flatMap(v=>[Date.parse(v.first_utc),Date.parse(v.last_utc)]).filter(Number.isFinite);
- return times.length?{from:Math.min(...times),to:Math.max(...times),full:rows.length>=FEED_LIMIT}:null;
+ return times.length?{from:Math.min(...times),to:Math.max(...times),full:rows.length>=FEED_LIMIT,sent:feedScope(scope)}:null;
 }
