@@ -2,6 +2,8 @@
 // メモリを増やさないため、アドレスを開くまでページを作らない。この画面を離れたら隠して止め、戻ったら読み直さずに続きから出す。
 import {tell} from './alert-text.js';
 export const GAME='https://fuwafuwa-catch.eda-edamap.workers.dev/';
+// 読み込みが終わったときに消すのは、この文だけ。エラーの文は、次に開くまで残す
+const LOADING='読み込み中…';
 // kept は残してあるページの状態（無ければ null）。離れているあいだの変化も受け取る
 let last='',wanted='',shown=null,kept=null,paint=null,hearing=false;
 // 開くアドレスを決める。そのページが残っていれば、読み直さずに続きを出す
@@ -15,7 +17,8 @@ function hear({payload:s}){
  else{
   if(/^https?:/.test(s.url))last=s.url;
   Object.assign(kept,{back:s.back,forward:s.forward,title:s.title||''});
-  if(s.loading!=null)kept.note=[s.loading?'読み込み中…':'',false];
+  if(s.loading)kept.note=[LOADING,false];
+  else if(s.loading===false&&kept.note[0]===LOADING)kept.note=['',false];
  }
  const note=kept.note;
  // ページを作れなかったときは、次に画面を出したときに開き直す
@@ -59,7 +62,7 @@ export function browserView({page,doc,btn,invoke}){
  sizes.observe(area);covers.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','open']});
  window.addEventListener('resize',place);document.addEventListener('visibilitychange',place);
  paint=(s,note)=>{
-  if(s.error||s.loading!=null)tell(status,...note);
+  if(s.error||s.loading||s.loading===false&&status.textContent===LOADING)tell(status,...note);
   if(!s.error&&document.activeElement!==field)field.value=last;
   buttons();
  };
