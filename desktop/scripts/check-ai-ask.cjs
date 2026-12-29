@@ -1,6 +1,6 @@
 // @ai：タスクから新しいスレッドで依頼する（改善の依頼 L15）の検証。
 // 隔離した保存フォルダーと通信の代わりの応答（KAGARI_AI_FIXTURE）で動かし、実際の @ai には送らない。
-// 送る本文は place・title・text だけ（thread なし）／読みを確かめたあとに直すと「送る」が消える／検査の結果が違うと送らない／
+// 送る本文は place・title・text と照合の値だけ（thread なし。照合の値は、同じ本文を検査して返った物）／読みを確かめたあとに直すと「送る」が消える／検査の結果が違うと送らない／
 // 送れたらタスクに結びが1つ増える（2回で2つ）／断られたら説明が出て写しが残る・結びは増えない／読むだけの場所は選べない。
 const {launch,taskRow,writeSpace,assert,fs,path}=require('./harness.cjs');
 (async()=>{
@@ -14,7 +14,7 @@ fs.writeFileSync(path.join(store,'ai-threads.json'),JSON.stringify({places:[
  {code:'all',label:'全体',threads:0,level:'r',readers:['owner','claude_code'],readerLabels:['オーナー','Claude']},
  {code:'os',label:osLabel,threads:0,level:'rw',readers:['owner','claude_code','muse'],readerLabels:['オーナー','Claude','Muse']},
  {code:'duet',label:'Duet',threads:0,level:'rw',readers:['owner','duet'],readerLabels:['オーナー','Duet']}],threads:[]}));
-const checked=(text='#1 '+copy,ja=reading)=>fs.writeFileSync(path.join(store,'ai-check.json'),JSON.stringify({ok:true,text,utterances:[{text,act:'req',ja,en:'x',warn:[]}],notes:[]}));
+const checked=(text='#1 '+copy,ja=reading)=>fs.writeFileSync(path.join(store,'ai-check.json'),JSON.stringify({ok:true,text,utterances:[{text,act:'req',ja,en:'x',warn:[]}],notes:[],digest:'pv1-ask',effectsKey:'ef2-ask'}));
 const posted=id=>fs.writeFileSync(path.join(store,'ai-post.json'),JSON.stringify({ok:true,message:{n:1,ja:reading},thread:{id,place:'os',placeLabel:osLabel,title},task:{id:'t-261214-0'+id,title:'依頼の題'},proposal:null}));
 checked();posted(61);
 const k=await launch(rootDir,19091);
@@ -23,7 +23,8 @@ const {ev,text,texts,until}=k;
 const sent=()=>fs.existsSync(sentFile)?fs.readFileSync(sentFile,'utf8').trim().split('\n').filter(Boolean).map(l=>JSON.parse(l)):[];
 // 送信ID（sendId）は送信ごとに違うので、形を確かめてから外して比べる
 const mails=()=>sent().filter(s=>s.path==='messages');
-const posts=()=>mails().map(({path,body:{sendId,...body}})=>{assert(/^[0-9a-f]{32}$/.test(sendId),'送信ID');return {path,body}});
+// 送る前に、同じ本文（場所・題・写し・画像）を検査し、返った照合の値を付けている（progress の公開 Issue #129）
+const posts=()=>{const all=sent();return all.flatMap((s,i)=>{if(s.path!=='messages')return [];const {sendId,expect,expectEffects,...body}=s.body;assert(/^[0-9a-f]{32}$/.test(sendId),'送信ID');assert.deepEqual([expect,expectEffects],['pv1-ask','ef2-ask'],'照合の値');assert.deepEqual(all.slice(0,i).findLast(x=>x.path==='check').body,body,'検査した本文と同じ');return [{path:s.path,body}]})};
 const saved=()=>JSON.parse(fs.readFileSync(linksFile,'utf8'));
 const box='#detail .ai-ask';
 // 詳細は履歴を読んだあとで描き直すので、閉じていたら開き直して待つ
