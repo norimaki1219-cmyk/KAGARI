@@ -238,6 +238,8 @@ pub async fn ai_messages(window: tauri::WebviewWindow, thread: String) -> Result
 // 送る先は /api/ai/check（保存しない）と /api/ai/messages（発言）、依頼に付ける画像の /api/ai/images（上げる・付かなかった分を消す）、読んだ印の /api/ai/mentions/read（自分の未読の発言の id だけ）だけ。提案を認める/断る・場所の権限を変える・依頼の表を直す口は持たない。
 // 合言葉で送るので、発言はオーナーの名前になる。送るのは画面の「この読みで送る」を押したときだけで、
 // ai_post は検査をやり直し、画面に見せた読みと同じときだけ送る（読みを見ていない写しは送らない）。
+// 検査するのは送る本文そのもの（写し・スレッドか場所と題・画像）。返った照合の値を付けて送るので、確かめてから送るまでに
+// 依頼の状態・読める相手などが変わっていれば、@ai の側が保存せずに断る（progress の公開 Issue #129。2026-12-29 オーナー決定）。
 const SEND: &str = r#"
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
@@ -694,6 +696,27 @@ pub async fn ai_read(window: tauri::WebviewWindow, id: String) -> Result<serde_j
     }
     tauri::async_runtime::spawn_blocking(move || digest_read(&send(READ, read_body(&id)?)?)).await.map_err(|e| e.to_string())?
 }
+/// 検査の応答にある照合の値を、送る本文に付ける（digest → expect、effectsKey → expectEffects）。
+/// 送れない状態のときは effectsKey が返らない。ないまま送り、断られたわけは @ai の答えで見せる（送り直しは、前の発言が返る）。
+pub fn sealed(body: &str, checked: &str) -> Result<String, String> {
+    let (mut body, checked) = (parsed(body)?, parsed(checked)?);
+    for (from, to) in [("digest", "expect"), ("effectsKey", "expectEffects")] {
+        if let Some(v) = checked[from].as_str().filter(|v| !v.is_empty()) {
+            body[to] = v.into();
+        }
+    }
+    Ok(body.to_string())
+}
+/// 送る本文を検査する。画面に見せた読みと同じときだけ、（検査の結果、照合の値を付けた本文）を返す。
+fn recheck(body: &str, reading: &str) -> Result<(AiDraft, String), String> {
+    let raw = send("check", body.to_string())?;
+    let now = digest_check(&raw)?;
+    if !now.ok || reading.is_empty() || now.reading != reading {
+        return Err("検査の結果が、確かめたときと違います。もう一度「読みを確かめる」を押してください".to_string());
+    }
+    let body = sealed(body, &raw)?;
+    Ok((now, body))
+}
 #[tauri::command]
 pub async fn ai_check(window: tauri::WebviewWindow, text: String) -> Result<AiDraft, String> {
     if window.label() != "main" {
@@ -707,11 +730,7 @@ pub async fn ai_post(window: tauri::WebviewWindow, thread: String, text: String,
         return Err("メイン画面から操作してください".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let body = body_of("messages", &thread, &text)?;
-        let now = digest_check(&send("check", body_of("check", "", &text)?)?)?;
-        if !now.ok || reading.is_empty() || now.reading != reading {
-            return Err("検査の結果が、確かめたときと違います。もう一度「読みを確かめる」を押してください".to_string());
-        }
+        let (_, body) = recheck(&body_of("messages", &thread, &text)?, &reading)?;
         let print = ai_send::print_of(&[b"post", thread.as_bytes(), copy_of(&text)?.as_bytes()]);
         let (raw, again) = ai_send::deliver(&print, &[], &body).map_err(Fail::text)?;
         let mut done = digest_posted(&raw)?;
@@ -740,12 +759,9 @@ pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, t
     tauri::async_runtime::spawn_blocking(move || {
         // 画像は、ほかの確かめ（題・場所・結び・読み）がすべて通ってから上げる。合わない画像が1枚でもあれば、何も送らない。
         let pictures = pictures_of(&pictures.unwrap_or_default())?;
-        new_thread_body(&place, &title, &text, &[])?;
+        let plain = new_thread_body(&place, &title, &text, &[])?;
         linked(read_links()?, &task, AiLink { thread: "0".into(), place: place.clone(), place_label: String::new(), title: String::new() })?;
-        let now = digest_check(&send("check", body_of("check", "", &text)?)?)?;
-        if !now.ok || reading.is_empty() || now.reading != reading {
-            return Err("検査の結果が、確かめたときと違います。もう一度「読みを確かめる」を押してください".to_string());
-        }
+        let (now, mut body) = recheck(&plain, &reading)?;
         if points_back(&now.text) {
             return Err("新しいスレッドには前の発言がないので、^n（前の発言を指す書き方）は使えません".to_string());
         }
@@ -766,7 +782,20 @@ pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, t
                 }
             }
         }
-        let (raw, again) = match ai_send::deliver(&print, &ids, &new_thread_body(&place, &title, &text, &ids)?) {
+        // 画像の番号も照合の値に入るので、付けた本文でもう一度確かめる。合わなければ送らず、いま上げた分を消す
+        // （送り直しのときは消さない。前の送信で付いているかもしれない）。
+        if !ids.is_empty() {
+            body = match recheck(&new_thread_body(&place, &title, &text, &ids)?, &reading) {
+                Ok((_, sealed)) => sealed,
+                Err(e) => {
+                    if before.is_none() {
+                        discard(&ids);
+                    }
+                    return Err(e);
+                }
+            };
+        }
+        let (raw, again) = match ai_send::deliver(&print, &ids, &body) {
             Ok(sent) => sent,
             // 断られた＝発言は保存されていないので、上げた画像を消す。送れたか分からないときは消さない（付いているかもしれない）。
             Err(Fail::Refused(e)) => {
@@ -889,7 +918,7 @@ pub fn ai_unlink(window: tauri::WebviewWindow, task: String, thread: String) -> 
 }
 #[cfg(test)]
 mod tests {
-    use super::{picture_type, pictures_of, uploaded_id, AskPicture, MAX_PICTURE_BYTES, address, ask_template, note_parts, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, forget, linked, new_thread_body, path_of, points_back, posted_thread, quoted, refusal, thread_title, unlinked, AiLink, AiLinks, AiNote, AiTask};
+    use super::{picture_type, pictures_of, uploaded_id, AskPicture, MAX_PICTURE_BYTES, address, ask_template, note_parts, body_of, digest, digest_check, digest_messages, digest_posted, digest_threads, effect, forget, linked, new_thread_body, path_of, points_back, posted_thread, quoted, refusal, sealed, thread_title, unlinked, AiLink, AiLinks, AiNote, AiTask};
     #[test]
     fn check_passes_advice_hints_and_a_suggested_fix() {
         // 読めた写し：勧めと、引用ごとの手がかり（中身のない手がかり・文字でない値は捨てる）
@@ -996,6 +1025,12 @@ mod tests {
     fn writes_only_a_checked_copy_to_an_existing_thread() {
         assert_eq!(body_of("check", "", "  say (ac.eye)  ").unwrap(), r##"{"text":"#1 say (ac.eye)"}"##);
         assert_eq!(body_of("messages", "57", "#3 say (ac.eye)").unwrap(), r##"{"text":"#3 say (ac.eye)","thread":57}"##);
+        // 照合の値：返った分だけ付ける。ほかの項目は変えない
+        let seal = |raw: &str| serde_json::from_str::<serde_json::Value>(&sealed(r##"{"text":"#1 req @Dots (ac.eye)","thread":57}"##, raw).unwrap()).unwrap();
+        assert_eq!(seal(r#"{"ok":true,"digest":"pv1-a","effectsKey":"ef2-b"}"#), serde_json::json!({"text":"#1 req @Dots (ac.eye)","thread":57,"expect":"pv1-a","expectEffects":"ef2-b"}));
+        assert_eq!(seal(r#"{"ok":true,"digest":"pv1-a","effectsKey":null}"#), serde_json::json!({"text":"#1 req @Dots (ac.eye)","thread":57,"expect":"pv1-a"}));
+        assert_eq!(seal(r#"{"ok":true}"#), serde_json::json!({"text":"#1 req @Dots (ac.eye)","thread":57}));
+        assert!(sealed("{}", "<html>").is_err());
         for (what, thread, text) in [("check", "", "  "), ("messages", "", "say (ac.eye)"), ("messages", "5&place=all", "say (ac.eye)"), ("threads", "", "x"), ("proposals/1/approve", "", "x"), ("access", "", "x")] {
             assert!(body_of(what, thread, text).is_err(), "{what} {thread}");
         }
