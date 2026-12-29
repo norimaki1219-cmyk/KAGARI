@@ -247,6 +247,8 @@ fn week_file(project:&str,monday:&str)->Result<PathBuf,String>{
 }
 #[tauri::command]
 fn workspace() -> Result<Space, String> {
+    // 取り込めなくても一覧は出す（届いた物は受け箱に残り、次の読み直しでもう一度試す）
+    let _ = kagari_core::desktop_ops::collect_inbox();
     match fs::read_to_string(home()?.join("workspace.tsv")) {
         Ok(v) => {
             let mut space=parse(&v)?;
@@ -264,7 +266,7 @@ fn workspace() -> Result<Space, String> {
     }
 }
 // いちばん新しい依頼の様子（一覧の札・見出しの数・詳細の途中経過）。自動の読み直しが決まった間隔で呼ぶ。
-// 読むだけ：台帳は書き換えない（番号のない旧版の形の移し替えもしない）。完了のタスクは見ない。
+// 先に受け箱（回答からの分割登録など）を取り込む。届いていなければ台帳は書き換えない（番号のない旧版の形の移し替えもしない）。完了のタスクは見ない。
 // stamp は台帳の更新時刻。変わっていたら、画面が台帳を読み直す。
 #[derive(Serialize)]
 struct Glance { key: String, run: String, kind: &'static str, started: u64, last: u64 }
@@ -273,6 +275,7 @@ struct Glances { stamp: u64, runs: Vec<Glance> }
 #[tauri::command]
 async fn run_glances() -> Result<Glances, String> {
     tauri::async_runtime::spawn_blocking(|| {
+        let _ = kagari_core::desktop_ops::collect_inbox();
         let path = home()?.join("workspace.tsv");
         let text = match fs::read_to_string(&path) {
             Ok(v) => v,
