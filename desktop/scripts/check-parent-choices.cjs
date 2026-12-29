@@ -84,7 +84,7 @@ assert.deepEqual(found.filter(o=>o[0]===IN).map(o=>o[2]),await listed());
 assert.deepEqual(found.filter(o=>o[0]===OUT).map(o=>o[1]),['計画｜方針を決める（作業中）','チェック｜結果を照合する（未着手）']);
 
 // 3. 左の一覧を変えると、候補の並びも変わる（計画の一覧では、計画のタスクが先）
-await click('閉じる');await phase('計画');
+await click('閉じる');await phase('計画');assert.deepEqual(await listed(),[PLAN],'初めは未完了だけ');await click('完了 1件も表示');
 assert.deepEqual(await listed(),[PLAN,OLD]);
 await menu(PLAN,'親タスクを変更…');
 assert.deepEqual((await texts('.parent-picker optgroup')).length,1,'一覧に親にできるタスクがなければ、一覧のまとまりは出さない');

@@ -783,7 +783,7 @@ fn main() {
                 let _ = w.set_focus();
             }
         }))
-        .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release()}})
+        .on_window_event(|window,event|{if window.label()=="main" && matches!(event,tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){model_pane::release();browser::release()}})
         .invoke_handler(tauri::generate_handler![
             workspace,build_info,run_glances,run_replies,approvals,answer_approval,move_task,set_task_project,set_task_state,delete_task,edit_task,pin_task,save_draft,pick_project_folder,register_project,
             week_plan,
@@ -798,11 +798,12 @@ fn main() {
             run_review::inspect_run,
             run_review::save_review,
             run_review::move_conversation,
+            browser::browser_open,browser::browser_bounds,browser::browser_act,browser::browser_leave,browser::browser_close,browser::browser_outside,
             model_pane::model_bounds,tools_view::feed_action,tools_view::take_activation,tools_view::tool_records,tools_view::guard_task,tools_view::create_task,tools_view::attach_task,
             usage::usage_limits,
-            disk::disk_state,disk::disk_setting,disk::disk_watch,disk::disk_clean,disk::disk_big,disk::disk_open,
+            chromarch::open_chromarch,disk::disk_state,disk::disk_setting,disk::disk_watch,disk::disk_clean,disk::disk_big,disk::disk_open,
             proposals::proposal_facts,proposals::propose_task,materials::task_materials,materials::material_candidates,materials::material_text,materials::material_open,materials::open_cad,
-            ai_place::open_ai,ai_place::ai_counts,ai_place::ai_threads,ai_place::ai_messages,ai_place::ai_links,ai_place::ai_link,ai_place::ai_unlink,ai_place::ai_check,ai_place::ai_post,ai_place::ai_template,ai_place::ai_note_rest,ai_place::ai_ask,
+            ai_place::open_ai,ai_place::ai_counts,ai_place::ai_threads,ai_place::ai_messages,ai_place::ai_links,ai_place::ai_link,ai_place::ai_unlink,ai_place::ai_check,ai_place::ai_post,ai_place::ai_read,ai_place::ai_template,ai_place::ai_note_rest,ai_place::ai_ask,
             document_map::document_map,tools_view::save_period,tools_view::task_files,tools_view::start_shell,tools_view::project_graph,tools_view::project_document,tools_view::save_graph,
             attachment
         ])
@@ -811,9 +812,11 @@ fn main() {
 }
 
 mod ai_place;
+mod browser;
 mod choices;
 mod proposals;
 mod usage;
+mod chromarch;
 mod disk;
 mod materials;
 mod global_files;

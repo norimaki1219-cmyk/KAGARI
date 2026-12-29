@@ -144,7 +144,7 @@ header>button .ai-badge{position:absolute;top:4px;right:10px}
 .ai-notice{margin:0 0 10px;border-color:#b3261e;font-weight:700}
 .ai-news{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
 .ai-badge-help{margin:4px 0 8px;padding:6px 10px;border-left:3px solid #b3261e;background:#fdf3f2}.ai-badge-help p{margin:2px 0}
-.ai-note{border:1px solid var(--line);border-radius:5px;padding:8px 10px;margin:8px 0}.ai-note p{margin:2px 0 6px}
+.ai-note{border:1px solid var(--line);border-radius:5px;padding:8px 10px;margin:8px 0}.ai-note p{margin:2px 0 6px}.ai-marked{margin-left:8px;color:#1f6b3a;font-weight:700}
 .ai-error{color:#8c1d18;font-weight:700}
 /* エラー・止めた理由（alert-text.js の tell）。small・footer の薄い灰色より強くするため、クラスを2つ重ねる */
 .alert.alert{color:#b42318;font-weight:700;background:#fef3f2;border-left:3px solid #d92d20;border-radius:4px;padding:3px 8px;opacity:1;white-space:pre-line}
@@ -347,3 +347,6 @@ body.pane-sizing{cursor:col-resize;user-select:none}
 .composer [hidden],.composer .recommend.same{display:none}
 .composer .send-row :is(button,select){min-height:34px}.composer .send-row button{font-size:14px;padding:5px 12px}
 .ai-pair .ai-copy-fold{margin-top:4px}
+/* 一覧の終わりの「完了 n件も表示」 */
+.done-note{margin:8px 0 12px;min-height:28px;padding:2px 10px;font-size:12px;color:#526173}
+.feature-page.browser-page{display:flex;flex-direction:column;gap:6px;overflow:hidden;padding:8px 12px}.browser-bar{display:flex;gap:6px;align-items:center}.browser-bar input{flex:1;min-width:0}.browser-bar .flip svg{transform:scaleX(-1)}.browser-area{flex:1;min-height:0;border:1px solid var(--line)}.browser-page .feature-status{box-sizing:border-box;flex:none;height:26px;margin:0;padding-block:0;overflow:hidden;white-space:nowrap}

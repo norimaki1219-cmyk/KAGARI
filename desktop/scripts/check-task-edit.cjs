@@ -109,22 +109,30 @@ assert.equal(await call('edit_task',{key:A,field:'title',value:'二行\nの名�
 
 // 8. 下書きの保存：返信の欄の文が台帳の依頼本文に入る。AI には送られていない。ほかの所で書き換わっていたら断る
 await select('今日の作業');const C=id('c');
-await until("!!document.querySelector('.composer .keep-draft')&&!document.querySelector('.composer textarea').disabled",'下書きを保存のボタン');
-await type('.composer textarea','図面を直してください');
-await ev("document.querySelector('.composer .keep-draft').click()");
-await until("document.querySelector('.composer small[role=status]')?.textContent==='下書きを保存しました（文だけ。AI には送っていません）'",'保存の知らせ');
+// 返信の欄は履歴が届くと作り直される。使えるようになったのを見た同じ時に入れる（分けると、作り直した直後の読み込み中の欄に入れてしまう）
+const draft=value=>until("(()=>{const t=document.querySelector('.composer textarea');if(!t||t.disabled||!document.querySelector('.composer .keep-draft'))return false;t.value="+q(value)+";t.dispatchEvent(new Event('input',{bubbles:true}));return true})()",'返信の欄');
+// 保存中はボタンが押せない。押せるのを見た同じ時に押す（台帳のファイルだけを見て次へ進むと、押せないあいだに押して空振りする）
+const keep=()=>until("(()=>{const b=document.querySelector('.composer .keep-draft');if(!b||b.disabled)return false;b.click();return true})()",'下書きを保存のボタン');
+const said=v=>"document.querySelector('.composer small[role=status]')?.textContent==="+q(v),kept='下書きを保存しました（文だけ。AI には送っていません）';
+await draft('図面を直してください');await keep();
+await until(said(kept),'保存の知らせ');
 assert.equal(rowOf(C)[16],'図面を直してください');assert.equal(rowOf(C)[12]||'','','送っていない');assert.equal(rowOf(C)[19]||'','');
 assert(!fs.existsSync(path.join(store,'history'))||fs.readdirSync(path.join(store,'history')).length===0,'AI への依頼は作られていない');
+// 欄が作り直されても、保存の知らせは残る
+await click('詳細を広げる');assert(await ev(said(kept)),'作り直した欄にも保存の知らせ');await click('一覧に戻る');
+// 作り直した直後（書きかけの文を読み終える前）に押しても、無視されずに保存される
+await draft('読み込み中に押す');
+await ev("(()=>{document.querySelector('[aria-label=\"詳細を広げる\"]').click();document.querySelector('.composer .keep-draft').click()})()");
+await until(said(kept),'読み込み中に押した保存の知らせ');assert.equal(rowOf(C)[16],'読み込み中に押す');await click('一覧に戻る');
 // 続けて直して保存できる（見ていた下書きが更新されている）
-await type('.composer textarea','図面を直してください。寸法も');
-await ev("document.querySelector('.composer .keep-draft').click()");
+await draft('図面を直してください。寸法も');await keep();
 for(let n=0;n<50&&rowOf(C)[16]!=='図面を直してください。寸法も';n++)await wait(100);
 assert.equal(rowOf(C)[16],'図面を直してください。寸法も');
 fs.writeFileSync(file,lines().map(l=>{const r=l.split('\t');if(r[0]==='T'&&r[20]===C)r[16]='よそで書いた文';return r.join('\t')}).join('\n'));
-await type('.composer textarea','上書きしようとする文');
-await ev("document.querySelector('.composer .keep-draft').click()");
-await until("document.querySelector('.composer small[role=status]')?.textContent==='ほかの所で変更されています。一覧を更新してください'",'下書きが変わっていた理由');
+await draft('上書きしようとする文');await keep();
+await until(said('ほかの所で変更されています。一覧を更新してください'),'下書きが変わっていた理由');
 assert.equal(rowOf(C)[16],'よそで書いた文');
+await select('近い作業');assert.equal(await text('.composer small[role=status]'),'','ほかのタスクには知らせを出さない');
 
 // 9. 登録の「くわしく」に期限・完了条件・ピン。ピンが7件あると断られて増えない。外すと、期限と完了条件つきで登録される
 const box='.quick-add';

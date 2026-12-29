@@ -22,6 +22,13 @@ function Cancel-Prompt($requestId){
   }
  }
 }
+# 承認待ちの間に CLI が終わると、許可されても渡す相手がいない。CLI が残した理由と終了コードを付けて知らせる。
+function Stop-GoneCli{
+ $why=if($errTask.Wait(2000)){$errTask.GetAwaiter().GetResult().Trim()}
+ # PowerShell が標準エラーに混ぜる進み具合の記録（CLIXML）は、理由ではないので除く
+ $why=(@($why -split '\r?\n' | Where-Object {$_ -cne '#< CLIXML' -and ($_ -notlike '<Objs *' -or $_ -match 'S="Error"')}) | Select-Object -Last 4) -join [Environment]::NewLine
+ throw ((@('承認を待っている間に、AI の CLI が終了しました。この計画のコマンドは実行していません。もう一度依頼してください。',$why,('CLI exit '+$proc.ExitCode)) | Where-Object {$_}) -join [Environment]::NewLine)
+}
 # A plan is an assistant-only turn. Commands are never evaluated by this worker.
 function Review-Plan($resultEvent){
  $answer=[string]$resultEvent.result
@@ -52,8 +59,14 @@ function Review-Plan($resultEvent){
  if($utf.GetByteCount($summary) -gt 24000){throw '事前計画が表示可能な長さを超えました。'}
  $decision=@{allowed=$false}
  Show-Batch @() $summary $decision
- while($pending.Count){Poll-Prompts;Start-Sleep -Milliseconds 100}
+ while($pending.Count){
+  Poll-Prompts
+  # 答えが届いていない承認だけを引っ込める
+  if($pending.Count -and $proc.HasExited){foreach($p in @($pending.Values)){Close-Prompt $p};Stop-GoneCli}
+  Start-Sleep -Milliseconds 100
+ }
  if(!$decision.allowed){throw '利用者が事前計画を拒否しました。'}
+ if($proc.HasExited){Stop-GoneCli}
  $review.needed=$false
  $review.retried=$false
  foreach($key in $keys){[void]$planKeys.Add($key)}

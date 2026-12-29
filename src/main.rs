@@ -285,9 +285,11 @@ const MIGRATED_PROJECTS: &[(&str, &str, &str)] = &[
     ("slack_bot", r"os\slack_bot", "package.json"),
     // 2026-12-17: the @ai resident split out of slack_bot into os\ai_bot (#76).
     ("ai_bot", r"os\ai_bot", "package.json"),
+    // 2026-12-27: games under game\, one repository each.
+    ("fuwafuwa-catch", r"game\fuwafuwa-catch", "package.json"),
 ];
 // Parent folders that only group the projects above; they are not projects themselves.
-const PROJECT_GROUPS: &[&str] = &["kasane", "os"];
+const PROJECT_GROUPS: &[&str] = &["kasane", "os", "game"];
 fn is_project_group(company: &Path, name: &str) -> bool {
     PROJECT_GROUPS.iter().any(|g| g.eq_ignore_ascii_case(name))
         && MIGRATED_PROJECTS.iter().any(|&(_, root, marker)| {
@@ -1628,8 +1630,11 @@ mod tests {
         fs::write(company.join(r"kasane\shirube\package.json"), "{}").unwrap();
         fs::create_dir_all(company.join(r"os\shiranui")).unwrap();
         fs::write(company.join(r"os\shiranui\CLAUDE.md"), "").unwrap();
+        fs::create_dir_all(company.join(r"game\fuwafuwa-catch")).unwrap();
+        fs::write(company.join(r"game\fuwafuwa-catch\package.json"), "{}").unwrap();
         fs::create_dir_all(company.join("eda")).unwrap();
         assert!(is_project_group(&company, "kasane"));
+        assert!(is_project_group(&company, "game"));
         assert!(is_project_group(&company, "OS"));
         assert!(!is_project_group(&company, "eda"));
         assert!(!is_project_group(&company, "dots"));
@@ -1639,7 +1644,8 @@ mod tests {
         let leafs: Vec<String> = app.projects.iter().map(|p| Path::new(p).strip_prefix(company.canonicalize().unwrap()).or_else(|_| Path::new(p).strip_prefix(&company)).map(|r| r.display().to_string()).unwrap_or_default()).collect();
         assert!(leafs.iter().any(|p| p.eq_ignore_ascii_case(r"kasane\shirube")), "{leafs:?}");
         assert!(leafs.iter().any(|p| p.eq_ignore_ascii_case(r"os\shiranui")), "{leafs:?}");
-        assert!(!leafs.iter().any(|p| p.eq_ignore_ascii_case("kasane") || p.eq_ignore_ascii_case("os")), "{leafs:?}");
+        assert!(leafs.iter().any(|p| p.eq_ignore_ascii_case(r"game\fuwafuwa-catch")), "{leafs:?}");
+        assert!(!leafs.iter().any(|p| ["kasane", "os", "game"].iter().any(|g| p.eq_ignore_ascii_case(g))), "{leafs:?}");
         assert_eq!(Path::new(project_root(company.join(r"os\shiranui\review\prompt.md").to_str().unwrap())), company.join(r"os\shiranui"));
         fs::remove_dir_all(fixture).unwrap();
     }

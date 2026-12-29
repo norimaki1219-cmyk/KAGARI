@@ -19,21 +19,29 @@ function summary(items,dir){
  return lines.join('\r\n');
 }
 
+// 待つ上限（ミリ秒）。そろえばすぐ進むので、長くしても成功時の速さは変わらない。PC が混むと PowerShell の起動だけで10秒を超える。
+const PROMPT_LIMIT=120000,WORKER_LIMIT=300000,CLEANUP_LIMIT=60000;
+
 async function answer(items,decision){
- // 不正な計画は承認を出さずに終了する。
- if(!decision)return;
  let file;
- for(let i=0;i<200&&!file;i++){
+ for(const end=Date.now()+PROMPT_LIMIT;!file&&Date.now()<end;){
   await wait(25);
   file=fs.readdirSync('.').find(name=>/^approval-[0-9a-f]{32}\.pending$/.test(name));
  }
  assert.ok(file,'承認が出なかった');
  const text=fs.readFileSync(file,'utf8');
  assert.equal(text,summary(items,process.cwd()));
+ // 答えずに、承認待ちのまま CLI が落ちる
+ if(decision==='gone'){fs.writeSync(2,'架空の CLI が落ちた理由\n');process.exit(3)}
  await new Promise((resolve,reject)=>{
   const pipe=net.connect('\\\\.\\pipe\\kagari-'+file.slice(0,-8),()=>pipe.end(decision+text));
   pipe.once('error',reject).once('close',resolve);
  });
+}
+// 架空の CLI の側で検証に失敗したら、理由を残して終わる（Worker は CLI が終わったのを見て、待つのをやめる）。
+function giveUp(e){
+ fs.writeFileSync('cli-error.txt',e.stack);
+ process.exit(1);
 }
 
 async function fakeCli(){
@@ -44,8 +52,11 @@ async function fakeCli(){
  const session_id='test-session',cwd=process.cwd();
  async function review(commands){
   send({type:'result',session_id,result:'```kagari-command-plan\n'+JSON.stringify(commands)+'\n```'});
-  await answer(commands,decision);
+  // 不正な計画は承認を出さずに終了する。
+  if(decision)await answer(commands,decision);
   if(decision==='A')assert.equal((await receive()).type,'user');
+  // 本物の CLI と同じく、断られても入力が閉じられるまで残る
+  else assert.ok((await input.next()).done);
  }
  let call=0;
  async function request(item,expected){
@@ -70,11 +81,27 @@ async function fakeCli(){
  send({type:'result',session_id,result:'ok'});
 }
 
+// 終わった直後の作業フォルダーは、ほかのプログラムがつかんでいて消せないことがある（EPERM）。放すのを待って消す。
+// ここに来た時は CLI も終わっている（spawnSync は出力が閉じるまで待つ）ので、上限まで消せなくても、知らせるだけで失敗にはしない。
+function remove(cwd){
+ for(const end=Date.now()+CLEANUP_LIMIT;;){
+  try{return fs.rmSync(cwd,{recursive:true,force:true})}
+  catch(e){
+   if(!['EPERM','EBUSY','ENOTEMPTY'].includes(e.code))throw e;
+   if(Date.now()>end)return console.warn('検証用の一時フォルダーを消せませんでした（'+e.code+'）：'+cwd);
+   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,100);
+  }
+ }
+}
+
 function check(items,decision,problem,changes=[]){
- const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'kg-plan-'));
+ // TEMP の書き方（大文字小文字・短い名前）が実際のフォルダー名と違うと、CLI から見た場所と食い違うので、実際の名前にそろえる
+ const cwd=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'kg-plan-')));
  try{
   fs.writeFileSync(path.join(cwd,'case.json'),JSON.stringify({items,decision,changes}));
-  const run=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'check-approval-plan.ps1'),'-Worker'],{cwd,encoding:'utf8',timeout:20000,windowsHide:true});
+  const run=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'check-approval-plan.ps1'),'-Worker'],{cwd,encoding:'utf8',timeout:WORKER_LIMIT,windowsHide:true});
+  const cliError=path.join(cwd,'cli-error.txt');
+  if(fs.existsSync(cliError))throw Error('架空の CLI の側で失敗：'+fs.readFileSync(cliError,'utf8'));
   if(run.error)throw run.error;
   assert.equal(run.status,problem?1:0,run.stderr+run.stdout);
   if(problem)assert.match(run.stderr,problem);
@@ -82,7 +109,7 @@ function check(items,decision,problem,changes=[]){
   const files=fs.readdirSync(cwd);
   assert.ok(!files.some(f=>f.endsWith('.pending')));
   const records=files.filter(f=>f.startsWith('human-decision-')).sort();
-  const batches=decision?[items]:[];
+  const batches=decision==='A'||decision==='D'?[items]:[];
   if(changes.length)batches.push(changes);
   assert.equal(records.length,batches.length);
   for(const [i,batch] of batches.entries()){
@@ -90,16 +117,17 @@ function check(items,decision,problem,changes=[]){
    assert.equal(record.split('\n')[0],decision==='A'?'許可':'拒否');
    assert.ok(record.endsWith(summary(batch,cwd)));
   }
- }finally{fs.rmSync(cwd,{recursive:true,force:true,maxRetries:3})}
+ }finally{remove(cwd)}
 }
-if(process.argv[2]==='--cli')fakeCli().then(()=>process.stdin.destroy()).catch(e=>{console.error(e);process.exit(1)});
+if(process.argv[2]==='--cli')fakeCli().then(()=>process.stdin.destroy()).catch(giveUp);
 else{
  for(const n of [1,2,32])check(plan(n),'A');
  const items=plan(4);
  check(items,'A',null,[{...items[0],timeout:1},{...items[1],command:'echo changed'}]);
  check(plan(2),'D',/利用者が事前計画を拒否/);
+ check(plan(2),'gone',/^承認を待っている間に、AI の CLI が終了しました。.*\r?\n架空の CLI が落ちた理由\r?\nCLI exit 3\r?\n$/);
  for(const items of [[],plan(33),plan(1)[0]])check(items,null,/1～32件/);
  check([plan(1)],null,/表示できない操作/);
  check([...plan(1),{...plan(2)[1],timeout:0}],null,/タイムアウト値が不正/);
- console.log('コマンド計画の一括承認・拒否・件数・入力の検証：成功');
+ console.log('コマンド計画の一括承認・拒否・承認待ち中の CLI の終了・件数・入力の検証：成功');
 }

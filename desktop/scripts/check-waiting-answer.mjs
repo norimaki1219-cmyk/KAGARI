@@ -34,6 +34,8 @@ async function check(){
  const names=()=>[...document.querySelectorAll('.task .list-name')].map(b=>b.textContent);
  const counts=()=>[...document.querySelectorAll('.run-counts button')].map(b=>b.getAttribute('aria-label'));
  const mark='◆ あなたの回答待ち';
+ // 初めは未完了だけなので、完了の行の札も見るために全タスクにする
+ await wait(()=>label('全タスク'),'起動');label('全タスク').click();
  await wait(()=>badges().filter(Boolean).length===8,'行の札');
  // 1. 札
  same(badges(),[mark,mark,'● 回答あり','● 回答あり',mark,'▶ 実行中','◇ あなたの作業待ち','－ AI 未依頼','',''],'行の札が違います');

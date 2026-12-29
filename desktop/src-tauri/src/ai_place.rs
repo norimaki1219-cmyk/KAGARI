@@ -1,6 +1,8 @@
 //! progress の @ai（オーナーとエージェントが発言・依頼・語の提案を書く場所）への入口。
 //! ここではブラウザで開くだけで、鍵は扱わない。開ける先は BASE の下に限る。
 use super::*;
+#[path = "ai_send.rs"]
+mod ai_send;
 const BASE: &str = "https://progress.eda-edamap.workers.dev/#ai";
 fn word(s: &str) -> bool {
     !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -60,6 +62,8 @@ const NO_KEY: &str = "合言葉がこのPCに保管されていません。ブ�
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AiNote {
+    /// 発言の id（読んだ印を付けるときに送る番号。無い・数字でない応答は空＝「読んだ」を出さない）
+    id: String,
     by: String,
     reading: String,
     place: String,
@@ -89,6 +93,11 @@ pub struct AiTask {
 fn clip(v: &serde_json::Value, max: usize) -> String {
     v.as_str().unwrap_or("").chars().take(max).collect()
 }
+/// 発言の読みと写しは切らない。主張ごとの根拠（［試して確かめた・100%］［未確認］など）は文の後ろに付くので、途中で切ると根拠だけが消える。
+/// 長さは @ai の側で決まっている（写しは 2000 文字まで）。
+fn full(v: &serde_json::Value) -> String {
+    v.as_str().unwrap_or("").to_string()
+}
 /// 応答から、画面に出す分だけを取り出す（数・自分宛ての最新3つの読み）。
 pub fn digest(raw: &str) -> Result<AiCounts, String> {
     let bad = || "@ai の応答を読み取れません".to_string();
@@ -108,7 +117,7 @@ pub fn digest(raw: &str) -> Result<AiCounts, String> {
                 return None;
             }
             let by = clip(&m["byLabel"], 40);
-            Some(AiNote { by: if by.is_empty() { clip(&m["by"], 40) } else { by }, reading: clip(&m["ja"], 200), place, thread, at: clip(&m["createdAt"], 40) })
+            Some(AiNote { id: m["id"].as_u64().map(|n| n.to_string()).unwrap_or_default(), by: if by.is_empty() { clip(&m["by"], 40) } else { by }, reading: full(&m["ja"]), place, thread, at: clip(&m["createdAt"], 40) })
         })
         .collect();
     let tasks = v["taskLinks"]
@@ -204,7 +213,7 @@ pub fn digest_messages(raw: &str) -> Result<serde_json::Value, String> {
         .map(|m| {
             let by = clip(&m["byLabel"], 40);
             serde_json::json!({"n": m["n"].as_u64().unwrap_or(0), "by": if by.is_empty() { clip(&m["by"], 40) } else { by }, "to": clip(&m["to"], 40), "act": clip(&m["act"], 12),
-                "reading": clip(&m["ja"], 600), "copy": clip(&m["text"], 1200), "warn": labels(&m["warn"]), "broken": clip(&m["broken"], 200), "task": clip(&m["taskId"], 40), "at": clip(&m["createdAt"], 40)})
+                "reading": full(&m["ja"]), "copy": full(&m["text"]), "warn": labels(&m["warn"]), "broken": clip(&m["broken"], 200), "task": clip(&m["taskId"], 40), "at": clip(&m["createdAt"], 40)})
         })
         .collect();
     let t = &v["thread"];
@@ -226,7 +235,7 @@ pub async fn ai_messages(window: tauri::WebviewWindow, thread: String) -> Result
     tauri::async_runtime::spawn_blocking(move || fetch("messages", &thread).and_then(|raw| digest_messages(&raw))).await.map_err(|e| e.to_string())?
 }
 // ---- 書く：写しを検査して日本語の読みを確かめてから、今あるスレッドへ（または、タスクから新しいスレッドで）送る。
-// 送る先は /api/ai/check（保存しない）と /api/ai/messages（発言）、依頼に付ける画像の /api/ai/images（上げる・付かなかった分を消す）だけ。提案を認める/断る・場所の権限を変える・依頼の表を直す口は持たない。
+// 送る先は /api/ai/check（保存しない）と /api/ai/messages（発言）、依頼に付ける画像の /api/ai/images（上げる・付かなかった分を消す）、読んだ印の /api/ai/mentions/read（自分の未読の発言の id だけ）だけ。提案を認める/断る・場所の権限を変える・依頼の表を直す口は持たない。
 // 合言葉で送るので、発言はオーナーの名前になる。送るのは画面の「この読みで送る」を押したときだけで、
 // ai_post は検査をやり直し、画面に見せた読みと同じときだけ送る（読みを見ていない写しは送らない）。
 const SEND: &str = r#"
@@ -235,7 +244,7 @@ $ErrorActionPreference='Stop'
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
 $keyfile=Join-Path $env:LOCALAPPDATA 'progress/secrets/view.dpapi'
 if(!(Test-Path -LiteralPath $keyfile)){exit 4}
-if($env:KAGARI_AI_PATH -notmatch '^(check|messages)$'){exit 2}
+if($env:KAGARI_AI_PATH -notmatch '^(check|messages|mentions/read)$'){exit 2}
 try{
  $secret=ConvertTo-SecureString ([IO.File]::ReadAllText($keyfile).Trim())
  $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)
@@ -547,12 +556,12 @@ fn send(what: &str, body: String) -> Result<String, String> {
 }
 fn send_raw(what: &str, body: String) -> Result<String, Fail> {
     let other = |e: String| Fail::Other(e);
-    let unsure = || Fail::Other(if what == "messages" { "送れたか分かりません。「スレッドを更新」で確かめてから、送り直してください".to_string() } else { "@ai で確かめられませんでした。通信を確かめて、もう一度押してください".to_string() });
+    let unsure = || Fail::Other(if what == "messages" { "送れたか分かりません。「スレッドを更新」で確かめてから、送り直してください".to_string() } else if what == READ { "読んだ印を付けられたか分かりません。「新着を更新」で確かめてください".to_string() } else { "@ai で確かめられませんでした。通信を確かめて、もう一度押してください".to_string() });
     // 検証用：通信の代わりに、保存フォルダーの応答のファイルを読む。送る本文は ai-sent.jsonl に書き足す。error のある応答は「断られた」として扱う。
     if std::env::var_os("KAGARI_AI_FIXTURE").is_some() {
         let dir = home().map_err(other)?;
         fixture_log(&serde_json::json!({ "path": what, "body": serde_json::from_str::<serde_json::Value>(&body).map_err(|e| other(e.to_string()))? })).map_err(other)?;
-        let raw = fs::read_to_string(dir.join(if what == "check" { "ai-check.json" } else { "ai-post.json" })).map_err(|_| unsure())?;
+        let raw = fs::read_to_string(dir.join(match what { "check" => "ai-check.json", READ => "ai-read.json", _ => "ai-post.json" })).map_err(|_| unsure())?;
         return if parsed(&raw).map(|v| v.get("error").is_some()).unwrap_or(false) { Err(Fail::Refused(refusal(&raw))) } else { Ok(raw) };
     }
     use std::os::windows::process::CommandExt;
@@ -619,7 +628,7 @@ fn hints_of(v: &serde_json::Value) -> Vec<AiHint> {
 }
 /// 直しの写し：写しと読みの両方があるときだけ（読みのない直しは見せない）。
 fn fix_of(v: &serde_json::Value) -> Option<AiFix> {
-    let fix = AiFix { text: clip(&v["text"], 2100), reading: lines(&v["ja"], 4, 600).join(" ") };
+    let fix = AiFix { text: clip(&v["text"], 2100), reading: lines(&v["ja"], usize::MAX, usize::MAX).join(" ") };
     (!fix.text.is_empty() && !fix.reading.is_empty()).then_some(fix)
 }
 /// 送ると起きること（発言のほかに、依頼の表・登録の提案が動く場合）。
@@ -646,7 +655,7 @@ pub fn digest_check(raw: &str) -> Result<AiDraft, String> {
                 return Ok(AiDraft { reason: "1回に送る発言は1つです".into(), ..Default::default() });
             }
             let (u, text) = (&list[0], clip(&v["text"], 2100));
-            let reading = clip(&u["ja"], 600);
+            let reading = full(&u["ja"]);
             if reading.is_empty() || text.is_empty() {
                 return Err("@ai の応答を読み取れません".into());
             }
@@ -660,6 +669,30 @@ pub fn digest_posted(raw: &str) -> Result<serde_json::Value, String> {
     let v = parsed(raw)?;
     let n = v["message"]["n"].as_u64().ok_or("送りましたが、応答を読み取れません。「スレッドを更新」で確かめてください")?;
     Ok(serde_json::json!({ "n": n, "task": clip(&v["task"]["id"], 40), "proposal": v["proposal"].is_object() }))
+}
+// ---- 読んだ印（2026-12-24 オーナー決定 D2）。送るのは画面の「読んだ」を押した発言の id 1つだけ。スレッドごとの印（thread）は送らない。
+const READ: &str = "mentions/read";
+pub fn read_body(id: &str) -> Result<String, String> {
+    let bad = "発言の番号を確認してください";
+    if !number(id) {
+        return Err(bad.into());
+    }
+    Ok(serde_json::json!({ "ids": [id.parse::<u64>().map_err(|_| bad)?] }).to_string())
+}
+/// 印の結果：消えた未読の数（0 なら、もう印が付いていた）と、残りの未読。
+pub fn digest_read(raw: &str) -> Result<serde_json::Value, String> {
+    let v = parsed(raw)?;
+    match (v["read"].as_u64(), v["unread"].as_u64()) {
+        (Some(read), Some(unread)) => Ok(serde_json::json!({ "read": read, "unread": unread })),
+        _ => Err("読んだ印の応答を読み取れません。「新着を更新」で確かめてください".into()),
+    }
+}
+#[tauri::command]
+pub async fn ai_read(window: tauri::WebviewWindow, id: String) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("メイン画面から操作してください".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || digest_read(&send(READ, read_body(&id)?)?)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn ai_check(window: tauri::WebviewWindow, text: String) -> Result<AiDraft, String> {
@@ -679,7 +712,11 @@ pub async fn ai_post(window: tauri::WebviewWindow, thread: String, text: String,
         if !now.ok || reading.is_empty() || now.reading != reading {
             return Err("検査の結果が、確かめたときと違います。もう一度「読みを確かめる」を押してください".to_string());
         }
-        digest_posted(&send("messages", body)?)
+        let print = ai_send::print_of(&[b"post", thread.as_bytes(), copy_of(&text)?.as_bytes()]);
+        let (raw, again) = ai_send::deliver(&print, &[], &body).map_err(Fail::text)?;
+        let mut done = digest_posted(&raw)?;
+        done["repeated"] = again.into();
+        Ok(done)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -713,8 +750,14 @@ pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, t
             return Err("新しいスレッドには前の発言がないので、^n（前の発言を指す書き方）は使えません".to_string());
         }
         // 1枚ずつ上げる。途中で止まったら、そこまでに上げた分を消して、発言は送らない。
-        let mut ids = Vec::new();
-        for (i, (kind, bytes)) in pictures.iter().enumerate() {
+        // 前に「送れたか分からない」で終わった同じ依頼の送り直しなら、そのとき上げた画像をそのまま使う。
+        let (place_title, copy) = (thread_title(&title)?, copy_of(&text)?);
+        let mut parts: Vec<&[u8]> = vec![b"ask", task.as_bytes(), place.as_bytes(), place_title.as_bytes(), copy.as_bytes()];
+        parts.extend(pictures.iter().map(|(_, bytes)| bytes.as_slice()));
+        let print = ai_send::print_of(&parts);
+        let before = ai_send::images_of(&print);
+        let mut ids = before.clone().unwrap_or_default();
+        for (i, (kind, bytes)) in pictures.iter().enumerate().filter(|_| before.is_none()) {
             match upload(kind, bytes) {
                 Ok(id) => ids.push(id),
                 Err(e) => {
@@ -723,8 +766,8 @@ pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, t
                 }
             }
         }
-        let raw = match send_raw("messages", new_thread_body(&place, &title, &text, &ids)?) {
-            Ok(raw) => raw,
+        let (raw, again) = match ai_send::deliver(&print, &ids, &new_thread_body(&place, &title, &text, &ids)?) {
+            Ok(sent) => sent,
             // 断られた＝発言は保存されていないので、上げた画像を消す。送れたか分からないときは消さない（付いているかもしれない）。
             Err(Fail::Refused(e)) => {
                 discard(&ids);
@@ -734,6 +777,7 @@ pub async fn ai_ask(window: tauri::WebviewWindow, task: String, place: String, t
         };
         let mut done = digest_posted(&raw)?;
         done["images"] = ids.len().into();
+        done["repeated"] = again.into();
         let tied = posted_thread(&raw).and_then(|link| {
             let all = linked(read_links()?, &task, link.clone())?;
             write_links(&all)?;
@@ -1039,6 +1083,22 @@ mod tests {
         assert!(digest_threads(r#"{"error":"need_view"}"#).is_err() && digest_messages("<html>").is_err());
     }
     #[test]
+    fn readings_and_copies_are_never_cut() {
+        // 根拠は主張の後ろに付く。長い発言でも、最後の主張の根拠まで残ること（600文字で切れて消えていた。2026-12-25）
+        let ja = format!("次の両方：1. {}［試して確かめた・100%］　2. {}［未確認］。", "架空の装置".repeat(200), "架空の部品".repeat(200));
+        let text = format!("#1 say and({} !test %100; ac.eye !unk)", "ac.eye ".repeat(280));
+        assert!(ja.chars().count() > 2000 && text.chars().count() > 1900);
+        let m = digest_messages(&serde_json::json!({"thread":{},"messages":[{"n":1,"by":"duet","ja":ja,"text":text}]}).to_string()).unwrap();
+        assert_eq!((m["messages"][0]["reading"].as_str(), m["messages"][0]["copy"].as_str()), (Some(ja.as_str()), Some(text.as_str())));
+        let c = digest(&serde_json::json!({"toMe":1,"unread":1,"openProposals":0,"toMeLatest":[{"thread":57,"place":"duet","by":"duet","ja":ja}]}).to_string()).unwrap();
+        assert_eq!(c.latest[0].reading, ja);
+        // 送る前の確かめ：見せる読みも、送る直前に比べる読みも、最後まで
+        let d = digest_check(&serde_json::json!({"ok":true,"text":text,"utterances":[{"act":"say","ja":ja}]}).to_string()).unwrap();
+        assert_eq!(d.reading, ja);
+        let fix = digest_check(&serde_json::json!({"ok":false,"reason":"x","suggest":{"text":text,"ja":[ja]}}).to_string()).unwrap().suggest.unwrap();
+        assert_eq!(fix.reading, ja);
+    }
+    #[test]
     fn digest_keeps_only_what_the_screen_shows() {
         let raw = r#"{"since":"2026-12-04T00:00:00Z","toMe":2,"unread":5,"openProposals":1,"taskLinks":[{"task":"t-1","thread":5,"title":"x"}],
           "toMeLatest":[{"id":9,"thread":57,"place":"duet","n":3,"by":"duet","byLabel":"Duet","text":"req @Owner (ac.open)","ja":"オーナーへの依頼：許す。","createdAt":"2026-12-11T12:00:00Z"},
@@ -1046,11 +1106,22 @@ mod tests {
                         {"id":7,"thread":"4","place":"all","by":"muse","ja":"x","createdAt":"t"}]}"#;
         let c = digest(raw).unwrap();
         assert_eq!((c.to_me, c.unread, c.proposals), (2, 5, 1));
-        assert_eq!(c.latest, vec![AiNote { by: "Duet".into(), reading: "オーナーへの依頼：許す。".into(), place: "duet".into(), thread: "57".into(), at: "2026-12-11T12:00:00Z".into() }]);
+        assert_eq!(c.latest, vec![AiNote { id: "9".into(), by: "Duet".into(), reading: "オーナーへの依頼：許す。".into(), place: "duet".into(), thread: "57".into(), at: "2026-12-11T12:00:00Z".into() }]);
         // 依頼とスレッドのつながり：場所のないもの・番号でないものは捨てる
         assert!(c.tasks.is_empty());
         let c = digest(r##"{"toMe":0,"unread":0,"openProposals":0,"taskLinks":[{"task":"t-261211-001","thread":57,"n":3,"place":"duet","placeLabel":"# Duet","title":"Duet の参加"},{"task":"t 1","thread":57,"place":"duet"},{"task":"t-2","thread":"57","place":"duet"}]}"##).unwrap();
         assert_eq!(c.tasks, vec![AiTask { task: "t-261211-001".into(), thread: "57".into(), place: "duet".into(), place_label: "# Duet".into(), title: "Duet の参加".into() }]);
+    }
+    #[test]
+    fn read_mark_sends_one_message_id_only() {
+        use super::{digest_read, read_body, SEND};
+        assert_eq!(read_body("9").unwrap(), r#"{"ids":[9]}"#);
+        for id in ["", "x", "-1", "9,10", "9 ", "1234567890123"] {
+            assert!(read_body(id).is_err(), "{id}");
+        }
+        assert_eq!(digest_read(r#"{"ok":true,"read":1,"unread":3}"#).unwrap(), serde_json::json!({"read":1,"unread":3}));
+        assert!(digest_read(r#"{"ok":true}"#).is_err() && digest_read("<html>").is_err());
+        assert!(SEND.contains("'^(check|messages|mentions/read)$'"));
     }
     #[test]
     fn digest_rejects_other_shapes() {

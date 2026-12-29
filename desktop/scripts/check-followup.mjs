@@ -24,6 +24,8 @@ async function check(){
   const mark=b.querySelector('.task-state-icon'),name=b.querySelector('.list-name');
   return {name:name.textContent,state:mark.title,icon:getComputedStyle(mark).color,ink:getComputedStyle(name).color};
  });
+ // 初めは未完了だけなので、全タスクにして確かめる（初めの表示は check-hide-done）
+ await wait(()=>document.querySelector('[aria-label="全タスク"]'),'起動');document.querySelector('[aria-label="全タスク"]').click();
  await wait(()=>rows().length===6,'一覧が出ません');
  const all=rows(),follow='次の作業依頼待ち';
  // 確認待ちなどの状態は、回答が届いていても変えない
@@ -35,7 +37,7 @@ async function check(){
   await wait(()=>rows().length===names.length,'絞り込み '+value);same(rows().map(r=>r.name),names,'絞り込み '+value);
  };
  const options=[...document.querySelectorAll('.task-filters select[aria-label="状態"] option')].map(o=>o.textContent);
- same(options,['すべての状態','未着手','作業中','確認待ち','完了',follow],'絞り込みの選択肢が違います');
+ same(options,['未完了','すべての状態','未着手','作業中','確認待ち','完了',follow],'絞り込みの選択肢が違います');
  await filter('4',['回答受領']);await filter('0',['まだ']);await filter('-1',tasks.map(t=>t.title));
  // 依頼待ちは表示だけ。状態を選ぶ欄は4つのままで、保存されている「未着手」を指す
  document.querySelectorAll('.task-row .task')[1].click();

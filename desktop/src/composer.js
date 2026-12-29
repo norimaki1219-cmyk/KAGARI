@@ -33,6 +33,9 @@ export function sentParts(request){
 const formats={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif'};
 // onAsk は、@ai に依頼を出す相手（Dots・Duet・Muse）を選んで押したときに呼ぶ（相手の名前と、この欄の文・画像を渡す）。この欄からは送らず、タスクの「@ai で依頼する」を開く。
 // last は「再送」の元：{run,request,reason}（いちばん新しい依頼。reason は今は再送できない理由で、空なら再送できる）を返す。
+// この欄は、履歴が届いたとき・一覧を読み直したときに作り直される。「下書きを保存」の結果は、作り直した後の欄にも出す（知らせだけが消えていた。2026-12-26）。
+// 同じタスクの欄にだけ引き継ぎ、文を直した・送った・ほかのタスクを開いたら忘れる。
+let notice=null,shown=null;
 export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った依頼がありません'})){
  const form=document.createElement('section');form.className='composer';
  form.innerHTML='<h3>この依頼に返信</h3><textarea aria-label="返信本文" placeholder="返信を入力" rows="2"></textarea><div class="thumbnails"></div><div class="bar"><label>画像<input type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp"></label><div class="send-row"><select aria-label="依頼先の AI" title="依頼先の AI"></select><select aria-label="モデル" title="モデル"></select><select aria-label="エフォート" title="エフォート（推論の強さ）"></select><button type="button" aria-label="直前の依頼を再送" class="resend">再送</button><button type="button" aria-label="返信を送信" class="primary">送信</button></div></div><p class="recommend" hidden><span></span><button type="button">推奨に合わせる</button></p><small role="status"></small><button type="button" class="drop-line" hidden>この部分を外して送る</button>';
@@ -41,6 +44,9 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
  const cloud=()=>!!choices[draft?.agent]?.ai;let aiNote=false;
  const say=(s,error)=>{drop.hidden=true;tell(status,s,error)};
  const save=()=>storage(task.key,draft);
+ shown={key:task.key,say};
+ if(notice?.key===task.key)say(notice.text,notice.error);else notice=null;
+ const report=(text,error)=>{say(text,error);if(shown.key!==task.key)return;notice={key:task.key,text,error};if(shown.say!==say)shown.say(text,error)};
  // 再送：止まった・失敗した直前の依頼を、同じ文・同じ画像で、いま選んでいる AI・モデル・エフォートに送り直す。書きかけの返信は残す。
  function paintResend(){
   const reason=cloud()?'@ai への依頼は、ここからは再送できません':!task.submitted&&task.note?'まだ送っていない下書きがあります':last().reason;
@@ -85,7 +91,7 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
   }))}),true);
  }
  async function post(load,again){
-  submitting=true;paint();
+  submitting=true;notice=null;paint();
   try{const {body,pictures}=await load();
    draft.token=crypto.randomUUID().replaceAll('-','');draft.resend=again;await save();
    await invoke('submit_reply',{token:draft.token,key:task.key,expected:task.submitted,body,draft:task.submitted?'':(task.note||''),agent:choices.length?draft.agent:null,model:choices.length?draft.model:null,effort:choices.length?draft.effort:null,pictures});
@@ -117,7 +123,7 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
  files.onchange=()=>{attach(Array.from(files.files));files.value=''};
  input.onpaste=e=>{const list=Array.from(e.clipboardData.files);if(list.length){e.preventDefault();attach(list)}};
  form.ondragover=e=>e.preventDefault();form.ondrop=e=>{e.preventDefault();attach(Array.from(e.dataTransfer.files))};
- input.oninput=()=>{drop.hidden=true;draft.text=input.value;send.disabled=adding||(!cloud()&&!input.value.trim()&&!draft.images.length);save().catch(e=>say(String(e),true));clearTimeout(adviceTimer);adviceTimer=setTimeout(advise,500)};
+ input.oninput=()=>{notice=null;drop.hidden=true;draft.text=input.value;send.disabled=adding||(!cloud()&&!input.value.trim()&&!draft.images.length);save().catch(e=>say(String(e),true));clearTimeout(adviceTimer);adviceTimer=setTimeout(advise,500)};
  input.onkeydown=e=>{if(!e.isComposing&&e.ctrlKey&&e.key==='Enter'){e.preventDefault();submit()}};
  // 依頼先の AI・モデル・エフォート。初めは、まだ送っていないタスクなら推奨、送ったことのあるタスクならタスクに記録された物。
  // AI を替えたらモデルは既定に戻す（モデルの名前は AI ごとに違う）。モデルを替えて、そのモデルにないエフォートになったら既定に戻す。
@@ -172,10 +178,12 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
  if(!task.submitted&&!task.key.startsWith('old-')){
   const keep=document.createElement('button');keep.type='button';keep.className='keep-draft';keep.textContent='下書きを保存';keep.title='この欄の文を、タスクの依頼本文（下書き）として保存します。AI には送りません';
   keep.onclick=async()=>{
-   if(!draft||draft.token||submitting||keep.disabled)return;
+   if(keep.disabled||submitting||draft?.token)return;
    keep.disabled=true;
-   try{await invoke('save_draft',{key:task.key,body:input.value,seen:task.note||''});task.note=input.value;say('下書きを保存しました（文だけ。AI には送っていません）')}
-   catch(e){say(String(e),true)}finally{keep.disabled=false}
+   // 欄を作り直した直後は、書きかけの文をまだ読んでいる。読み終えてから保存する（押したのに何も起きないことがあった。2026-12-26）
+   try{await loaded;if(draft.token||submitting)return;
+    const body=input.value;await invoke('save_draft',{key:task.key,body,seen:task.note||''});task.note=body;report('下書きを保存しました（文だけ。AI には送っていません）')}
+   catch(e){report(String(e),true)}finally{keep.disabled=false}
   };
   again.before(keep);
  }
@@ -183,7 +191,8 @@ export function composer(task,invoke,onSent,onAsk,last=()=>({reason:'送った�
  // まだ送っていないタスクは、保存してある下書き（依頼本文）を入れておく。直して送れる（送るまでは何も起きない）。
  const unsent=!task.submitted&&!!task.note;
  if(unsent)form.querySelector('h3').textContent='この内容で AI に依頼（まだ送っていません）';
- const ready=storage(task.key).then(v=>{draft=v||{text:unsent?task.note:'',images:[],token:''};input.value=draft.text;paint();if(draft.token)receipt();
+ const loaded=storage(task.key).then(v=>{draft=v||{text:unsent?task.note:'',images:[],token:''};input.value=draft.text;paint();if(draft.token)receipt()});
+ const ready=loaded.then(()=>{
   return invoke('agent_choices').then(list=>{
    choices=list;who.replaceChildren(...list.map(c=>new Option(c.name)));
    const own=Math.max(0,list.findIndex(c=>c.name===task.agent));

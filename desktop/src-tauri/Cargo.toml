@@ -16,6 +16,8 @@ tempfile="3"
 tauri-plugin-single-instance="2"
 tauri={version="2",features=[]}
 serde={version="1",features=["derive"]}
+webview2-com="0.39"
+windows={version="0.62",features=["Win32_Foundation","Win32_UI_WindowsAndMessaging"]}
 [build-dependencies]
 tauri-build="2"
 [features]

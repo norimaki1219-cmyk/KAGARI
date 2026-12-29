@@ -21,7 +21,9 @@ const k=await launch(rootDir,19091);
 try{
 const {ev,text,texts,until}=k;
 const sent=()=>fs.existsSync(sentFile)?fs.readFileSync(sentFile,'utf8').trim().split('\n').filter(Boolean).map(l=>JSON.parse(l)):[];
-const posts=()=>sent().filter(s=>s.path==='messages');
+// 送信ID（sendId）は送信ごとに違うので、形を確かめてから外して比べる
+const mails=()=>sent().filter(s=>s.path==='messages');
+const posts=()=>mails().map(({path,body:{sendId,...body}})=>{assert(/^[0-9a-f]{32}$/.test(sendId),'送信ID');return {path,body}});
 const saved=()=>JSON.parse(fs.readFileSync(linksFile,'utf8'));
 const box='#detail .ai-ask';
 // 詳細は履歴を読んだあとで描き直すので、閉じていたら開き直して待つ
@@ -191,6 +193,22 @@ assert.equal(await ask([{data:Buffer.from('<svg xmlns="x"/>').toString('base64')
 assert.equal(await ask(Array(4).fill({data:'iVBORw0KGgo='})),'依頼に付けられる画像は3枚までです。外してから送ってください');
 assert.equal(sent().length,before);
 
+// 7f. 送れたか分からないとき：自分では送り直さず番号で引く。人が送り直すと、同じ番号・同じ画像で送る（画像は上げ直さない）
+{
+ const m0=mails().length,u0=uploads().length,png=[{data:'iVBORw0KGgo='}],postFile=path.join(store,'ai-post.json'),links0=saved()[A].length;
+ checked();images([{ok:true,id:95}]);fs.rmSync(postFile);
+ assert.equal(await ask(png),'送れたか分かりません。「スレッドを更新」で確かめてから、送り直してください');
+ assert.deepEqual([mails().length-m0,uploads().length-u0,sent().at(-1).path],[1,1,'sends']);
+ images([{ok:true,id:96}]);
+ // 番号で引いて保存済みと分かれば、送れたことにして結ぶ
+ fs.writeFileSync(path.join(store,'ai-sends.json'),JSON.stringify({ok:true,message:{n:1},thread:{id:67,place:'os',placeLabel:osLabel,title:'題'},task:null,proposal:null}));
+ assert.equal(await ask(png),'sent');
+ assert.deepEqual([mails().length-m0,uploads().length-u0],[2,1],'画像は上げ直さない');
+ const [a,b]=mails().slice(-2).map(m=>m.body);
+ assert.deepEqual(b,a,'同じ番号・同じ中身');assert.deepEqual(b.images,[95]);
+ assert.deepEqual([saved()[A].length,saved()[A].at(-1).thread],[links0+1,'67']);
+ fs.rmSync(path.join(store,'ai-sends.json'));posted(68);
+}
 // 8.結べないものには送らない（番号のないタスク・場所の名前・題・記録が読めない・結びが20）
 const call=args=>ev("window.__TAURI__.core.invoke('ai_ask',"+JSON.stringify({task:B,place:'os',title:'題',text:copy,reading,...args})+").then(()=>'sent',e=>String(e))");
 checked();
@@ -202,7 +220,7 @@ assert.equal(await call({}),'@ai との結びの記録（ai-links.json）を読�
 assert.equal(fs.readFileSync(linksFile,'utf8'),'{broken');
 fs.writeFileSync(linksFile,JSON.stringify({[B]:Array.from({length:20},(_,i)=>({thread:String(i+1),place:'os'}))}));
 assert.equal(await call({}),'1つのタスクに結べるスレッドは20までです');
-assert.equal(posts().length,7,'どれも送っていない');
+assert.equal(posts().length,9,'どれも送っていない');
 assert.equal(await ev("window.__TAURI__.core.invoke('ai_template',{to:'Owner',title:'x'}).then(v=>v,e=>String(e))"),'宛先を選んでください');
 console.log('PASS @ai ask: writable places and readers only, template, edit hides send, recheck, new thread body, linked once per send, refusal keeps copy, ^n refused, unlinkable refused');
 }finally{k.close()}
