@@ -68,8 +68,10 @@ const ran=await ticks()-from;assert.ok(ran>=0&&ran<45,'隠れているあいだ�
 await wait(1000);assert.ok(await ticks()-from>ran,'閉じても動き出さない');
 // 9. いつものブラウザで開く
 await click('いつものブラウザで開く');
-const out=path.join(store,'opened-url.txt');for(let i=0;i<50&&!fs.existsSync(out);i++)await wait(100);
-assert.equal(fs.readFileSync(out,'utf8'),base+'/a');
+// （PC が混んでいると、ファイルができてから中身が書かれるまで間があく。中身が入るまで待つ）
+const out=path.join(store,'opened-url.txt'),opened=()=>fs.existsSync(out)?fs.readFileSync(out,'utf8'):'';
+for(let i=0;i<100&&!opened();i++)await wait(100);
+assert.equal(opened(),base+'/a');
 // 10. サイドメニューで離れると隠れて止まり、戻ると読み直さずに続きから出る（2026-12-27 オーナーの依頼）
 const reads=hits['/a'],left=await ticks();
 for(const other of ['ホーム','AIニュース']){
