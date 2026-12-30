@@ -6,7 +6,7 @@ export const DETAIL={
  running:'AI が依頼を実行中です',
  stopped:'回答もエラーもないまま、実行のプロセスが終わっています（または確かめられません）',
  answered:'回答が届いています',
- waiting:'AI があなたの返事を待っています（回答に、決めること・質問があります）。タスクを開くと「次にすること」から答えられます',
+ waiting:'AI があなたの返事を待っています（決めること・質問があります）。タスクを開くと「次にすること」から答えられます',
  yours:'回答が届いています。「次にすること」に、あなたが担当の項目があります',
  unsent:'このタスクから AI へ依頼をまだ送っていません',
  error:'実行エラーで止まりました',
@@ -16,7 +16,10 @@ export const DETAIL={
 export const COUNTED=['approval','waiting','yours','running','stopped'];
 // 画面に出す様子：回答が届いた回は、次に動く人（g.turn。main.js の loadGlance が付ける）で waiting・yours に分ける。どちらでもなければ answered（回答あり）。
 // 本体の様子（g.kind）は answered のまま。返信を送ると新しい回になるので、この様子は自然に消える
-export const viewKind=g=>!g?'':g.kind==='answered'&&g.turn||g.kind;
+export const viewKind=g=>!g?'':g.question?'waiting':g.kind==='answered'&&g.turn||g.kind;
+// 作業の途中で書かれた質問がある回：本体の asking・asked を、実行中・止まったのまま「質問あり」の印を付けた形にそろえる（回答が届くまで質問が見えなかった。2026-12-30）
+const ASKED={asking:'running',asked:'stopped'};
+export const withQuestion=g=>ASKED[g.kind]?{...g,kind:ASKED[g.kind],question:true}:g;
 // 読み直しの間隔（ミリ秒）：実行中・承認待ちのタスクがあるとき・ないとき
 export const FAST=5000,SLOW=20000;
 // AI のプロセスが動いている様子（読み直しを速くする）

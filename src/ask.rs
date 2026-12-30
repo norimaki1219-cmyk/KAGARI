@@ -167,6 +167,7 @@ try {
  }
  if($script:runnerFailure){throw ("ローカル実行環境を起動できませんでした。コマンドは未実行です。 "+$script:runnerFailure+[Environment]::NewLine+$reply)}
  if([string]::IsNullOrWhiteSpace($reply)){throw 'AIの回答を受け取れませんでした。'}
+ $rawAnswer=$reply
  . ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $dir 'queue-result.ps1'))))
  $reply=Format-KagariVisualReport $reply
  $file='reply.md'
@@ -176,8 +177,7 @@ $tmp=Join-Path $dir 'result.tmp'
 [IO.File]::Move($tmp,(Join-Path $dir $file))
 if($file -eq 'reply.md'){[IO.File]::Delete((Join-Path $dir 'prompt.txt'))}
 foreach($leaf in @('diagnostic.tmp','last.tmp','approval-settings.json','chromarch-progress.ps1','approval-context.ps1','claude-approval.ps1','katachi-mcp.json')){[IO.File]::Delete((Join-Path $dir $leaf))}
-$title=if($file -eq 'reply.md'){'AIの回答が届きました'}else{'AIへの依頼がエラーで終了しました'}
-Notify-Task $title ''
+Send-FinishNotice ($file -eq 'reply.md') $rawAnswer
 "#);
 fn unique_dir(parent: &Path) -> Result<PathBuf> {
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -598,7 +598,7 @@ pub(super) fn request_running(task: &Task) -> bool {
 // keys はタスクに付いた履歴のフォルダー名（選んでいるセッション＋ほかのセッション）。選び方は selected_run と同じ：
 // 実行中の回があればそれ、なければいちばん新しい回。
 // 戻り値は（回＝「フォルダー/回」, 様子, 始まった時刻, 最後の記録の時刻）。時刻は 1970 年からのミリ秒。
-// 様子：running（実行中）・approval（実行中で、コマンドの承認を待っている）・stopped（回答もエラーもないのに実行のプロセスがいない）・answered（回答あり）・error・limit（利用上限）
+// 様子：running（実行中）・approval（実行中で、コマンドの承認を待っている）・stopped（回答もエラーもないのに実行のプロセスがいない）・answered（回答あり）・error・limit（利用上限）・asking（実行中で、質問が書かれている）・asked（質問を書いたあと、回答を残さずに止まった）
 const GLANCE_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 pub(super) fn run_glance(keys: &[String]) -> Option<(String, &'static str, u64, u64)> {
     run_glance_at(&base().ok()?, keys, SystemTime::now())
@@ -641,9 +641,11 @@ fn run_glance_at(root: &Path, keys: &[String], now: SystemTime) -> Option<(Strin
         String::from_utf8_lossy(&bytes).into_owned()
     };
     let reply = message_path(&dir, "reply");
+    // 作業の途中で書かれた質問（run_progress.ps1 の Save-Question）。回答は実行が終わるまで届かないので、別に見分ける
+    let question = dir.join("question.txt").is_file();
     let kind = if live {
         // 実行中でも、コマンドの承認を待っているあいだは進まない（承認待ちとして分ける。答える口は desktop_ops::answer_approval）
-        if Approval::pending(&dir).is_some() { "approval" } else { "running" }
+        if Approval::pending(&dir).is_some() { "approval" } else if question { "asking" } else { "running" }
     } else if reply.is_file() {
         if limit_reply(&head(reply)) { "limit" } else { "answered" }
     } else if dir.join("error.txt").is_file() {
@@ -651,6 +653,8 @@ fn run_glance_at(root: &Path, keys: &[String], now: SystemTime) -> Option<(Strin
     } else if !dir.join("worker.id").exists() && start.is_some_and(|t| now.duration_since(t).map_or(true, |d| d < GLANCE_GRACE)) {
         // 始まった直後は、実行のプロセスの印（worker.id）がまだ無い。しばらくは実行中として扱う
         "running"
+    } else if question {
+        "asked"
     } else {
         "stopped"
     };
@@ -872,7 +876,7 @@ const RULES: &str = "# 進め方
 - 残件があれば「## 次にすること」：1行1件で「- AI｜対象 — 操作（完了の証拠）」。担当は AI か利用者。操作は「何をどうする」まで書く。
 - 利用者に頼む・聞く文（次にすること・決めること・選択肢）は、初めて読む人に分かるふだんの日本語で書く。番号・記号・略語・内部の名前だけで呼ばず、どの画面で何を押すか、何を決めるかを1文で書く。
 - 有用な追加案がある場合だけ「## 次の候補」：3件まで、優先順に「1. 【高】AI｜短い操作名 — 理由」。優先度は【最優先】【高】【中】【低】。
-- 利用者の判断が要るときだけ、「ID・課題・決めること・選択肢」の表。選択肢は短く<br>で区切り、推奨だけ先頭に「おすすめ：」。自由入力は空欄。";
+- 利用者の判断が要るときだけ、「ID・課題・決めること・選択肢」の表。選択肢は短く<br>で区切り、推奨だけ先頭に「おすすめ：」。自由入力は空欄。質問が要るなら、ほかの作業を済ませてから最終回答に表を書いて終える。答えを待って実行を続けない。";
 const SLACK_RULE: &str = "\nSlackへの投稿は送信ツールを使わず、回答に ```kagari-slack のコードブロックを1つ入れてください。1行目に送信先チャンネルID、2行目に返信先の親投稿のts（新規は -）、3行目以降に本文だけ。メンションは確認したIDを <@ID> で書き、宛先が不明なら確認してください。利用者が「Slackに共有…」から確かめて送るまでは未送信です。";
 const SLACK_WORDS: &[&str] = &["slack","スラック","投稿","共有","返信","チャンネル","連絡","通知"];
 const QUEUE_WORDS: &[&str] = &["キュー","登録","分割","作業票","起票","都市","タスク"];
@@ -1585,7 +1589,7 @@ mod image_tests {
         let fixed=(body.clone()+MATERIALS_RULE+VISUAL_REPORT).chars().count();
         println!("fixed rules: {fixed} chars");
         assert!(fixed<1400,"{fixed}");
-        for must in ["AIができる作業を利用者に求めることは禁止","一度に確認","失敗・未実施・確認不能","## 次にすること","決めること・選択肢","初めて読む人に分かるふだんの日本語","今回の依頼:\nボタンを青にして"] {assert!(body.contains(must),"{must}");}
+        for must in ["AIができる作業を利用者に求めることは禁止","一度に確認","失敗・未実施・確認不能","## 次にすること","決めること・選択肢","答えを待って実行を続けない","初めて読む人に分かるふだんの日本語","今回の依頼:\nボタンを青にして"] {assert!(body.contains(must),"{must}");}
         for none in ["skill-packages","仕様書:","これまでのやり取り"] {assert!(!body.contains(none),"{none}");}
         assert!(prompt(&task,"共通スキルを作って","").contains(".kagari/skill-packages/"));
         assert!(prompt(&task,"続き","前の回答").contains("これまでのやり取り（参考）:\n前の回答"));
@@ -1828,6 +1832,15 @@ mod image_tests {
         // 生きているプロセスの印があれば実行中、印のプロセスがもう無ければ（待ち時間の中でも）止まった
         fs::write(fresh.join("worker.id"), format!("{pid} {created}")).unwrap();
         assert_eq!(glance(&["a"], now + GLANCE_GRACE * 4), Some(("a/100-1".into(), "running")));
+        // 作業の途中で質問が書かれたら、実行中でも止まったあとでも見分ける
+        fs::write(fresh.join("question.txt"), "| 決めること | 選択肢 |").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "asking")));
+        fs::write(fresh.join("worker.id"), format!("{pid} {}", created + 1)).unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "asked")));
+        fs::write(fresh.join("reply.md"), "done").unwrap();
+        assert_eq!(glance(&["a"], now), Some(("a/100-1".into(), "answered")));
+        for name in ["reply.md", "question.txt"] { fs::remove_file(fresh.join(name)).unwrap(); }
+        fs::write(fresh.join("worker.id"), format!("{pid} {created}")).unwrap();
         // 実行中でコマンドの承認を待っている（承認の印のファイルがある）なら承認待ち。形の合わない印は数えない
         let prompt = fresh.join("approval-0123456789abcdef0123456789abcdef.pending");
         fs::write(fresh.join("approval-0123456789abcdef.pending"), "短い番号").unwrap();
