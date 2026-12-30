@@ -101,7 +101,7 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    const interrupted=turn.failed||limited||g?.kind==='error',received=!!data.revision&&!interrupted;
    const live=!received&&!interrupted&&g?.kind==='running',stopped=!received&&!interrupted&&g?.kind==='stopped';
    const asking=!received&&!interrupted&&g?.kind==='approval';
-   shown=received||interrupted?null:{kind:g?.kind||''};
+   shown=received||interrupted?null:{kind:g?.kind||'',question:data.question||''};
    const report=doc('section','execution-brief');
    // この回を実行した AI（回の記録から）。タスクの今の担当は、あとから替えられるので使わない
    const heading=interrupted?'中断の理由':received?'AIが報告した結果':live?KINDS.running.join(' '):asking?KINDS.approval.join(' '):stopped?KINDS.stopped.join(' '):'AI の回答待ち';
@@ -119,13 +119,15 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    content.append(report);
    if(asking)content.append(approvalBox({task,invoke,doc,btn}));
    // 次にすること：案内の1行・優先度の高い順の候補（5つまで）・候補にない操作のボタン
-   const step=nextStep({reply,request:turn.request||'',waiting:!received&&!interrupted,running:live,approval:asking,stopped,interrupted,limited,badModel,verdict:data.review?.verdict||'',note:data.review?.note||'',done,latest});
+   const step=nextStep({reply,question:data.question||'',request:turn.request||'',waiting:!received&&!interrupted,running:live,approval:asking,stopped,interrupted,limited,badModel,verdict:data.review?.verdict||'',note:data.review?.note||'',done,latest});
    const next=doc('section','next-step');
    // だれの番かは、見出しの横の色の付いた札で見せる（2026-12-23）
    const head=doc('div','next-head');head.append(doc('h3','','次にすること'));
    if(step.badge){const badge=doc('span','next-badge',step.badge);badge.dataset.tone=step.tone;head.append(badge)}
    head.append(doc('p','next-lead',step.lead));next.append(head);
    // 画面の作り（2026-12-23 オーナー指摘「文字が多すぎる・ボタン配置がバラバラ・次に何をすればよいか分からない」）：
+   // 実行中は返信を送れないので、質問への答えは返信の欄に入れるところまでにする
+   const sendNow=live?null:onSend;
    // 1. いちばん上の候補だけを開き、題とボタンを出す。ほかの候補は題だけの1行  2. 決まり文句の候補は「ほかに頼む」に畳む
    // 3. KAGARI の操作は、いつも同じ順で下の1行に置く。操作がいちばんの候補なら、そのボタンを青にする
    const replies=onChoose?step.choices.filter(c=>c.kind==='reply'&&c.text!==step.help?.text):[];
@@ -150,10 +152,10 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
      const sends='AI に送る文',fills='返信の欄に入る文（書いてから「送信」）';
      if(c.notYet){
       // あなたがする作業：どれかを初めから選んだ形にしない（2026-12-19 オーナー決定）
-      if(onSend){add(SEND.you,c.text,'done',onSend,sends);add('やり方を聞く',c.notYet,'reply',onSend,sends)}
+      if(sendNow){add(SEND.you,c.text,'done',sendNow,sends);add('やり方を聞く',c.notYet,'reply',sendNow,sends)}
       add('結果を書く',c.result,'improve',onWrite,fills);
-     }else if(c.write||!onSend)add(c.who==='answer'?'答えを書く':'直す所を書く',c.text,'improve',onWrite,fills,'primary');
-     else{add(SEND[c.who]||SEND.ai,c.text,'reply',onSend,sends,'primary');add('文を直す',c.text,'improve',onWrite,fills)}
+     }else if(c.write||!sendNow)add(c.who==='answer'?'答えを書く':'直す所を書く',c.text,'improve',onWrite,fills,'primary');
+     else{add(SEND[c.who]||SEND.ai,c.text,'reply',sendNow,sends,'primary');add('文を直す',c.text,'improve',onWrite,fills)}
      if(picked&&card.isConnected)card.scrollIntoView({block:'nearest'});
     };
     const listOf=items=>{
@@ -187,6 +189,10 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
    if(steps.childElementCount){if(own.length||!body)next.append(steps);else body.before(steps)}
    content.append(next);
    if(body&&quiet!==true)onShown?.(body);
+   // 作業の途中で書かれた質問の全文（回答が届いたら、回答全文で読める）
+   if(!received&&data.question){
+    const asked=doc('details','full-reply');asked.open=true;asked.append(doc('summary','','AI からの質問'),markdown(data.question,task.key,run,invoke));content.append(asked);
+   }
    // 回答全文は初めから開いておく（2026-12-17。折りたたみを開かないと中身が読めないのが手間だった）。閉じれば閉じたまま描き直す
    if(reply.trim()&&!interrupted){
     const full=doc('details','full-reply');full.open=!replyFolded;full.ontoggle=()=>{if(full.isConnected)replyFolded=!full.open};
@@ -255,11 +261,11 @@ export function runPanel({task,turn,summary,when,tab,invoke,doc,btn,onTab,onRepl
  panel.tick=async()=>{
   if(tab!=='progress'||!shown||!panel.isConnected)return;
   const g=mine();
-  if((g?.kind||'')!==shown.kind){await load(true);return}
+  if((g?.kind||'')!==shown.kind||!!g?.question!==!!shown.question){await load(true);return}
   if(shown.kind!=='running')return;
   let data;try{data=await invoke('inspect_run',{key:task.key,run})}catch{return}
   if(!panel.isConnected||!shown)return;
-  if(data.revision){await load(true);return}
+  if(data.revision||(data.question||'')!==shown.question){await load(true);return}
   if(shown.line){const text=liveLine(g);if(shown.line.textContent!==text)shown.line.textContent=text}
   if(shown.quiet)paintQuiet(shown.quiet,g);
   if(shown.now)paintLatest(shown.now,data);

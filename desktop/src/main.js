@@ -9,7 +9,7 @@ import wasmUrl from './generated/view.wasm?url';
 import './style.css';
 import {runPanel} from './run-panel.js';
 import {tell} from './alert-text.js';
-import {KINDS,COUNTED,FAST,SLOW,LIVE,badgeText,badgeTitle,signature,viewKind} from './run-glance.js';
+import {KINDS,COUNTED,FAST,SLOW,LIVE,badgeText,badgeTitle,signature,viewKind,withQuestion} from './run-glance.js';
 import {replyTurn,headline} from './next-step.js';
 import {composer,clearReplyText} from './composer.js';
 import { markdown } from './markdown.js';
@@ -1155,7 +1155,7 @@ async function quickAdded(key,open){
 // 回答のある回のあと、次に動くのは誰か（replyTurn）。回ごとに1回だけ本文を読んで覚える（回答は届いたあと変わらない）
 const replyTurns=new Map();
 async function loadGlance(){
- const got=await invoke('run_glances');
+ const got=await invoke('run_glances');got.runs=got.runs.map(withQuestion);
  const fresh=got.runs.filter(g=>g.kind==='answered'&&!replyTurns.has(g.run)).map(g=>g.run);
  // 読めなかったときは覚えず、次の読み直しでもう一度読む（それまでの札は「回答あり」）
  if(fresh.length)try{for(const {run,text} of await invoke('run_replies',{runs:fresh}))replyTurns.set(run,replyTurn(text))}catch{}

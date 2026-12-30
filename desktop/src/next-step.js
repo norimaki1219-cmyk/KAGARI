@@ -216,19 +216,23 @@ export const replyTurn=reply=>nextStep({reply}).turn;
 
 // 状態と回答から、案内の1行（lead）と候補（choices）を返す。go：候補がないときに、いちばんに押すボタン（'latest'・'refresh'・''）
 // more：5つに入りきらなかった「次にすること」の数
-export function nextStep({reply='',request='',waiting=false,running=false,approval=false,stopped=false,interrupted=false,limited=false,badModel=false,verdict='',note='',done=false,latest=true}={}){
+// question：回答が届く前に、作業の途中で書かれた質問
+export function nextStep({reply='',question='',request='',waiting=false,running=false,approval=false,stopped=false,interrupted=false,limited=false,badModel=false,verdict='',note='',done=false,latest=true}={}){
  const none={choices:[],more:0,go:''};
  if(!latest)return {...none,lead:'これは前の会話です。',go:'latest'};
+ const asked=(waiting||interrupted)&&!approval?fromDecisions(decisions(question)):[];
  if(interrupted||waiting&&stopped){
   const resume='前の作業は途中で止まりました。ここまでに済んだことを確かめて、残りを続けてください。';
   const again=!interrupted&&request.trim()?say('同じ依頼をもう一度送る','止まった依頼の文を、そのまま入れます。',request.trim()):say(limited?'時間をおいて、続きを頼む':'続きを頼む',limited?'利用上限が戻ってから送ります。':'済んだ所を確かめてから、残りを進めてもらいます。',resume);
   const other=say('別の AI・モデルで続きを頼む','返信の欄で AI かモデルを選び直してから送ります。',resume);
   const rest=[say('作業を小さく分けて頼む','はじめの1つだけを進めてもらい、途中で止まりにくくします。','前の作業は途中で止まりました。残りを小さな作業に分けて一覧にし、はじめの1つだけを進めて報告してください。'),
    say('止まった理由と直し方を説明してもらう','原因と、あなたがすることを短くまとめてもらいます。','前の作業が止まった理由と、次に私がすることを、専門用語を使わずに短く説明してください。まだ作業は進めないでください。'),REFRESH];
+  if(asked.length)return {...none,badge:'あなたの答え待ち',tone:'you',lead:'AI は質問を残して止まりました。答えを送ると、続きを進めます。',choices:ranked([...asked,...low([again,other],'中')])};
   return {...none,badge:'あなたの番',tone:'you',lead:'AI が途中で止まりました。続け方を選んでください。',
    choices:ranked([...(badModel||limited?[other,again]:[again,other]),...low(rest.slice(0,1),'中'),...low(rest.slice(1))])};
  }
  if(waiting&&approval)return {...none,badge:'あなたの番',tone:'you',lead:'上のコマンドを、許可するか拒否するか選んでください。'};
+ if(waiting&&running&&asked.length)return {...none,badge:'あなたの答え待ち',tone:'you',lead:'AI から質問があります。答えは先に書いておけます。送れるのは、今の作業が終わってからです。',choices:ranked(asked)};
  if(waiting&&running)return {...none,badge:'AI が作業中',tone:'ai',lead:'終わるまで待ってください。結果は自動で出ます。'};
  if(waiting)return {...none,lead:'AI の回答を待っています。',go:'refresh'};
 
