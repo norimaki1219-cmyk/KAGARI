@@ -10,6 +10,8 @@ on:
       - src/desktop_ops.rs
       - src/queue_import.rs
       - src/queue_result.ps1
+      - src/child_work.rs
+      - .github/scripts/verify-children-result.ps1
       - src/task_status.rs
       - desktop/src-tauri/src/main.rs
       - desktop/scripts/check-queue-inbox.*
@@ -28,6 +30,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check the children block of a reply
+        shell: powershell
+        run: .\.github\scripts\verify-children-result.ps1
+      - name: Test the children list
+        shell: powershell
+        run: cargo test --locked --bin KAGARI child_work
       - name: Build the web view
         shell: powershell
         working-directory: desktop
