@@ -5,6 +5,7 @@ use action_summary::Reply;
 mod ask;
 mod cad;
 mod queue_import;
+mod child_work;
 mod brand;
 mod chart;
 mod client;

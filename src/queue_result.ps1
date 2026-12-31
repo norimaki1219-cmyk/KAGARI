@@ -44,6 +44,52 @@ if($queueBlock.Success){
  $reply=$reply.Remove($queueBlock.Index,$queueBlock.Length).TrimEnd()+[Environment]::NewLine+"作業キューへの登録受付　$($items.Count)件"
 }
 
+# A parent task may report on its children. Only the ids KAGARI listed for this run are accepted,
+# and the state sent with the request must still be current when the update is applied.
+$childBlock=[regex]::Match($reply,'(?ms)^\x60{3}kagari-children[^\S\r\n]*\r?\n(.*?)^\x60{3}[^\S\r\n]*\r?$')
+if($childBlock.Success){
+ $note=''
+ try{
+  $states=@{working=1;review=2;done=3}
+  $listed=@{}
+  $listPath=Join-Path $dir 'children.tsv'
+  if([IO.File]::Exists($listPath)){
+   foreach($line in [IO.File]::ReadAllLines($listPath)){
+    $f=$line.Split([char]9)
+    if($f.Count -ge 4){$listed[$f[0]]=$f}
+   }
+  }
+  $parsed=ConvertFrom-Json -InputObject $childBlock.Groups[1].Value -ErrorAction Stop
+  $sent=@();$refused=0;$seen=@{}
+  foreach($item in @($parsed)){
+   $id=[string]$item.id;$state=[string]$item.state
+   if($seen.ContainsKey($id) -or !$listed.ContainsKey($id) -or !$states.ContainsKey($state) -or ($state -ceq 'done' -and [string]::IsNullOrWhiteSpace([string]$item.evidence))){$refused++;continue}
+   $seen[$id]=$true
+   $row=$listed[$id];$target=[string]$states[$state]
+   if($row[1] -ceq $target){continue}
+   $inbox=Join-Path $env:LOCALAPPDATA 'RustAIWorkspace\queue-inbox'
+   [void][IO.Directory]::CreateDirectory($inbox)
+   $key=[Guid]::NewGuid().ToString('N')
+   $tmp=Join-Path $inbox ($key+'.tmp')
+   [IO.File]::WriteAllText($tmp,(@($key,$id,$row[1],$target) -join [char]9),$utf)
+   [IO.File]::Move($tmp,(Join-Path $inbox ($key+'.status')))
+   $name=(@($row[2],$row[3])|Where-Object {$_}) -join ' / '
+   $label=@{working='作業中';review='確認待ち';done='完了'}[$state]
+   $why=(([string]$item.evidence) -replace '\s+',' ').Trim()
+   $sent+='- '+$name+' → '+$label+$(if($why){'（'+$why+'）'})
+  }
+  if($sent.Count){$note='KAGARIに子タスクの状態の更新を依頼しました。'+[Environment]::NewLine+[Environment]::NewLine+($sent -join [Environment]::NewLine)}
+  if($refused){$note+=$(if($note){[Environment]::NewLine+[Environment]::NewLine})+'子タスクの更新のうち'+$refused+'件は、対象外の作業か根拠のない完了のため反映していません。'}
+ }catch{$note='子タスクの状態の更新は、形が読み取れず反映していません。'}
+ $reply=$reply.Remove($childBlock.Index,$childBlock.Length).TrimEnd()
+ # The completion marker must stay the last line.
+ $marker=''
+ $end=[regex]::Match($reply,'(?m)^KAGARI_TASK_COMPLETE\s*\z')
+ if($end.Success){$marker=[Environment]::NewLine+'KAGARI_TASK_COMPLETE';$reply=$reply.Remove($end.Index).TrimEnd()}
+ if($note){$reply=($reply+[Environment]::NewLine+[Environment]::NewLine+$note).Trim()}
+ $reply+=$marker
+}
+
 # The host supplies the task identity and expected state; the model can only signal completion.
 if($env:KAGARI_COMPLETE_ID -cmatch '^[a-f0-9]{32}$' -and $reply -cmatch '(?m)^KAGARI_TASK_COMPLETE\s*\z'){
  $inbox=Join-Path $env:LOCALAPPDATA 'RustAIWorkspace\queue-inbox'

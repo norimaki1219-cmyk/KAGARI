@@ -1292,6 +1292,7 @@ impl Ask {
         if mentions(&next.tasks[i],request,SLACK_WORDS) {context.push_str(SLACK_RULE);}
         context.push_str(&ai_copy_rule(Path::new(&next.tasks[i].project)));
         if !next.tasks[i].completion_condition.is_empty(){context.push_str(&format!("\nこのタスクの完了条件：{}",next.tasks[i].completion_condition));}
+        let children=child_work::plan(&next.tasks,&next.tasks[i],request_running);
         let cad=cad::Plan::prepare(&next.tasks[i].project,&next.tasks[i].id.to_string(),&next.tasks[i].title,&request);
         context.push_str(&cad.hint());
         let t = &mut next.tasks[i];
@@ -1351,6 +1352,10 @@ impl Ask {
             "{:04}/{:02}/{:02} {:02}:{:02}　{} / {}",
             now[0], now[1], now[3], now[4], now[5], AGENTS[a], model
         );
+        let body = match &children {
+            Some(c) => body + &c.hint.replace("{LIST}", &dir.join(child_work::LIST_FILE).to_string_lossy()),
+            None => body,
+        };
         let write =
             |name: &str, value: &str| fs::write(dir.join(name), value).map_err(|e| e.to_string());
         let mut prepare = || -> Result<()> {
@@ -1363,6 +1368,7 @@ impl Ask {
             }
             if let (1,cad::Plan::On(c))=(a,&cad){write(cad::CONFIG_FILE,&c.claude_config())?;}
             write("queue-result.ps1",include_str!("queue_result.ps1"))?;
+            if let Some(c)=&children{write(child_work::LIST_FILE,&c.list)?;}
             write("request.id",&request_id)?;
             write("request-group.id",group_id.as_deref().unwrap_or(&request_id))?;
             save_request(&dir, &request, &self.images)?;
