@@ -286,6 +286,8 @@ const MIGRATED_PROJECTS: &[(&str, &str, &str)] = &[
     ("slack_bot", r"os\slack_bot", "package.json"),
     // 2026-12-17: the @ai resident split out of slack_bot into os\ai_bot (#76).
     ("ai_bot", r"os\ai_bot", "package.json"),
+    // 2027-01-01: concept documents only (no code yet), so its README is the marker.
+    ("kagariG", r"os\kagariG", "README.md"),
     // 2026-12-27: games under game\, one repository each.
     ("fuwafuwa-catch", r"game\fuwafuwa-catch", "package.json"),
 ];
